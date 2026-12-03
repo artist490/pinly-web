@@ -268,3 +268,20 @@ def test_uploaded_files_are_served_without_document_csp(client, user):
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
     assert "content-security-policy" not in response.headers
+
+
+def test_client_request_id_is_not_echoed_when_unsafe(client):
+    """X-Request-Id уходит в лог и в ответ: длинное или с мусором заменяем."""
+    bad = client.get("/healthz", headers={"X-Request-Id": "a" * 200 + "\x01"})
+    assert len(bad.headers["x-request-id"]) == 12
+    good = client.get("/healthz", headers={"X-Request-Id": "trace-42.a_b"})
+    assert good.headers["x-request-id"] == "trace-42.a_b"
+
+
+def test_rate_limit_switch_is_refused_in_production(monkeypatch):
+    from backend import server
+
+    monkeypatch.setenv("PINLY_ENV", "production")
+    monkeypatch.setenv("PINLY_DISABLE_RATE_LIMIT", "1")
+    with pytest.raises(RuntimeError, match="PINLY_DISABLE_RATE_LIMIT"):
+        server.create_app()

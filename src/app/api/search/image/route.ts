@@ -21,11 +21,17 @@ const WINDOW_MS = 60_000;
 const MAX_PER_WINDOW = 20;
 const hits = new Map<string, number[]>();
 
-// Запросов без XFF-заголовка (прямое обращение, без reverse-proxy) все
-// попадают в одну корзину «anon» — локально это только dev, а за прокси
-// адрес приходит в XFF.
+// X-Forwarded-For пишет клиент: без своего прокси он подменяется в каждом
+// запросе, и лимит обходится. Поэтому как в backend/ratelimit.py: читаем XFF
+// только при PINLY_TRUST_PROXY=1, и берём последнее значение — его добавляет
+// наш прокси. Без прокси все запросы идут в одну общую корзину: это строже, но
+// не даёт обойти лимит.
 function bucket(req: NextRequest): string {
-  return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "anon";
+  if (process.env.PINLY_TRUST_PROXY) {
+    const last = req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+    if (last) return last;
+  }
+  return "anon";
 }
 
 function tooFrequent(key: string): boolean {

@@ -4,6 +4,10 @@ import { ChatView } from "@/components/chat/ChatView";
 
 type Props = { params: Promise<{ chatId: string }> };
 
+// Переписка приватная: отдаём на каждый запрос, без статического пререндера.
+// Без instant=false Next 16.5 не пускает usePathname из layout в пререндер.
+export const instant = false;
+
 // Переписка приватная — поисковикам её не показываем.
 export async function generateMetadata(): Promise<Metadata> {
   return { robots: { index: false, follow: false } };

@@ -10,6 +10,10 @@ import { PinDetail } from "@/components/pin/PinDetail";
 
 type Props = { params: Promise<{ id: string }> };
 
+// Пин тоже живёт в базе и внешних API: как у /board/[id], страница отдаётся
+// на каждый запрос. Без этого Next 16.5 не даёт пререндерить usePathname в layout.
+export const instant = false;
+
 // await params и данные — динамический доступ внутри Suspense,
 // чтобы оболочка страницы пререндерилась (шаблон Next 16).
 async function PinContent({ params }: Props) {

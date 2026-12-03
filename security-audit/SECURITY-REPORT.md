@@ -347,6 +347,52 @@ node <plugin>/scripts/audit-deps.mjs . --json --out deps.json
 curl -I https://<домен>/api/ev | grep -i -E "content-security|strict-transport|x-frame"
 ```
 
+## Повторный прогон: зависимости и правки кода
+
+Прогон на текущем состоянии рабочей копии. Найдено и закрыто:
+
+| Находка | Было | Стало |
+|---|---|---|
+| `python-multipart` (рантайм, загрузки): 6 CVE | 0.0.20 | 0.0.34 (`pip-audit`: 0 уязвимостей) |
+| `next` (moderate, `use cache`/`unstable_cache` и SVG в image-оптимизаторе) | 16.4.3 | 16.5.0 (`npm audit`: 0) |
+| `cross-spawn` critical (CWE-78, dev/eslint) | 7.0.6 в цепочке | override `^7.1.2` |
+| `minimatch` high (CWE-407, dev) | 11.0.5–11.0.7 | override `^11.0.10` |
+| `/api/search/image`: лимит по `X-Forwarded-For`, который клиент подменяет | обходился одной строкой | как в бэкенде: XFF только при `PINLY_TRUST_PROXY=1`, без прокси — общая корзина |
+| `X-Request-Id` из клиента попадал в лог и ответ без проверки | любая строка | принимается `[A-Za-z0-9._-]{1,64}`, иначе новый id |
+| `PINLY_DISABLE_RATE_LIMIT=1` в проде молча снимал все лимиты входа | работал | сервер не стартует при `PINLY_ENV=production` |
+| CORS: `allow_methods/headers=*` | любые | только используемые методы и `Content-Type`, `X-Request-Id` |
+
+Побочное: при обновлении Next 16.5 сборка падала — `usePathname()` в layout
+нельзя пререндерить вне `Suspense` для динамических маршрутов. Добавлен
+`export const instant = false` в `pin/[id]` и `messages/[chatId]` (тот же
+приём, что уже стоял на board, category, group, profile, tag). Переписка
+приватна, поэтому её отдача на каждый запрос — правильное поведение.
+
+Новые тесты: `backend/tests/test_hardening.py` — `X-Request-Id` и запрет
+отключения лимитов в проде.
+
+Проверки после правок: `pytest backend/tests` — 138 passed (в предыдущем
+прогоне было 2 падения, причина в отчёте не выяснялась); `eslint` и
+`tsc --noEmit` — 0 ошибок; `next build` — собирается; `next start` отдаёт
+CSP, nosniff, X-Frame-Options, Referrer-Policy, Permissions-Policy;
+`npm audit` и `pip-audit -r backend/requirements.txt` — 0 уязвимостей.
+
+Не сделано и почему:
+- **`'unsafe-inline'` в `script-src`** — Next 16 даёт nonce только при
+  динамическом рендеринге (`connection()`) и файле middleware/proxy, которого
+  в проекте нет: CSP сейчас задаётся статически в `next.config.ts`.
+  Это сильно меняет SEO и производительность всего сайта, поэтому нужен ваш
+  выбор, а не тихий переход. Пока CSP закрывает `object`, `base`, `frame`,
+  `form-action`, но не инлайн-XSS; XSS закрыта экранированием (`jsonLdText`,
+  запрет SVG, серверные имена файлов).
+- **HSTS** — ставится на HTTPS-прокси (nginx/Caddy/Netlify), не в приложении.
+- **Счётчики rate-limit в памяти** — при нескольких воркерах квоты
+  умножаются; вынос в общее хранилище — отдельная задача.
+
+Замечание к окружению: `git` в рабочей копии не читает HEAD («current branch
+appears to be broken»), поэтому историю и сравнение с базовым коммитом здесь
+не проверить. Нужно восстановить ветку до коммита правок.
+
 ## Остаточные риски и что не проверялось
 
 - **Активные инъекции** (SQLi/XSS/SSRF живыми payload'ами), брутфорс, обход
@@ -357,11 +403,9 @@ curl -I https://<домен>/api/ev | grep -i -E "content-security|strict-transp
   свои заголовки (в репозитории их нет).
 - **Бизнес-логика:** лимиты на количество пинов, оплата, квоты — вне
   периметра (платежей в проекте нет).
-- **Python-зависимости** проверены только по `requirements.txt` глазами;
-  `audit-deps.mjs` покрывает npm. Для FastAPI/httpx/uvicorn стоит прогнать
-  `pip-audit` в CI — версии зафиксированы и на 2026-11 свежие.
-- **Фронтенд-зависимости:** React 19.3 / Next 16.4.3 — OSV по 440 пакетам
-  дал одну dev-находку.
+- **Python-зависимости** проверены `pip-audit` по `requirements.txt` (см.
+  «Повторный прогон»). Стоит добавить `pip-audit` в CI.
+- **Фронтенд-зависимости:** после обновления до Next 16.5.0 `npm audit` — 0.
 - **Секреты в истории git** проверены поиском по именам файлов, не
   `git-secrets`/`gitleaks` по содержимому всех 62 коммитов. Для полной
   уверенности — `gitleaks detect --no-git=false`.

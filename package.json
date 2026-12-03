@@ -25,7 +25,8 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "next": "16.4.3",
+    "geist": "^1.9.2",
+    "next": "16.5.0",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
@@ -36,13 +37,15 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.4.3",
+    "eslint-config-next": "16.5.0",
     "tailwindcss": "^4",
     "typescript": "^5"
   },
   "overrides": {
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "^11.0.1"
-    }
+      "minimatch": "^11.0.10"
+    },
+    "cross-spawn": "^7.1.2",
+    "minimatch": "^11.0.10"
   }
 }

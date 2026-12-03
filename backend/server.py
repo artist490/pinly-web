@@ -16,6 +16,7 @@
 
 import logging
 import os
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -24,6 +25,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from .db import DATA_DIR, WEB_ROOT, connection, init_db
+from . import ratelimit
 from .embeddings import store
 from .routers import auth, boards, chats, events, feed as feed_routes
 from .routers import groups, img, likes, media, mealdb, notifications, pins as pins_routes
@@ -86,11 +88,22 @@ async def lifespan(_app: FastAPI):
     yield
 
 
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def _request_id(incoming: str | None) -> str:
+    """Клиентский X-Request-Id попадает в лог и в ответ: принимаем только
+    короткое безопасное значение, иначе генерируем свой."""
+    if incoming and _REQUEST_ID_RE.match(incoming):
+        return incoming
+    return uuid.uuid4().hex[:12]
+
+
 async def access_log(request: Request, call_next):
     """Request-id + длительность: без этого в логах нельзя связать жалобу
     пользователя с конкретным запросом."""
     path = request.url.path
-    request_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
+    request_id = _request_id(request.headers.get("x-request-id"))
     started = time.monotonic()
     try:
         response: Response = await call_next(request)
@@ -144,12 +157,15 @@ async def security_headers(request: Request, call_next):
 
 
 def create_app() -> FastAPI:
+    if os.environ.get("PINLY_ENV") == "production" and ratelimit.disabled():
+        # Флаг нужен только тестам; в проде он молча снял бы все лимиты входа.
+        raise RuntimeError("PINLY_DISABLE_RATE_LIMIT=1 запрещён при PINLY_ENV=production")
     app = FastAPI(title="Pinly Python backend", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=CORS_ORIGINS,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "X-Request-Id"],
     )
     app.middleware("http")(access_log)
     app.middleware("http")(security_headers)
