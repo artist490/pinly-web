@@ -11,6 +11,7 @@ import { AuthError, AuthShell, AuthSubmit } from "@/components/auth/AuthShell";
 import { useAuthFlow } from "@/components/auth/useAuthFlow";
 import { track } from "@/lib/track";
 import { Field } from "@/components/ui/Field";
+import { resetOnboarding } from "@/lib/onboarding";
 
 export default function SignupPage() {
   const [email, setEmail] = useState("");
@@ -35,6 +36,10 @@ export default function SignupPage() {
     }
     try {
       await apiRegister({ email, password, displayName: displayName.trim(), consent });
+      // Новый аккаунт проходит вступление и подсказки заново: на устройстве
+      // могли остаться флаги гостя, а человеку нужно увидеть, что тут есть.
+      resetOnboarding();
+      window.dispatchEvent(new Event("pinly:onboarding:reset"));
       // не в ленту чужих картинок, а к своим доскам — там объяснение, что
       // показывать заказчику
       await finish("/boards?welcome=1");

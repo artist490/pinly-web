@@ -353,6 +353,496 @@ html[data-splash="on"] body {
   }
 }
 
+
+/* ============ Вступление и подсказки ============
+   Два слоя одного онбординга: Intro — знак падает, слово выезжает, стена
+   пинов поднимается; Tour — подсветка реальных кнопок и короткие подписи.
+   Оба слоя живут поверх сайта, не в потоке. Указатель не перехватывают,
+   кроме собственных кнопок; «Пропустить» и Esc закрывают, при
+   prefers-reduced-motion всё сразу на месте и быстро исчезает. */
+
+/* Плоские тона «стены». У каждого токена своё имя, поэтому цвет не вбит
+   в компонент, а тему можно переопределить одним блоком. */
+:root {
+  --pin-tone-1: #e7ddcf;
+  --pin-tone-2: #d6e4dc;
+  --pin-tone-3: #cfd9e2;
+  --pin-tone-4: #efd3c1;
+  --pin-tone-5: #27403a;
+  --pin-tone-6: #e4d9e8;
+  --pin-tone-7: #f0ece3;
+  --pin-tone-8: #b9d6c8;
+  --pin-tone-9: #dcc7b4;
+  --pin-tone-10: #b7c3cc;
+}
+
+[data-theme="dark"] {
+  --pin-tone-1: #2c2822;
+  --pin-tone-2: #22312b;
+  --pin-tone-3: #253038;
+  --pin-tone-4: #3a2e27;
+  --pin-tone-5: #8fb7a8;
+  --pin-tone-6: #2f2938;
+  --pin-tone-7: #2e2b24;
+  --pin-tone-8: #214236;
+  --pin-tone-9: #3a2f26;
+  --pin-tone-10: #2b343c;
+}
+
+html[data-intro="on"] body {
+  overflow: hidden;
+}
+
+.intro {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: grid;
+  grid-template-columns: minmax(340px, 42%) 1fr;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--background);
+  color: var(--foreground);
+  transition: opacity 240ms var(--motion-ease), visibility 0s linear 240ms;
+}
+
+.intro-closing {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.intro-hero {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 20px;
+  min-width: 0;
+  padding: clamp(24px, 6vw, 72px);
+  background: var(--background);
+}
+
+.intro-skip {
+ position: fixed;
+ top: 16px;
+ right: 16px;
+ z-index: 3;
+ min-height: 44px;
+ padding: 0 14px;
+ border: 1px solid var(--border);
+ border-radius: 999px;
+ background: var(--surface);
+ color: var(--foreground);
+ font-family: inherit;
+ font-size: 14px;
+ font-weight: 600;
+ line-height: 1;
+ transition: background-color 150ms ease, color 150ms ease;
+}
+
+.intro-badge {
+  position: relative;
+  display: block;
+  width: 64px;
+  height: 64px;
+}
+
+/* Кольцо-«рябь»: расходится от точки приземления пина. Не украшение ради
+   украшения — показывает контакт с поверхностью, как упавшая кнопка. */
+.intro-badge::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -8px;
+  width: 64px;
+  height: 16px;
+  margin-left: -32px;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent-strong);
+  opacity: 0;
+  animation: intro-ripple 900ms var(--motion-ease) 900ms both;
+}
+
+.intro-logo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: 50% 100%;
+  animation: intro-drop 900ms var(--motion-ease) 700ms both;
+}
+
+.intro-word {
+  margin: 0;
+  overflow: hidden;
+  padding-bottom: 0.04em;
+  font-size: clamp(56px, 9vw, 104px);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.045em;
+}
+
+.intro-word span {
+  display: block;
+  transform: translateX(-101%);
+  animation: intro-word 900ms var(--motion-ease) 1250ms both;
+}
+
+.intro-tag {
+  margin: 0;
+  max-width: 34ch;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1.5;
+  opacity: 0;
+  animation: intro-fade-up 700ms var(--motion-ease) 1800ms both;
+}
+
+.intro-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  opacity: 0;
+  animation: intro-fade-up 700ms var(--motion-ease) 1950ms both;
+}
+
+.intro-start {
+  min-height: 44px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent-fill);
+  color: var(--accent-on);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+  transition: filter 200ms var(--motion-ease), transform 200ms var(--motion-ease);
+}
+
+.intro-start:hover {
+  filter: brightness(1.08);
+}
+
+.intro-start:active {
+  transform: scale(0.98);
+}
+
+.intro-wall {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 12px;
+  background: var(--background);
+}
+
+/* Мягкие края стены: карточки уходят под фон, а не обрезаются ножом. */
+.intro-wall::before,
+.intro-wall::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  height: 80px;
+  pointer-events: none;
+}
+
+.intro-wall::before {
+  top: 0;
+  background: linear-gradient(var(--background), transparent);
+}
+
+.intro-wall::after {
+  bottom: 0;
+  background: linear-gradient(transparent, var(--background));
+}
+
+.intro-col {
+  flex: 1 1 0;
+  min-width: 0;
+  opacity: 0;
+  animation: intro-col-in 1000ms var(--motion-ease) calc(120ms + var(--i, 0) * 90ms) both;
+}
+
+.intro-track {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 12px;
+  animation: intro-drift var(--dur, 40s) linear calc(900ms + var(--i, 0) * 70ms) infinite;
+  will-change: transform;
+}
+
+.intro-track-reverse {
+  animation-direction: reverse;
+}
+
+.intro-pin {
+  display: block;
+  width: 100%;
+  border-radius: 16px;
+  background: var(--tone, var(--surface));
+}
+
+@keyframes intro-drop {
+  0% {
+    opacity: 0;
+    transform: translateY(-52px);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(2px) scale(1.04, 0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes intro-ripple {
+  0% {
+    opacity: 0.6;
+    transform: scale(0.25);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.6);
+  }
+}
+
+@keyframes intro-word {
+  to {
+    transform: none;
+  }
+}
+
+@keyframes intro-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes intro-col-in {
+  from {
+    opacity: 0;
+    transform: translateY(120px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes intro-drift {
+  to {
+    transform: translateY(-50%);
+  }
+}
+
+@media (max-width: 1100px) {
+  .intro-col:nth-child(n + 5) {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .intro-col:nth-child(n + 4) {
+    display: none;
+  }
+}
+
+@media (max-width: 700px) {
+  .intro {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(180px, 36vh) 1fr;
+  }
+
+  .intro-wall {
+    order: -1;
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .intro-col:nth-child(n + 3) {
+    display: none;
+  }
+
+  .intro-hero {
+    justify-content: center;
+    gap: 14px;
+    padding: 22px 24px 88px;
+  }
+
+  .intro-badge {
+    width: 52px;
+    height: 52px;
+  }
+
+  .intro-word {
+    font-size: clamp(44px, 14vw, 64px);
+  }
+
+  .intro-tag {
+    font-size: 15px;
+  }
+}
+
+/* ============ Пошаговые подсказки ============ */
+
+.tour-spotlight {
+  position: fixed;
+  z-index: 96;
+  border-radius: 18px;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 2px var(--accent-strong),
+    0 0 0 9999px var(--scrim);
+  transition:
+    top 250ms var(--motion-ease),
+    left 250ms var(--motion-ease),
+    width 250ms var(--motion-ease),
+    height 250ms var(--motion-ease);
+}
+
+.tour-card {
+  position: fixed;
+  z-index: 97;
+  box-sizing: border-box;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: var(--elev-overlay);
+  transition:
+    top 250ms var(--motion-ease),
+    left 250ms var(--motion-ease),
+    opacity 200ms ease;
+}
+
+/* Хвостик карточки смотрит на подсвеченную кнопку. --caret — смещение
+   от левого края, его считает Tour, чтобы хвост попал в центр цели. */
+.tour-card::before {
+  content: "";
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: var(--background);
+  transform: translateX(-50%) rotate(45deg);
+  left: var(--caret, 24px);
+}
+
+.tour-card-below::before {
+  top: -6px;
+  border-left: 1px solid var(--border);
+  border-top: 1px solid var(--border);
+}
+
+.tour-card-above::before {
+  bottom: -6px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.tour-count {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.tour-title {
+  margin: 4px 0 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.tour-body {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.tour-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.tour-grow {
+  flex: 1 1 auto;
+}
+
+.tour-skip,
+.tour-back,
+.tour-next {
+  min-height: 44px;
+  border: 0;
+  border-radius: 999px;
+  font-family: inherit;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.tour-skip {
+  padding: 0 12px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.tour-skip:hover {
+  background: var(--surface-hover);
+  color: var(--foreground);
+}
+
+.tour-back {
+  padding: 0 14px;
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 14px;
+  transition: background-color 150ms ease;
+}
+
+.tour-back:hover {
+  background: var(--surface-hover);
+}
+
+.tour-next {
+  padding: 0 18px;
+  background: var(--accent-fill);
+  color: var(--accent-on);
+  font-size: 14px;
+  transition: filter 200ms var(--motion-ease), transform 200ms var(--motion-ease);
+}
+
+.tour-next:hover {
+  filter: brightness(1.08);
+}
+
+.tour-next:active {
+  transform: scale(0.98);
+}
 /* По просьбе «меньше движения» глушим анимации и сдвиги целиком */
 @media (prefers-reduced-motion: reduce) {
   *,

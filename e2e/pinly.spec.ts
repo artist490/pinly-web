@@ -22,9 +22,34 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
  * гидрации (заставка, серверный HTML), и ждать её там — значит врать над
  * проверяемым.
  */
-const open = async (page: Page, url: string, options?: Parameters<Page["goto"]>[1]) => {
-  await page.goto(url, options);
-  await page.waitForFunction(() => window.__PINLY_HYDRATED === true, null, { timeout: 30_000 });
+const dismissOnboarding = async (page: Page) => {
+ const onboarding = page.locator(".intro, .tour-card").first();
+ // вступление после регистрации появляется на следующем тике после события
+ await expect(onboarding).toBeVisible({ timeout: 500 }).catch(() => {});
+ if ((await onboarding.count()) === 0) return;
+ const start = page.getByRole("button", { name: "Начать сохранять" });
+ if (await start.isVisible().catch(() => false)) {
+ await start.click({ timeout: 1500 }).catch(() => {});
+ }
+ // тур открывается через ~0.6 с после вступления; ждём и закрываем
+ const tour = page.locator(".tour-card");
+ await expect(tour).toBeVisible({ timeout: 5000 }).catch(() => {});
+ const skip = page.locator(".tour-skip");
+ if (await skip.isVisible().catch(() => false)) await skip.click();
+};
+
+const open = async (
+ page: Page,
+ url: string,
+ options?: Parameters<Page["goto"]>[1],
+ keepOnboarding = false,
+) => {
+ await page.goto(url, options);
+ await page.waitForFunction(() => window.__PINLY_HYDRATED === true, null, { timeout: 30_000 });
+ if (keepOnboarding) return;
+ // Онбординг перекрывает интерфейс: сценарные тесты его закрывают, чтобы
+ // клики доходили до страницы. Тест онбординга передаёт keepOnboarding.
+ await dismissOnboarding(page);
 };
 
 const stamp = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
@@ -64,6 +89,46 @@ test("заставка показывается один раз за сесси�
   expect(await page.evaluate(() => getComputedStyle(document.body).overflow)).not.toBe("hidden");
 });
 
+test("первый заход: вступление и подсказки по шагам", async ({ page }) => {
+ await open(page, "/", undefined, true);
+ const start = page.getByRole("button", { name: "Начать сохранять" });
+ await expect(start).toBeVisible();
+ await expect(page.locator(".intro")).toHaveAttribute("role", "dialog");
+ await expect(page.locator("#intro-title")).toHaveText("Pinly");
+ // пока вступление на экране, фон не прокручивается
+ expect(await page.evaluate(() => getComputedStyle(document.body).overflow)).toBe("hidden");
+ await start.click();
+ const card = page.locator(".tour-card");
+ await expect(card).toBeVisible({ timeout: 5000 });
+ await expect(page.locator(".tour-count")).toHaveText(/Шаг \d+ из \d+/);
+ await expect(page.locator(".tour-title")).toHaveText("Ищите словами или фото");
+ await page.getByRole("button", { name: "Далее" }).click();
+ await expect(page.locator(".tour-title")).toHaveText("Лента идей");
+// подсветка стоит на карточке ленты, а не где-то ещё; переход
+// top/left занимает 250 мс, поэтому дожидаемся совпадения, а не спим
+await expect
+ .poll(
+ async () =>
+ page.evaluate(() => {
+ const pin = document.querySelector('main a[href^="/pin/"]');
+ const spot = document.querySelector(".tour-spotlight");
+ if (!pin || !spot) return false;
+ const p = pin.getBoundingClientRect();
+ const s = spot.getBoundingClientRect();
+ return Math.abs(p.top - s.top) < 30 && Math.abs(p.left - s.left) < 30;
+ }),
+ { timeout: 3000 },
+ )
+ .toBe(true);
+ await page.getByRole("button", { name: "Пропустить" }).click();
+ await expect(page.locator(".tour-card")).toHaveCount(0);
+ expect(await page.evaluate(() => localStorage.getItem("pinly:onboarding:tour"))).toBe("1");
+ await page.reload();
+ await page.waitForFunction(() => window.__PINLY_HYDRATED === true, null, { timeout: 30_000 });
+ await expect(page.locator(".intro")).toHaveCount(0);
+ await expect(page.locator(".tour-card")).toHaveCount(0);
+});
+
 test("регистрация, секретная доска и комментарий", async ({ page }) => {
   // 1. новый аккаунт
   await open(page, "/signup");
@@ -72,7 +137,8 @@ test("регистрация, секретная доска и коммента�
   await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Зарегистрироваться" }).click();
-  await expect(page).toHaveURL("/boards?welcome=1");  // после регистрации — к своим доскам
+  await expect(page).toHaveURL("/boards?welcome=1");
+ await dismissOnboarding(page);  // после регистрации — к своим доскам
   // шапка увидела сессию без перезагрузки
   await expect(page.getByRole("button", { name: "Меню пользователя" })).toBeVisible();
 
@@ -122,6 +188,7 @@ test("доска, созданная во время загрузки списк
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Зарегистрироваться" }).click();
   await expect(page).toHaveURL("/boards?welcome=1");
+ await dismissOnboarding(page);
 
   await page.getByPlaceholder("Название новой доски…").fill(title);
   await page.getByRole("button", { name: "Создать", exact: true }).click();
@@ -219,7 +286,8 @@ test("доска отдаёт превью для мессенджера и кн
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Зарегистрироваться" }).click();
   // пока сессия не поднята, доски уходят в localStorage
-  await expect(page).toHaveURL("/boards?welcome=1");  // после регистрации — к своим доскам
+  await expect(page).toHaveURL("/boards?welcome=1");
+ await dismissOnboarding(page);  // после регистрации — к своим доскам
 
   await page.getByPlaceholder("Название новой доски…").fill(title);
   await page.getByRole("button", { name: "Создать", exact: true }).click();
@@ -306,6 +374,7 @@ test("профиль мастера приезжает витриной, а не
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Зарегистрироваться" }).click();
   await expect(page).toHaveURL("/boards?welcome=1");
+ await dismissOnboarding(page);
 
   await page.getByPlaceholder("Название новой доски…").fill(title);
   await page.getByRole("button", { name: "Создать", exact: true }).click();
@@ -352,7 +421,8 @@ test("браузер считает визит и приход на доску �
   await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Зарегистрироваться" }).click();
-  await expect(page).toHaveURL("/boards?welcome=1");  // после регистрации — к своим доскам
+  await expect(page).toHaveURL("/boards?welcome=1");
+ await dismissOnboarding(page);  // после регистрации — к своим доскам
 
   await page.getByPlaceholder("Название новой доски…").fill(title);
   await page.getByRole("button", { name: "Создать", exact: true }).click();
@@ -429,7 +499,8 @@ test("мастер видит цифры своей доски", async ({ page, 
   await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Зарегистрироваться" }).click();
-  await expect(page).toHaveURL("/boards?welcome=1");  // после регистрации — к своим доскам
+  await expect(page).toHaveURL("/boards?welcome=1");
+ await dismissOnboarding(page);  // после регистрации — к своим доскам
 
   await page.getByPlaceholder("Название новой доски…").fill(title);
   await page.getByRole("button", { name: "Создать", exact: true }).click();
@@ -471,7 +542,8 @@ test("заголовок пина не разрывает блок структ�
   await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Зарегистрироваться" }).click();
-  await expect(page).toHaveURL("/boards?welcome=1");  // после регистрации — к своим доскам
+  await expect(page).toHaveURL("/boards?welcome=1");
+ await dismissOnboarding(page);  // после регистрации — к своим доскам
 
   await open(page, "/pin/new");
   await page.setInputFiles('input[type="file"]', { name: "x.png", mimeType: "image/png", buffer: png });
@@ -562,6 +634,7 @@ test("после регистрации видно, что делать со с�
   await page.getByRole("button", { name: "Зарегистрироваться" }).click();
 
   await expect(page).toHaveURL("/boards?welcome=1");
+ await dismissOnboarding(page);
   const note = page.getByText(/Это ваши доски/);
   await expect(note).toBeVisible();
   await page.getByRole("button", { name: "Понятно" }).click();
@@ -620,6 +693,7 @@ test("жалоба с чужой страницы доходит до сводк
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Зарегистрироваться" }).click();
   await expect(page).toHaveURL("/boards?welcome=1");
+ await dismissOnboarding(page);
 
   const summary = await (await page.request.get("/api/ev/summary?days=1")).json();
   const hit = summary.reports.find((x: { pin: string }) => x.pin === "pin-1");

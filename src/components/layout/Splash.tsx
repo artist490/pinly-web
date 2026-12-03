@@ -7,9 +7,11 @@
 // летучих мышей, заставка ещё держится; "hidden" — заставка тает. Без JS сайт заперт
 // не будет: экран просто остаётся скрытым (виден при "on" и "burst").
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import { LogoMark } from "@/components/ui/LogoMark";
 import { IconBat } from "@/components/ui/Icons";
+import { Intro } from "@/components/onboarding/Intro";
+import { introSeen, markIntroSeen } from "@/lib/onboarding";
 
 type Bat = { angle: number; dist: number; size: number; delay: number };
 
@@ -25,6 +27,30 @@ function makeSwarm(): Bat[] {
 
 export function Splash() {
   const [bats, setBats] = useState<Bat[] | null>(null);
+  // Вступление вместо простой заставки — только у первого визита на устройстве.
+  const [intro, setIntro] = useState(false);
+  const finishIntro = useCallback(() => {
+    setIntro(false);
+    // Флаг ставим только когда вступление действительно доиграло: иначе
+    // StrictMode в dev успевает пометить его и отменить показ.
+    markIntroSeen();
+    // Onboarding слушает событие и после вступления показывает подсказки
+    window.dispatchEvent(new Event("pinly:intro:done"));
+  }, []);
+
+  useEffect(() => {
+    if (introSeen()) return;
+    // На экране входа анимация задерживала бы вход, а после регистрации
+    // вступление включится само (см. signup/page.tsx).
+    if (/^\/(login|signup)(\/|$)/.test(window.location.pathname)) {
+      markIntroSeen();
+      return;
+    }
+    // Сам слой включаем следующим кадром — прямой setState в эффекте даёт
+    // лишний каскадный рендер.
+    const id = window.setTimeout(() => { markIntroSeen(); setIntro(true); }, 0);
+    return () => window.clearTimeout(id);
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -53,6 +79,7 @@ export function Splash() {
 
   return (
     <>
+      {intro && <Intro onDone={finishIntro} />}
       <div className="splash" aria-hidden="true">
         <span className="splash-badge">
           <LogoMark className="splash-logo" priority />

@@ -8,6 +8,7 @@ import { HydrationSignal } from "@/components/ui/HydrationSignal";
 import { SwRegister } from "@/components/ui/SwRegister";
 import { Header } from "@/components/layout/Header";
 import { Splash } from "@/components/layout/Splash";
+import { Onboarding } from "@/components/onboarding/Onboarding";
 import { SITE_URL } from "@/lib/site";
 import "./globals.css";
 
@@ -85,6 +86,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="min-h-screen bg-background text-foreground">
         <Splash />
+        <Onboarding />
         <ToastProvider>
           <UserProvider>
             <BoardsProvider>
