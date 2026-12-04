@@ -5,6 +5,10 @@ on:
     branches: [master, main]
   pull_request:
 
+# CI только читает код: токену не нужны права на запись
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -72,6 +76,12 @@ jobs:
           # Смоук создаёт доски и комментирует с одного адреса десятки раз за
           # прогон: счётчик «не спамь» отбивал бы легитимные запросы теста.
           PINLY_DISABLE_RATE_LIMIT: 1
+          # Письма не отправляются: e2e забирает код из /api/auth/dev/code.
+          # В проде этот транспорт закрыт (mail.transport() + PINLY_ENV).
+          PINLY_MAIL_TRANSPORT: dev
+          # Сводка событий закрыта без владельца; в тестовом контуре её
+          # открывает явный флаг (в production он игнорируется).
+          PINLY_ALLOW_LOCAL_ADMIN: 1
         run: |
           mkdir -p "$PINLY_DATA_DIR"
           nohup python -m uvicorn backend.app:app --port 8000 > backend.log 2>&1 &

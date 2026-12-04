@@ -195,8 +195,8 @@ def test_admin_gate_owner_email(client, register, owner_env):
 
 
 def test_admin_gate_locked_in_production_without_owner(client, register, monkeypatch):
+    someone = register()
     monkeypatch.setenv("PINLY_ENV", "production")
     monkeypatch.delenv("PINLY_OWNER_EMAIL", raising=False)
-    someone = register()
     assert client.get("/api/admin/reports", cookies=someone.cookies).status_code == 404
     assert _report(client, someone.cookies, "pin", "ov-1").status_code == 200  # жалобы — не админ-зона

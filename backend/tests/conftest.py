@@ -24,11 +24,15 @@ os.environ["PINLY_PBKDF2_ITERS"] = "1000"
 # флагом, которым пользуется локальный стенд. Тесты, проверяющие сам гейт,
 # убирают его через monkeypatch.
 os.environ["PINLY_ALLOW_LOCAL_ADMIN"] = "1"
+# Письма не отправляются: код складывается в память процесса (backend/mail.py),
+# и фикстура register забирает его оттуда. Сеть в тестах не трогаем.
+os.environ["PINLY_MAIL_TRANSPORT"] = "capture"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from backend.app import app  # noqa: E402
+from backend import mail  # noqa: E402
 
 def _png(width: int = 1, height: int = 1) -> bytes:
     """Настоящий PNG без внешних зависимостей: CRC должны сходиться, иначе
@@ -82,10 +86,20 @@ def register(client):
         body.update(fields)
         response = client.post("/api/auth/register", json=body)
         assert response.status_code == 200, response.text
+        assert response.json()["verificationRequired"] is True
+        # без подтверждения кода сессии нет — доводим поток до конца, как
+        # это делает человек; иначе ни одна фикстура user не сработает
+        address = str(body["email"]).strip().lower()
+        code = mail.last_code(address)
+        assert code, f"код подтверждения для {address} не сформирован"
+        verified = client.post(
+            "/api/auth/verify-email", json={"email": address, "code": code}
+        )
+        assert verified.status_code == 200, verified.text
         # джар общего клиента чистим: cookies передаются явно в каждом запросе,
         # иначе «анонимный» запрос оказывается авторизованным
         client.cookies.clear()
-        return response
+        return verified
 
     return make
 

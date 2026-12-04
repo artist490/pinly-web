@@ -2,27 +2,119 @@
 
 import sqlite3
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
+from fastapi.responses import JSONResponse
 
-from .. import accounts, erasure, qrlogin, ratelimit, session
+from .. import accounts, erasure, mail, qrlogin, ratelimit, session, verification
 from ..deps import current_user, session_payload
-from ..schemas import DisplayNameBody, LoginBody, QrStartBody, RegisterBody
+from ..schemas import (
+    DisplayNameBody,
+    LoginBody,
+    QrStartBody,
+    RegisterBody,
+    ResendCodeBody,
+    VerifyEmailBody,
+)
 
 router = APIRouter()
 
+CODE_MINUTES = verification.CODE_TTL_S // 60
+
+
+def _send_code(background: BackgroundTasks, email: str, code: str | None) -> None:
+    """Положить код в письмо. Лог/dev/capture не ходят в сеть — отправляем до
+    ответа, чтобы код сразу был доступен тестам; Brevo — после ответа, чтобы
+    регистрация не ждала чужой API.
+    """
+    if not code:
+        return
+    if mail.immediate():
+        mail.send_code(email, code, CODE_MINUTES)
+    else:
+        background.add_task(mail.send_code, email, code, CODE_MINUTES)
+
 
 @router.post("/api/auth/register")
-def auth_register(body: RegisterBody, request: Request, response: Response) -> dict:
+def auth_register(body: RegisterBody, request: Request, background: BackgroundTasks) -> dict:
+    """Аккаунт без сессии: сначала код на почту, затем /verify-email.
+
+    Сессию здесь не выдаём намеренно: иначе чужой адрес можно занять, не
+    имея к нему доступа, и получить права владельца по PINLY_OWNER_EMAIL.
+    """
     ratelimit.rate_limit(request, "auth")
+    if not mail.available():
+        # не создаём аккаунт, который заведомо нечем подтвердить
+        raise HTTPException(503, "email_unavailable")
     row = accounts.register(
         body.email, body.password, body.display_name, body.consent, request.headers.get("user-agent")
     )
+    _send_code(background, row["email"], verification.issue(row))
+    return {"verificationRequired": True, "email": row["email"]}
+
+
+@router.post("/api/auth/verify-email")
+def auth_verify_email(
+    body: VerifyEmailBody, request: Request, response: Response
+) -> dict:
+    """Проверить код и только теперь выдать сессию."""
+    ratelimit.rate_limit(request, "auth-verify", limit=30, window_s=600.0)
+    address = verification.normalise_email(body.email)
+    ratelimit.rate_limit_key(f"verify-email:{address}", 10, 600.0)
+    row = verification.consume(address, body.code.strip())
+    # забаненный не должен получить даже куку: current_user его всё равно
+    # отвергнет, но пусть отказ будет здесь, а не на каждом следующем запросе
+    if row["is_blocked"]:
+        raise HTTPException(403, "blocked")
     session.set_session_cookie(request, response, row["id"], row["email"], row["session_version"])
     return {"user": accounts.user_json(row)}
 
 
-@router.post("/api/auth/login")
-def auth_login(body: LoginBody, request: Request, response: Response) -> dict:
+@router.post("/api/auth/resend-code")
+def auth_resend_code(
+    body: ResendCodeBody, request: Request, background: BackgroundTasks
+) -> dict:
+    """Повторное письмо. Ответ всегда одинаковый: по нему нельзя узнать,
+    зарегистрирован адрес или нет. Частоту держат IP и адресный счётчик.
+    """
+    ratelimit.rate_limit(request, "auth-resend", limit=10, window_s=600.0)
+    address = verification.normalise_email(body.email)
+    if accounts.EMAIL_RE.match(address):
+        ratelimit.rate_limit_key(f"resend-email:{address}", 3, 600.0)
+        row = accounts.user_by_email(address)
+        if row is not None and not row["email_verified"]:
+            _send_code(background, address, verification.issue(row))
+    return {"ok": True}
+
+
+@router.get("/api/auth/dev/code")
+def auth_dev_code(request: Request, email: str = "") -> dict:
+    """E2E и локальный стенд: код последнего письма из памяти процесса.
+
+    Двойной замок: транспорт обязан быть dev, а PINLY_ENV — не production.
+    В проде оба условия дают 404, даже если переменную выставили по ошибке.
+    """
+    if mail.transport() != "dev" or mail.production():
+        raise HTTPException(404, "not found")
+    ratelimit.rate_limit(request, "auth-dev-code", limit=120, window_s=60.0)
+    code = mail.last_code(email)
+    if code is None:
+        raise HTTPException(404, "no code")
+    return {"code": code}
+
+
+@router.post("/api/auth/login", response_model=None)
+def auth_login(
+    body: LoginBody, request: Request, response: Response, background: BackgroundTasks
+) -> dict | JSONResponse:
     """Неверная пара — 401, перебор — 429: оба статуса обязаны появляться,
     иначе лимит обходится бесконечными 401."""
     ratelimit.rate_limit(request, "auth")
@@ -30,6 +122,13 @@ def auth_login(body: LoginBody, request: Request, response: Response) -> dict:
     # общий бакет превращал перебор в блокировку входа для всех сразу
     ratelimit.rate_limit_key(f"auth-email:{body.email.strip().lower()}", 20, 300.0)
     row = accounts.login(body.email, body.password)
+    if not row["email_verified"]:
+        # Пароль верный, но почта не подтверждена: шлём код и просим его
+        # ввести, сессию не выдаём. Именно возвращаем 403, а не raise:
+        # HTTPException теряет background-задачу, и при Brevo новое письмо
+        # не уходило, хотя старый код уже был погашен.
+        _send_code(background, row["email"], verification.issue(row))
+        return JSONResponse(status_code=403, content={"detail": "email_not_verified"})
     session.set_session_cookie(request, response, row["id"], row["email"], row["session_version"])
     return {"user": accounts.user_json(row)}
 
@@ -110,8 +209,9 @@ def auth_qr_claim(token: str, request: Request, response: Response) -> dict:
     if not user_id:
         raise HTTPException(400, "not approved")
     row = accounts.user_by_id(user_id)
-    # аккаунт могли удалить или забанить между подтверждением и выдачей
-    if row is None or row["is_blocked"]:
+    # аккаунт могли удалить, забанить или он ещё не подтвердил почту
+    # между подтверждением QR и выдачей сессии
+    if row is None or row["is_blocked"] or not row["email_verified"]:
         raise HTTPException(401, "no session")
     session.set_session_cookie(request, response, row["id"], row["email"], row["session_version"])
     return {"user": accounts.user_json(row)}

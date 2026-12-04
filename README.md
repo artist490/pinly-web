@@ -160,7 +160,7 @@ npm run ui:audit    # дизайн-система по вычисленным с
 npm run build       # продакшн-сборка
 ```
 
-Сейчас это 97 pytest-тестов и 23 Playwright-сценария. Дизайн-аудит прогоняет 14
+Сейчас это 168 pytest-тестов и 24 Playwright-сценария. Дизайн-аудит прогоняет 14
 маршрутов в двух вьюпортах и следит за шкалой ширин, радиусами, сеткой отступов
 в 4 px, размером тап-цели и горизонтальным скроллом. CI
 ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) гоняет это тремя
@@ -180,6 +180,8 @@ docker run -d -p 3000:3000 -v pinly-data:/app/.data \
   -e PINLY_JWT_SECRET="$(openssl rand -hex 32)" \
   -e PINLY_ENV=production \
   -e NEXT_PUBLIC_SITE_URL=https://pinly.example \
+  -e PINLY_BREVO_API_KEY="xkeysib-..." \
+  -e PINLY_MAIL_FROM="no-reply@pinly.example" \
   -e PINLY_TRUST_PROXY=1 \
   pinly
 ```
@@ -200,7 +202,7 @@ docker run -d -p 3000:3000 -v pinly-data:/app/.data \
 | `PINLY_ENV=production` | включает жёсткие проверки и закрывает сводку событий для посторонних |
 | `PINLY_REQUIRE_SITE_URL=1` | сборка падает, если домен пуст: молчаливый `localhost` в canonical заметен только через неделю пустых кликов |
 | `PINLY_TRUST_PROXY` | разрешает читать `X-Forwarded-For`, но только за своим reverse-proxy. Иначе лимиты частоты обходятся одной строчкой в curl |
-| `PINLY_OWNER_EMAIL` | единственный аккаунт, которому видны глобальная сводка `/api/ev/summary` и панель модерации. Не задан — оба эндпоинта закрыты для всех (404) |
+| `PINLY_OWNER_EMAIL` | единственный аккаунт, которому видны глобальная сводка `/api/ev/summary` и панель модерации. Права включаются только после подтверждения этого адреса кодом из письма. Не задан — оба эндпоинта закрыты для всех (404) |
 | `PINLY_ALLOW_LOCAL_ADMIN` | локальный стенд и тесты: открыть сводку и модерацию без `PINLY_OWNER_EMAIL`. При `PINLY_ENV=production` игнорируется |
 | `ACCOUNTS_BACKEND_URL` | адрес Python-бэкенда, если он не на :8000 этой же машины |
 | `OPENVERSE_API_KEY` | поднимает лимиты источника с 200/день до 10000/день |
@@ -208,8 +210,17 @@ docker run -d -p 3000:3000 -v pinly-data:/app/.data \
 | `IMGBB_API_KEY` | внешний хостинг картинок, если своих дисков жалко |
 | `PINLY_DATA_DIR` | каталог с базой и загрузками — на другой диск или том |
 | `PINLY_DISABLE_RATE_LIMIT` | отключает счётчики частоты. Только тестовый контур |
+| `PINLY_BREVO_API_KEY` | прод: ключ Brevo для писем с кодом подтверждения. Без него и отправителя регистрация отвечает 503 |
+| `PINLY_MAIL_FROM` | проверенный у Brevo адрес отправителя писем |
+| `PINLY_MAIL_FROM_NAME` | имя отправителя (по умолчанию `Pinly`) |
+| `PINLY_PUBLIC_URL` | адрес сайта для ссылки в письме; иначе берётся `NEXT_PUBLIC_SITE_URL` |
+| `PINLY_MAIL_TRANSPORT` | только стенд и e2e: `log` печатает код в журнал, `dev` ещё и отдаёт его через `/api/auth/dev/code`. В production игнорируется |
 
 Полный список с комментариями — в [`.env.example`](.env.example).
+
+### Подтверждение почты
+
+Новый аккаунт не получает сессию сразу: бэкенд отправляет на email шестизначный код (действует 15 минут, не больше 5 попыток, повторно — не чаще раза в минуту) и ставит куку только после `/api/auth/verify-email`. Поэтому в проде нужны ключ Brevo и адрес отправителя: без них регистрация честно отвечает 503, а `PINLY_MAIL_TRANSPORT=log/dev` при `PINLY_ENV=production` не работают и код в журнал не попадает. Для локального стенда достаточно `PINLY_MAIL_TRANSPORT=log`. E2E запускается с `dev` и забирает код через `/api/auth/dev/code` — вне dev-транспорта эта ручка отвечает 404.
 
 <details>
 <summary>Фронтенд на Netlify, без бэкенда</summary>

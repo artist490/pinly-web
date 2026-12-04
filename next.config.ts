@@ -100,6 +100,9 @@ const SECURITY_HEADERS = [
 
 const nextConfig: NextConfig = {
   cacheComponents: true,
+  // Dev-ресурсы (HMR, служебные скрипты) по умолчанию отдаются только localhost;
+  // без этого страница с телефона по LAN-адресу не гидратируется.
+  allowedDevOrigins: ["192.168.0.162"],
   partialPrefetching: true,
   async headers() {
     return [

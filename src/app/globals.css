@@ -431,8 +431,86 @@ html[data-splash="on"] body {
 .nf-leaf {
   transform-box: fill-box;
   transform-origin: 0% 100%;
-  animation: nf-sprout 0.5s var(--motion-ease) both;
-  animation-delay: var(--delay, 0s);
+  /* покачивание идёт через rotate, а не transform: рост и качание не мешают друг другу */
+  animation:
+    nf-sprout 0.5s var(--motion-ease) var(--delay, 0s) both,
+    nf-sway 6s ease-in-out calc(var(--delay, 0s) + 0.6s) infinite alternate;
+}
+
+@keyframes nf-sway {
+  from {
+    rotate: -4deg;
+  }
+  to {
+    rotate: 4deg;
+  }
+}
+
+/* Цифры входят по одной: левая сразу, правая чуть позже — 404 собирается */
+.nf-digit {
+  display: inline-block;
+  animation: nf-digit-in 0.9s var(--motion-ease) var(--delay, 0s) both;
+}
+
+@keyframes nf-digit-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.25em);
+    filter: blur(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+/* Свечение за кольцом: появляется, затем медленно дышит */
+.nf-glow {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: -1;
+  width: 1.3em;
+  height: 1.3em;
+  translate: -50% -50%;
+  border-radius: 9999px;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--accent) 30%, transparent),
+    transparent
+  );
+  pointer-events: none;
+  animation:
+    nf-glow-in 1.2s var(--motion-ease) 0.2s both,
+    nf-glow-breathe 5s ease-in-out 1.4s infinite alternate;
+}
+
+@keyframes nf-glow-in {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+@keyframes nf-glow-breathe {
+  from {
+    scale: 1;
+    opacity: 1;
+  }
+  to {
+    scale: 1.12;
+    opacity: 0.7;
+  }
+}
+
+/* Текст и кнопки выезжают снизу после того, как 404 собралась */
+.nf-enter {
+  animation: rise 0.6s var(--motion-ease) var(--delay, 0s) both;
 }
 
 @keyframes nf-sprout {

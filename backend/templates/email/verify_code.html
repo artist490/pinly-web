@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>Код подтверждения Pinly</title>
+<style>
+  @media only screen and (max-width:480px) {
+    .card { width:100% !important; border-radius:0 !important; }
+    .pad { padding-left:22px !important; padding-right:22px !important; }
+    .code-text { font-size:30px !important; letter-spacing:6px !important; }
+  }
+</style>
+</head>
+<body style="margin:0; padding:0; background-color:#ffffff;" bgcolor="#ffffff">
+
+  <!-- preheader: текст рядом с темой письма в списке -->
+  <div style="display:none; max-height:0; overflow:hidden; opacity:0; color:transparent;">
+    Код {{code}} для входа в Pinly. Действует {{minutes}} минут.
+  </div>
+
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="background-color:#ffffff;">
+    <tr>
+      <td align="center" style="padding:32px 12px;">
+
+        <table role="presentation" width="520" cellpadding="0" cellspacing="0" border="0" class="card"
+               bgcolor="#ffffff"
+               style="width:520px; max-width:520px; background-color:#ffffff; border:1px solid #e6ebe9; border-radius:20px;">
+
+          <!-- шапка -->
+          <tr>
+            <td align="center" style="padding:30px 32px 6px 32px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td width="40" height="40" align="center" valign="middle" bgcolor="#0f7f66"
+                      style="width:40px; height:40px; background-color:#0f7f66; border-radius:12px; font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:22px; line-height:40px; font-weight:800; color:#ffffff; text-align:center;">
+                    P
+                  </td>
+                  <td style="padding-left:10px; vertical-align:middle; font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:22px; font-weight:700; color:#111111; letter-spacing:-0.3px;">
+                    Pinly
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- заголовок -->
+          <tr>
+            <td class="pad" style="padding:22px 40px 8px 40px; font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; color:#111111;">
+              <h1 style="margin:0 0 12px 0; font-size:24px; line-height:1.25; font-weight:700; color:#111111; text-align:center; letter-spacing:-0.4px;">
+                Подтвердите почту
+              </h1>
+              <p style="margin:0 0 24px 0; font-size:15px; line-height:1.6; color:#565f6b; text-align:center;">
+                Введите этот код на сайте, чтобы завершить регистрацию в Pinly.
+              </p>
+            </td>
+          </tr>
+
+          <!-- код -->
+          <tr>
+            <td align="center" style="padding:0 40px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+                <tr>
+                  <td align="center" bgcolor="#eef8f5"
+                      style="background-color:#eef8f5; border:1px solid #cfeee4; border-radius:16px; padding:22px 12px;">
+                    <span class="code-text"
+                          style="display:block; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:36px; line-height:1; font-weight:700; letter-spacing:10px; color:#0f7f66; padding-left:10px;">
+                      {{code}}
+                    </span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- срок и предупреждение -->
+          <tr>
+            <td class="pad" style="padding:22px 40px 8px 40px; font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+              <p style="margin:0; font-size:14px; line-height:1.6; color:#565f6b; text-align:center;">
+                Код действует <strong style="color:#111111;">{{minutes}} минут</strong>.
+                Никому его не сообщайте, даже сотрудникам Pinly.
+              </p>
+            </td>
+          </tr>
+
+          <!-- кнопка -->
+          <tr>
+            <td align="center" style="padding:20px 40px 8px 40px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td align="center" bgcolor="#0f7f66" style="border-radius:999px; background-color:#0f7f66;">
+                    <a href="{{site_url}}" target="_blank"
+                       style="display:inline-block; padding:12px 30px; font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:15px; font-weight:600; color:#ffffff; text-decoration:none; border-radius:999px;">
+                      Открыть Pinly
+                    </a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- разделитель -->
+          <tr>
+            <td style="padding:28px 40px 0 40px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr><td style="border-top:1px solid #e6ebe9; font-size:0; line-height:0;">&nbsp;</td></tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- футер -->
+          <tr>
+            <td class="pad" style="padding:20px 40px 30px 40px; font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+              <p style="margin:0 0 10px 0; font-size:13px; line-height:1.6; color:#565f6b; text-align:center;">
+                Не вы запрашивали регистрацию? Просто проигнорируйте письмо: аккаунт не будет создан без этого кода.
+              </p>
+              <p style="margin:0; font-size:12px; line-height:1.6; color:#8a939c; text-align:center;">
+                © Pinly · <a href="{{site_url}}" style="color:#0f7f66; text-decoration:none;">{{site_host}}</a>
+              </p>
+            </td>
+          </tr>
+
+        </table>
+
+      </td>
+    </tr>
+  </table>
+
+</body>
+</html>

@@ -15,6 +15,10 @@ type FieldProps = {
   autoComplete?: string;
   required?: boolean;
   minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+  /** Клавиатура телефона: для кода из письма — цифровая. */
+  inputMode?: "text" | "numeric" | "email" | "tel";
   hint?: string;
 };
 
@@ -26,6 +30,9 @@ export function Field({
   autoComplete,
   required,
   minLength,
+  maxLength,
+  pattern,
+  inputMode,
   hint,
 }: FieldProps) {
   const id = useId();
@@ -48,6 +55,9 @@ export function Field({
           autoComplete={autoComplete}
           required={required}
           minLength={minLength}
+          maxLength={maxLength}
+          pattern={pattern}
+          inputMode={inputMode}
           aria-describedby={hint ? `${id}-hint` : undefined}
           className={`w-full rounded-2xl bg-surface px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-accent/40 ${
             isSecret ? "pr-12" : ""

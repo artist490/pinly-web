@@ -11,6 +11,7 @@
 # Маршрутов здесь нет: HTTP — в routers/auth.py.
 #
 
+import functools
 import hashlib
 import hmac
 import logging
@@ -47,6 +48,11 @@ def hash_password(password: str) -> str:
     return f"pbkdf2_sha256${PBKDF2_ITERS}${salt.hex()}${dk.hex()}"
 
 
+@functools.lru_cache(maxsize=1)
+def _dummy_hash() -> str:
+    return hash_password(secrets.token_urlsafe(16))
+
+
 def verify_password(password: str, stored: str) -> bool:
     try:
         algo, iters, salt_hex, digest_hex = stored.split("$")
@@ -80,12 +86,39 @@ def register(
 
     user_id = str(uuid.uuid4())
     now = time.time()
+    password_hash = hash_password(password)
+    name = display_name.strip()[:60]
     try:
         with connection() as conn:
-            conn.execute(
-                "insert into users (id, email, password_hash, display_name, created_at) values (?, ?, ?, ?, ?)",
-                (user_id, address, hash_password(password), display_name.strip()[:60], now),
-            )
+            existing = conn.execute(
+                "select id, email_verified from users where email = ?", (address,)
+            ).fetchone()
+            if existing is not None and existing["email_verified"]:
+                raise HTTPException(409, "email_taken")
+            if existing is not None:
+                # Неподтверждённый аккаунт — ещё не аккаунт: адрес мог занять
+                # кто угодно до владельца почты. Даём перезаписать пароль и
+                # имя; доступ всё равно откроет только код из письма.
+                user_id = existing["id"]
+                # старый код гасим: новый владелец пароля должен получить
+                # своё письмо, а не ждать минутный интервал чужой отправки
+                conn.execute(
+                    "delete from email_codes where user_id = ? and consumed_at is null",
+                    (user_id,),
+                )
+                conn.execute(
+                    "update users set password_hash = ?, display_name = ?, email_verified = 0"
+                    " where id = ?",
+                    (password_hash, name, user_id),
+                )
+            else:
+                conn.execute(
+                    # email_verified=0: сессию выдаст только подтверждение кода
+                    # (routers/auth.py), иначе чужой адрес можно занять без доступа к нему
+                    "insert into users (id, email, password_hash, display_name, email_verified, created_at)"
+                    " values (?, ?, ?, ?, 0, ?)",
+                    (user_id, address, password_hash, name, now),
+                )
             conn.execute(
                 "insert into consent_log (user_id, email, kind, doc_version, user_agent, created_at) values (?, ?, ?, ?, ?, ?)",
                 (user_id, address, "signup", PRIVACY_VERSION, user_agent, now),
@@ -99,7 +132,10 @@ def login(email: str, password: str) -> sqlite3.Row:
     """Проверить пару адрес/пароль; нет её — 401 bad_credentials.
     Заблокированный модератором аккаунт не входит."""
     row = user_by_email(email.strip().lower())
-    if row is None or not verify_password(password, row["password_hash"]):
+    # Без записи тоже считаем PBKDF2: иначе ответ быстрее для незарегистрированного
+    # адреса, и по времени можно проверить, есть ли аккаунт.
+    stored = row["password_hash"] if row is not None else _dummy_hash()
+    if not verify_password(password, stored) or row is None:
         raise HTTPException(401, "bad_credentials")
     if row["is_blocked"]:
         raise HTTPException(403, "account blocked")
@@ -216,7 +252,9 @@ def user_json(row: sqlite3.Row) -> dict:
         "email": row["email"],
         "displayName": row["display_name"],
         "avatarUrl": row["avatar_url"],
-        # фронту важно знать, показывать ли ссылку на панель модерации
-        "isAdmin": deps.is_admin_email(row["email"]),
+        # фронту важно знать, показывать ли ссылку на панель модерации;
+        # неподтверждённый адрес владельца админом не считается — иначе
+        # первый занявший его получал бы права до проверки почты
+        "isAdmin": deps.is_admin_email(row["email"]) and bool(row["email_verified"]),
         "createdAt": int(row["created_at"] * 1000),
     }

@@ -64,16 +64,12 @@ def test_session_cookie_ignores_forged_forwarded_proto(client, monkeypatch):
     assert "Secure" not in response.headers.get("set-cookie", "")
 
 
-def test_session_cookie_secure_behind_trusted_proxy(client, monkeypatch):
+def test_session_cookie_secure_behind_trusted_proxy(client, register, monkeypatch):
     """За своим прокси тот же заголовок, наоборот, обязан давать Secure —
     иначе кука уедет по http."""
     monkeypatch.setenv("PINLY_TRUST_PROXY", "1")
     email = "proxy@example.test"
-    client.post(
-        "/api/auth/register",
-        json={"email": email, "password": "secret12345", "consent": True},
-    )
-    client.cookies.clear()
+    register(email=email)
     response = client.post(
         "/api/auth/login",
         json={"email": email, "password": "secret12345"},
@@ -197,10 +193,10 @@ def test_admin_panel_closed_without_owner_or_local_flag(client, register, monkey
 
 def test_local_admin_flag_is_ignored_in_production(client, register, monkeypatch):
     """Локальный обход не должен пережить переезд стенда в прод."""
+    someone = register()
     monkeypatch.setenv("PINLY_ALLOW_LOCAL_ADMIN", "1")
     monkeypatch.setenv("PINLY_ENV", "production")
     monkeypatch.delenv("PINLY_OWNER_EMAIL", raising=False)
-    someone = register()
     assert client.get("/api/admin/reports", cookies=someone.cookies).status_code == 404
 
 

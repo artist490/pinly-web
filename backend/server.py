@@ -25,7 +25,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from .db import DATA_DIR, WEB_ROOT, connection, init_db
-from . import ratelimit
+from . import mail, ratelimit
 from .embeddings import store
 from .routers import auth, boards, chats, events, feed as feed_routes
 from .routers import groups, img, likes, media, mealdb, notifications, pins as pins_routes
@@ -83,12 +83,14 @@ CORS_ORIGINS = [
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     configure_logging()
+    mail.startup_check()
     store.load()
     log.info("pinly backend ready (data dir %s)", DATA_DIR)
     yield
 
 
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_QR_TOKEN_RE = re.compile(r"/api/auth/qr/[^/]+")
 
 
 def _request_id(incoming: str | None) -> str:
@@ -103,12 +105,14 @@ async def access_log(request: Request, call_next):
     """Request-id + длительность: без этого в логах нельзя связать жалобу
     пользователя с конкретным запросом."""
     path = request.url.path
+    # токен QR — одноразовый секрет входа: в логах его не пишем
+    log_path = _QR_TOKEN_RE.sub("/api/auth/qr/{token}", path)
     request_id = _request_id(request.headers.get("x-request-id"))
     started = time.monotonic()
     try:
         response: Response = await call_next(request)
     except Exception:
-        log.exception("%s %s -> 500 (%s)", request.method, path, request_id)
+        log.exception("%s %s -> 500 (%s)", request.method, _QR_TOKEN_RE.sub("/api/auth/qr/{token}", path), request_id)
         raise
     ms = (time.monotonic() - started) * 1000
     response.headers["X-Request-Id"] = request_id
@@ -117,7 +121,7 @@ async def access_log(request: Request, call_next):
         log.info(
             "%s %s -> %s %.0fms %s",
             request.method,
-            path,
+            log_path,
             response.status_code,
             ms,
             request_id,

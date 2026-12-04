@@ -23,12 +23,8 @@ def test_board_stats_requires_login(client, user):
     assert client.get("/api/ev/board", params={"board": board_id}).status_code == 401
 
 
-def test_board_stats_hidden_for_foreign_board(client, user):
-    other = client.post(
-        "/api/auth/register",
-        json={"email": "second@example.test", "password": "secret12345", "consent": True},
-    )
-    client.cookies.clear()
+def test_board_stats_hidden_for_foreign_board(client, user, register):
+    other = register(email="second@example.test")
     board_id = board(client, user)
     assert (
         client.get(

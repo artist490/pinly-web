@@ -25,6 +25,9 @@ create table if not exists users (
   display_name  text not null default '',
   avatar_url    text,
   is_blocked    integer not null default 0,
+  -- старые аккаунты считаются подтверждёнными: иначе миграция разлогинила бы
+  -- всех, кто завёл его до появления проверки почты
+  email_verified integer not null default 1,
   created_at    real not null
 );
 create table if not exists consent_log (
@@ -36,6 +39,17 @@ create table if not exists consent_log (
   user_agent  text,
   created_at  real not null
 );
+create table if not exists email_codes (
+  id          integer primary key autoincrement,
+  user_id     text not null references users(id) on delete cascade,
+  email       text not null,
+  code_hash   text not null,
+  attempts    integer not null default 0,
+  created_at  real not null,
+  expires_at  real not null,
+  consumed_at real
+);
+create index if not exists email_codes_user_idx on email_codes (user_id, created_at desc);
 create table if not exists boards (
   id         text primary key,
   user_id    text not null references users(id) on delete cascade,
@@ -244,6 +258,9 @@ MIGRATIONS = (
     # адрес подтверждения хранится в самой заявке: картинку QR отдаёт отдельный
     # GET без тела запроса, и восстановить из него origin браузера неоткуда
     "alter table qr_logins add column approve_url text",
+    # подтверждение почты: у старых аккаунтов default=1, новый register()
+    # вставляет 0 явно и выдаёт сессию только после verify-email
+    "alter table users add column email_verified integer not null default 1",
 )
 
 # Индексы по свежедобавленным колонкам: в SCHEMA их ставить нельзя — на старой

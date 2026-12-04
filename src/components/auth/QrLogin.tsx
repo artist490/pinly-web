@@ -103,7 +103,7 @@ export function QrLogin({ onDone }: { onDone: () => void | Promise<void> }) {
   }, [phase, data]);
 
   return (
-    <div className="mt-8 rounded-2xl border border-border-soft bg-surface-card p-5 text-center">
+    <div className="glass relative mt-6 overflow-hidden rounded-3xl p-5 text-center">
       <p className="text-sm font-semibold">Вход по QR-коду</p>
 
       {phase === "loading" && <p className="mt-4 text-sm text-muted">Готовим код…</p>}

@@ -34,6 +34,17 @@ class LoginBody(BaseModel):
     password: str
 
 
+class VerifyEmailBody(BaseModel):
+    """Код из письма. Формат проверяет verification.consume: 400, не 422."""
+
+    email: str
+    code: str
+
+
+class ResendCodeBody(BaseModel):
+    email: str
+
+
 class DisplayNameBody(BaseModel):
     display_name: str
 

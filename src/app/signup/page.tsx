@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { apiRegister } from "@/lib/api/auth";
 import { isStatus } from "@/lib/api/http";
 import { AuthError, AuthShell, AuthSubmit } from "@/components/auth/AuthShell";
+import { EmailCodeStep } from "@/components/auth/EmailCodeStep";
 import { useAuthFlow } from "@/components/auth/useAuthFlow";
 import { track } from "@/lib/track";
 import { Field } from "@/components/ui/Field";
@@ -27,7 +28,9 @@ export default function SignupPage() {
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [consent, setConsent] = useState(false);
-  const { busy, error, start, finish, fail } = useAuthFlow();
+  // адрес, на который ушёл код: пока он задан, показываем второй шаг
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const { busy, error, start, finish, fail, stop } = useAuthFlow();
 
   // Событие было объявлено с самого начала и ниоткуда не вызывалось: без него
   // не видно, сколько людей дошло до формы и отвалилось на ней.
@@ -44,33 +47,58 @@ export default function SignupPage() {
       return;
     }
     try {
-      await apiRegister({ email, password, displayName: displayName.trim(), consent });
-      // Новый аккаунт проходит вступление и подсказки заново: на устройстве
-      // могли остаться флаги гостя, а человеку нужно увидеть, что тут есть.
-      resetOnboarding();
-      window.dispatchEvent(new Event("pinly:onboarding:reset"));
-      // не в ленту чужих картинок, а к своим доскам — там объяснение, что
-      // показывать заказчику
-      await finish(afterSignup());
+      // Сессии ещё нет: сервер завёл аккаунт и отправил код на почту.
+      // Дальше — ввод кода; только он подтверждает, что адрес действительно
+      // принадлежит человеку, и лишь тогда выдаётся кука.
+      const result = await apiRegister({
+        email,
+        password,
+        displayName: displayName.trim(),
+        consent,
+      });
+      stop();
+      setPendingEmail(result.email);
     } catch (err) {
       fail(
         isStatus(err, 409)
           ? "Такой email уже зарегистрирован."
-          : isStatus(err, 400)
-            ? "Проверьте данные: корректный email, пароль от 8 символов, согласие на обработку данных."
-            : "Сервер регистрации недоступен. Попробуйте позже.",
+          : isStatus(err, 503)
+            ? "Отправка писем временно недоступна. Попробуйте позже."
+            : isStatus(err, 429)
+              ? "Слишком много попыток регистрации. Подождите несколько минут."
+              : isStatus(err, 400)
+                ? "Проверьте данные: корректный email, пароль от 8 символов, согласие на обработку данных."
+                : "Сервер регистрации недоступен. Попробуйте позже.",
       );
     }
   };
 
+  // Код верный: новый аккаунт проходит вступление и подсказки заново — на
+  // устройстве могли остаться флаги гостя, а человеку нужно увидеть, что тут есть.
+  const complete = async () => {
+    resetOnboarding();
+    window.dispatchEvent(new Event("pinly:onboarding:reset"));
+    // не в ленту чужих картинок, а к своим доскам — там объяснение, что
+    // показывать заказчику
+    await finish(afterSignup());
+  };
+
   return (
     <AuthShell
-      title="Регистрация"
+      title={pendingEmail ? "Проверьте почту" : "Регистрация"}
       question="Уже есть аккаунт?"
       href="/login"
       linkLabel="Войти"
     >
-      <form onSubmit={signUp} className="mt-8 space-y-4">
+      {pendingEmail ? (
+        <EmailCodeStep
+          email={pendingEmail}
+          intro="Мы отправили шестизначный код на"
+          onVerified={complete}
+          onBack={() => setPendingEmail(null)}
+        />
+      ) : (
+        <form onSubmit={signUp} className="mt-8 space-y-4">
         <Field
           label="Имя"
           autoComplete="nickname"
@@ -105,7 +133,7 @@ export default function SignupPage() {
             className="mt-1 h-4 w-4 shrink-0 accent-accent"
           />
           <span>
-            Я даю согласие на обработку моих персональных данных (email, имя) в соответствии с{" "}
+            Я даю согласие на обработку моих персональных данных (email, имя и публикуемое мной содержимое), в том числе на передачу их обработчикам, перечисленным в Политике, включая трансграничную передачу, в соответствии с{" "}
             <Link
               href="/privacy"
               target="_blank"
@@ -127,9 +155,10 @@ export default function SignupPage() {
           </span>
         </label>
 
-        <AuthError message={error} />
-        <AuthSubmit busy={busy} label="Зарегистрироваться" busyLabel="Создаём аккаунт…" />
-      </form>
+          <AuthError message={error} />
+          <AuthSubmit busy={busy} label="Зарегистрироваться" busyLabel="Создаём аккаунт…" />
+        </form>
+      )}
     </AuthShell>
   );
 }

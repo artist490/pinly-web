@@ -61,9 +61,11 @@ export default function NotFound() {
         <p className="sr-only">Ошибка 404</p>
         <div
           aria-hidden
-          className="flex select-none items-center justify-center text-[5.5rem] font-extrabold leading-none tracking-tighter sm:text-[8rem]"
+          className="isolate relative flex select-none items-center justify-center text-[5.5rem] font-extrabold leading-none tracking-tighter sm:text-[8rem]"
         >
-          <span>4</span>
+          {/* мягкое свечение за «нулём»: появляется вслед за кольцом */}
+          <span className="nf-glow" />
+          <span className="nf-digit">4</span>
           <svg
             viewBox="0 0 100 100"
             fill="none"
@@ -100,15 +102,15 @@ export default function NotFound() {
               </g>
             ))}
           </svg>
-          <span>4</span>
+          <span className="nf-digit" style={{ "--delay": "0.15s" } as CSSProperties}>4</span>
         </div>
 
-        <h1 className="mt-8 text-2xl font-extrabold sm:text-3xl">Такой страницы нет</h1>
-        <p className="mx-auto mt-2 max-w-sm text-sm text-muted">
+        <h1 className="nf-enter mt-8 text-2xl font-extrabold sm:text-3xl" style={{ "--delay": "0.9s" } as CSSProperties}>Такой страницы нет</h1>
+        <p className="nf-enter mx-auto mt-2 max-w-sm text-sm text-muted" style={{ "--delay": "1.02s" } as CSSProperties}>
           Возможно, она переехала или её никогда не существовало. Идеи —
           в ленте.
         </p>
-        <div className="mt-6 flex items-center justify-center gap-2">
+        <div className="nf-enter mt-6 flex items-center justify-center gap-2" style={{ "--delay": "1.14s" } as CSSProperties}>
           <Link
             href="/"
             className="rounded-full bg-foreground px-5 py-2.5 text-sm font-semibold text-background hover:opacity-90"

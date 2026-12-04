@@ -53,6 +53,10 @@ def current_user(request: Request) -> sqlite3.Row:
     # но вход по нему больше ничего не открывает
     if row["is_blocked"]:
         raise HTTPException(401, "account blocked")
+    # сессия положена только подтверждённой почте; кука, выданная до проверки,
+    # не открывает ничего, даже если подпись ещё верна
+    if not row["email_verified"]:
+        raise HTTPException(401, "email not verified")
     return row
 
 
@@ -61,7 +65,12 @@ def optional_user(request: Request) -> sqlite3.Row | None:
     if not payload or "sub" not in payload:
         return None
     row = user_by_id(payload["sub"])
-    if row is None or session_revoked(payload, row) or row["is_blocked"]:
+    if (
+        row is None
+        or session_revoked(payload, row)
+        or row["is_blocked"]
+        or not row["email_verified"]
+    ):
         return None
     return row
 
@@ -100,6 +109,13 @@ def require_owner(payload: dict | None, what: str = "moderation") -> dict:
         raise HTTPException(404, f"{what} disabled")
     if owner and str(payload.get("email", "")).lower() != owner:
         raise HTTPException(403, "not owner")
+    if owner:
+        # email в токене — лишь первый фильтр. Право владельца подтверждаем
+        # записью в базе: адрес мог занять кто угодно до проверки почты, и
+        # тогда сводка/модерация достались бы ему вместе с чужим адресом.
+        row = user_by_id(str(payload.get("sub", "")))
+        if row is None or not row["email_verified"]:
+            raise HTTPException(403, "not owner")
     return payload
 
 
@@ -109,4 +125,6 @@ def require_admin(request: Request) -> sqlite3.Row:
     row = user_by_id(payload["sub"])
     if row is None:
         raise HTTPException(401, "no session")
+    if not row["email_verified"]:
+        raise HTTPException(403, "not owner")
     return row

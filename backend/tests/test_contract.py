@@ -92,6 +92,7 @@ ROUTES = (
     ("GET", "/api/chats/{chat_id}"),
     ("GET", "/api/chats/{chat_id}/messages"),
     ("GET", "/api/ev/author"),
+    ("GET", "/api/auth/dev/code"),
     ("GET", "/api/ev/board"),
     ("GET", "/api/ev/summary"),
     ("GET", "/api/feed"),
@@ -133,6 +134,8 @@ ROUTES = (
     ("POST", "/api/auth/login"),
     ("POST", "/api/auth/logout"),
     ("POST", "/api/auth/register"),
+    ("POST", "/api/auth/resend-code"),
+    ("POST", "/api/auth/verify-email"),
     # вход по QR-коду: заявка, подтверждение с телефона и выдача сессии
     ("POST", "/api/auth/qr/start"),
     ("POST", "/api/auth/qr/{token}/approve"),

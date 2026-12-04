@@ -37,5 +37,12 @@ export function useAuthFlow() {
     setError(message);
   };
 
-  return { busy, error, setError, start, finish, fail };
+  // следующий шаг без ошибки (например, «введите код из письма»): кнопка
+  // должна разблокироваться, а прежний текст — исчезнуть
+  const stop = () => {
+    setBusy(false);
+    setError(null);
+  };
+
+  return { busy, error, setError, start, finish, fail, stop };
 }

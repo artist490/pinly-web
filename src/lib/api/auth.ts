@@ -27,14 +27,20 @@ export async function apiMe(): Promise<MeResult> {
   }
 }
 
+/** Аккаунт заведён, но сессии ещё нет: её выдаст только код из письма. */
+export type RegisterResult = {
+  verificationRequired: true;
+  email: string;
+};
+
 export async function apiRegister(body: {
   email: string;
   password: string;
   displayName: string;
   consent: boolean;
-}): Promise<AccountUser> {
+}): Promise<RegisterResult> {
   // ключи совпадают с pydantic-моделью бэкенда (snake_case)
-  const data = await requestJson<{ user: AccountUser }>("/api/auth/register", {
+  return requestJson<RegisterResult>("/api/auth/register", {
     method: "POST",
     body: JSON.stringify({
       email: body.email,
@@ -43,7 +49,23 @@ export async function apiRegister(body: {
       consent: body.consent,
     }),
   });
+}
+
+/** Подтвердить почту кодом; сервер в ответ ставит сессионную куку. */
+export async function apiVerifyEmail(email: string, code: string): Promise<AccountUser> {
+  const data = await requestJson<{ user: AccountUser }>("/api/auth/verify-email", {
+    method: "POST",
+    body: JSON.stringify({ email, code }),
+  });
   return data.user;
+}
+
+/** Запросить письмо ещё раз. Ответ не зависит от того, есть ли аккаунт. */
+export async function apiResendCode(email: string): Promise<void> {
+  await requestJson("/api/auth/resend-code", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
 }
 
 export async function apiLogin(email: string, password: string): Promise<AccountUser> {

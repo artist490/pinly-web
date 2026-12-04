@@ -8,6 +8,7 @@ import { HydrationSignal } from "@/components/ui/HydrationSignal";
 import { SwRegister } from "@/components/ui/SwRegister";
 import { Header } from "@/components/layout/Header";
 import { BottomNav } from "@/components/layout/BottomNav";
+import { Footer } from "@/components/layout/Footer";
 import { Splash } from "@/components/layout/Splash";
 import { Onboarding } from "@/components/onboarding/Onboarding";
 import { SITE_URL } from "@/lib/site";
@@ -97,6 +98,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                 <main id="content">
                   {children}
                 </main>
+                <Footer />
                 <BottomNav />
                 <HydrationSignal />
                 <SwRegister />

@@ -1,0 +1,248 @@
+# Подтверждение почты: регистрация больше не выдаёт сессию, пока адрес не
+# доказан кодом из письма. Здесь — сам поток, срок жизни, попытки, повторная
+# отправка и гейт владельца, ради которого всё и делалось.
+
+import time
+import uuid
+
+from backend import accounts, mail, session
+from backend.db import connection
+
+
+def _email(prefix: str = "verify") -> str:
+    return f"{prefix}-{uuid.uuid4().hex[:12]}@example.test"
+
+
+def _register(client, email: str, password: str = "secret12345"):
+    return client.post(
+        "/api/auth/register",
+        json={"email": email, "password": password, "consent": True},
+    )
+
+
+def _verify(client, email: str, code: str):
+    return client.post("/api/auth/verify-email", json={"email": email, "code": code})
+
+
+def test_register_waits_for_code_and_then_issues_session(client):
+    email = _email()
+    response = _register(client, email)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"verificationRequired": True, "email": email}
+    # без кода сессии нет: иначе адрес занят, а владелец почты ни при чём
+    assert "pinly_session" not in response.cookies
+    assert client.get("/api/auth/me").status_code == 401
+
+    code = mail.last_code(email)
+    assert code and len(code) == 6 and code.isdigit()
+    verified = _verify(client, email, code)
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["user"]["email"] == email
+    assert client.get("/api/auth/me").status_code == 200
+    client.cookies.clear()
+
+
+def test_code_is_hashed_in_database(client):
+    email = _email()
+    assert _register(client, email).status_code == 200
+    code = mail.last_code(email)
+    with connection() as conn:
+        row = conn.execute(
+            "select code_hash from email_codes where email = ? order by id desc limit 1", (email,)
+        ).fetchone()
+    assert row is not None
+    assert code not in row["code_hash"]
+    assert len(row["code_hash"]) == 64
+
+
+def test_wrong_code_counts_attempts_and_locks_the_code(client):
+    email = _email()
+    assert _register(client, email).status_code == 200
+    for _ in range(5):
+        assert _verify(client, email, "000000").status_code == 400
+    # шестая попытка — уже не проверка кода, а отказ по счётчику
+    assert _verify(client, email, mail.last_code(email)).status_code == 429
+    with connection() as conn:
+        attempts = conn.execute(
+            "select attempts from email_codes where email = ? order by id desc limit 1", (email,)
+        ).fetchone()["attempts"]
+    assert attempts == 5
+
+
+def test_expired_code_is_rejected(client):
+    email = _email()
+    assert _register(client, email).status_code == 200
+    code = mail.last_code(email)
+    with connection() as conn:
+        conn.execute(
+            "update email_codes set expires_at = ? where email = ?", (time.time() - 1, email)
+        )
+    response = _verify(client, email, code)
+    assert response.status_code == 400
+    assert response.json()["detail"] == "code_expired"
+
+
+def test_resend_waits_a_minute_and_invalidates_the_old_code(client):
+    email = _email()
+    assert _register(client, email).status_code == 200
+    first = mail.last_code(email)
+    # сразу после регистрации повторная отправка молчит, но отвечает 200
+    assert client.post("/api/auth/resend-code", json={"email": email}).status_code == 200
+    assert mail.last_code(email) == first
+
+    with connection() as conn:
+        conn.execute(
+            "update email_codes set created_at = ? where email = ?",
+            (time.time() - 61, email),
+        )
+    assert client.post("/api/auth/resend-code", json={"email": email}).status_code == 200
+    second = mail.last_code(email)
+    assert second and second != first
+    # старый код погашен повторной отправкой
+    assert _verify(client, email, first).status_code == 400
+    assert _verify(client, email, second).status_code == 200
+    client.cookies.clear()
+
+
+def test_resend_does_not_reveal_whether_account_exists(client):
+    response = client.post("/api/auth/resend-code", json={"email": _email("nobody")})
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+
+def test_login_of_unverified_account_sends_code_and_keeps_session_closed(client):
+    email = _email()
+    assert _register(client, email).status_code == 200
+    code = mail.last_code(email)
+    client.cookies.clear()
+    login = client.post("/api/auth/login", json={"email": email, "password": "secret12345"})
+    assert login.status_code == 403
+    assert login.json()["detail"] == "email_not_verified"
+    assert "pinly_session" not in login.cookies
+    assert _verify(client, email, code).status_code == 200
+    client.cookies.clear()
+    assert client.post(
+        "/api/auth/login", json={"email": email, "password": "secret12345"}
+    ).status_code == 200
+    client.cookies.clear()
+
+
+def test_login_sends_fresh_code_after_403_when_mail_is_async(client, monkeypatch):
+    email = _email("relogin")
+    assert _register(client, email).status_code == 200
+    old = mail.last_code(email)
+    # состарить код, чтобы issue() разрешил выпустить новый
+    with connection() as conn:
+        conn.execute(
+            "update email_codes set created_at = ? where email = ?",
+            (time.time() - 61, email),
+        )
+
+    sent: list[tuple[str, str]] = []
+    # Brevo отправляет письмо background-задачей. HTTPException её терял,
+    # и новый код гасил старый, но никуда не уходил. Проверяем, что задача
+    # действительно выполняется после ответа 403.
+    monkeypatch.setattr(mail, "immediate", lambda: False)
+    monkeypatch.setattr(
+        mail,
+        "send_code",
+        lambda address, code, minutes: sent.append((address, code)) or True,
+    )
+    login = client.post(
+        "/api/auth/login", json={"email": email, "password": "secret12345"}
+    )
+    assert login.status_code == 403
+    assert login.json()["detail"] == "email_not_verified"
+    assert "pinly_session" not in login.cookies
+    assert len(sent) == 1, "письмо с новым кодом не отправлено"
+    assert sent[0][0] == email
+    assert sent[0][1] != old
+    # новый код заменил старый и работает
+    assert _verify(client, email, old).status_code == 400
+    assert _verify(client, email, sent[0][1]).status_code == 200
+    client.cookies.clear()
+
+
+def test_unverified_account_can_be_reclaimed_by_the_email_owner(client):
+    email = _email("squat")
+    assert _register(client, email).status_code == 200
+    first = mail.last_code(email)
+    second = client.post(
+        "/api/auth/register",
+        json={
+            "email": email,
+            "password": "newsecret123",
+            "display_name": "Owner",
+            "consent": True,
+        },
+    )
+    assert second.status_code == 200
+    assert second.json()["verificationRequired"] is True
+    fresh = mail.last_code(email)
+    assert fresh and fresh != first
+    # прежний пароль и прежний код больше не подходят: аккаунт ещё не
+    # подтверждён, данных в нём нет
+    assert client.post(
+        "/api/auth/login", json={"email": email, "password": "secret12345"}
+    ).status_code == 401
+    assert _verify(client, email, first).status_code == 400
+    assert _verify(client, email, fresh).status_code == 200
+    client.cookies.clear()
+    assert client.post(
+        "/api/auth/login", json={"email": email, "password": "newsecret123"}
+    ).status_code == 200
+    client.cookies.clear()
+    # подтверждённый адрес повторно занять нельзя
+    assert _register(client, email).status_code == 409
+
+
+def test_forged_session_of_unverified_account_is_rejected(client):
+    email = _email()
+    assert _register(client, email).status_code == 200
+    row = accounts.user_by_email(email)
+    token = session.jwt_encode(
+        {"sub": row["id"], "email": email, "sv": 0, "exp": time.time() + 3600}
+    )
+    me = client.get("/api/auth/me", cookies={session.SESSION_COOKIE: token})
+    assert me.status_code == 401
+
+
+def test_owner_rights_require_verified_email(client, monkeypatch):
+    email = _email("owner")
+    monkeypatch.setenv("PINLY_OWNER_EMAIL", email)
+    assert _register(client, email).status_code == 200
+    row = accounts.user_by_email(email)
+    # до подтверждения accounts.user_json не рисует «админ»
+    assert accounts.user_json(row)["isAdmin"] is False
+    token = session.jwt_encode(
+        {"sub": row["id"], "email": email, "sv": 0, "exp": time.time() + 3600}
+    )
+    assert client.get(
+        "/api/ev/summary", cookies={session.SESSION_COOKIE: token}
+    ).status_code == 403
+
+    assert _verify(client, email, mail.last_code(email)).status_code == 200
+    assert accounts.user_json(accounts.user_by_email(email))["isAdmin"] is True
+    assert client.get("/api/ev/summary").status_code == 200
+    client.cookies.clear()
+
+
+def test_registration_fails_closed_when_mail_is_not_configured(client, monkeypatch):
+    monkeypatch.setenv("PINLY_ENV", "production")
+    monkeypatch.delenv("PINLY_BREVO_API_KEY", raising=False)
+    monkeypatch.delenv("PINLY_MAIL_FROM", raising=False)
+    email = _email()
+    response = _register(client, email)
+    assert response.status_code == 503
+    assert response.json()["detail"] == "email_unavailable"
+    assert accounts.user_by_email(email) is None
+
+
+def test_dev_code_endpoint_is_closed_outside_dev_transport(client):
+    # в тестах транспорт capture, а не dev: ручки для e2e не существует
+    assert mail.transport() == "capture"
+    assert client.get("/api/auth/dev/code", params={"email": _email()}).status_code == 404
+
+
+def test_verified_user_can_use_the_site_normally(user):
+    assert user["client"].get("/api/auth/me", cookies=user["cookies"]).status_code == 200

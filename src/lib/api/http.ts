@@ -7,10 +7,9 @@
 export class ApiError extends Error {
   readonly status: number;
   /**
-   * Текст, который роут Next написал в поле `error` ответа: наши эндпоинты
-   * объясняют причину по-русски, и повторять эти строки на клиенте не нужно.
-   * У бэкенда поля `error` нет (там `detail`), поэтому для его ответов поле
-   * остаётся пустым и вызывающий судит только по статусу.
+   * Машинный код причины: роуты Next пишут его в `error`, FastAPI — в `detail`.
+   * По нему экран выбирает свой текст (например, email_not_verified), поэтому
+   * длинные и чужие строки отсекаются по длине.
    */
   readonly serverMessage?: string;
 
@@ -43,13 +42,19 @@ function reportUnauthorized(res: Response, endpoint: string): void {
   }
 }
 
-// Тело ответа ошибки читаем только ради короткого поля `error` наших же роутов:
-// длинный или чужой текст наружу не выпускаем — в него теоретически может
-// попасть кусок ответа провайдера.
+// Тело ответа ошибки читаем только ради короткого кода причины: длинный или
+// чужой текст наружу не выпускаем — в него теоретически может попасть кусок
+// ответа провайдера. Свои роуты Next кладут код в `error`, FastAPI — в `detail`.
 async function serverMessage(res: Response): Promise<string | undefined> {
   try {
-    const body = (await res.json()) as { error?: unknown };
-    return typeof body.error === "string" && body.error.length <= 300 ? body.error : undefined;
+    const body = (await res.json()) as { error?: unknown; detail?: unknown };
+    const text =
+      typeof body.error === "string"
+        ? body.error
+        : typeof body.detail === "string"
+          ? body.detail
+          : undefined;
+    return text && text.length <= 300 ? text : undefined;
   } catch {
     return undefined;
   }

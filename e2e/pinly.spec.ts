@@ -52,6 +52,33 @@ const open = async (
  await dismissOnboarding(page);
 };
 
+/** Последний код из письма. Доступен только при PINLY_MAIL_TRANSPORT=dev. */
+const emailCode = async (page: Page, email: string): Promise<string> => {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const res = await page.request.get(
+      `/api/auth/dev/code?email=${encodeURIComponent(email)}`,
+    );
+    if (res.ok()) return (await res.json()).code as string;
+    await page.waitForTimeout(100);
+  }
+  throw new Error(`код подтверждения для ${email} не появился`);
+};
+
+/**
+ * Регистрация через форму — два шага: аккаунт без сессии, затем код из письма.
+ * Адрес читаем из уже заполненного поля, чтобы не дублировать его в тестах.
+ */
+const signUpAndConfirm = async (page: Page) => {
+  const email = await page.getByLabel("Email", { exact: true }).inputValue();
+  const submit = page.getByRole("button", { name: "Зарегистрироваться" });
+  await submit.click();
+  await expect(page.getByRole("heading", { name: "Проверьте почту" })).toBeVisible();
+  const code = await emailCode(page, email);
+  await page.getByLabel("Код из письма").fill(code);
+  await page.getByRole("button", { name: "Подтвердить" }).click();
+  await expect(page).toHaveURL("/boards?welcome=1");
+};
+
 const stamp = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
 
 test("лента открывается и показывает пины", async ({ page }) => {
@@ -136,7 +163,7 @@ test("регистрация, секретная доска и коммента�
   await page.getByLabel("Email", { exact: true }).fill(`smoke${stamp}@example.test`);
   await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Зарегистрироваться" }).click();
+  await signUpAndConfirm(page);
   await expect(page).toHaveURL("/boards?welcome=1");
  await dismissOnboarding(page);  // после регистрации — к своим доскам
   // шапка увидела сессию без перезагрузки
@@ -186,7 +213,7 @@ test("доска, созданная во время загрузки списк
   await page.getByLabel("Email", { exact: true }).fill(`race${stamp}@example.test`);
   await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Зарегистрироваться" }).click();
+  await signUpAndConfirm(page);
   await expect(page).toHaveURL("/boards?welcome=1");
  await dismissOnboarding(page);
 
@@ -284,7 +311,7 @@ test("доска отдаёт превью для мессенджера и кн
   await page.getByLabel("Email", { exact: true }).fill(`share${stamp}@example.test`);
   await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Зарегистрироваться" }).click();
+  await signUpAndConfirm(page);
   // пока сессия не поднята, доски уходят в localStorage
   await expect(page).toHaveURL("/boards?welcome=1");
  await dismissOnboarding(page);  // после регистрации — к своим доскам
@@ -372,7 +399,7 @@ test("профиль мастера приезжает витриной, а не
   await page.getByLabel("Email", { exact: true }).fill(`profile${stamp}@example.test`);
   await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Зарегистрироваться" }).click();
+  await signUpAndConfirm(page);
   await expect(page).toHaveURL("/boards?welcome=1");
  await dismissOnboarding(page);
 
@@ -420,7 +447,7 @@ test("браузер считает визит и приход на доску �
   await page.getByLabel("Email", { exact: true }).fill(`track${stamp}@example.test`);
   await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Зарегистрироваться" }).click();
+  await signUpAndConfirm(page);
   await expect(page).toHaveURL("/boards?welcome=1");
  await dismissOnboarding(page);  // после регистрации — к своим доскам
 
@@ -498,7 +525,7 @@ test("мастер видит цифры своей доски", async ({ page, 
   await page.getByLabel("Email", { exact: true }).fill(`stats${stamp}@example.test`);
   await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Зарегистрироваться" }).click();
+  await signUpAndConfirm(page);
   await expect(page).toHaveURL("/boards?welcome=1");
  await dismissOnboarding(page);  // после регистрации — к своим доскам
 
@@ -541,7 +568,7 @@ test("заголовок пина не разрывает блок структ�
   await page.getByLabel("Email", { exact: true }).fill(`xss${Date.now()}@example.test`);
   await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Зарегистрироваться" }).click();
+  await signUpAndConfirm(page);
   await expect(page).toHaveURL("/boards?welcome=1");
  await dismissOnboarding(page);  // после регистрации — к своим доскам
 
@@ -631,7 +658,7 @@ test("после регистрации видно, что делать со с�
   await page.getByLabel("Email", { exact: true }).fill(`welcome${stamp}@example.test`);
   await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Зарегистрироваться" }).click();
+  await signUpAndConfirm(page);
 
   await expect(page).toHaveURL("/boards?welcome=1");
  await dismissOnboarding(page);
@@ -691,7 +718,7 @@ test("жалоба с чужой страницы доходит до сводк
   await page.getByLabel("Email", { exact: true }).fill(`owner${stamp}@example.test`);
   await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Зарегистрироваться" }).click();
+  await signUpAndConfirm(page);
   await expect(page).toHaveURL("/boards?welcome=1");
  await dismissOnboarding(page);
 
@@ -726,7 +753,11 @@ test("поле, режим и источник фото — в одной стр
 test("меню источников фото: камера, файл, буфер — открывается сразу по pick=1", async ({ page }) => {
   const menu = page.getByRole("menu");
   const trigger = page.getByRole("button", { name: /Добавить фото|Фото/ });
-  // вход в режим по ссылке из шапки разворачивает меню без лишнего тапа
+  // Вступление новому посетителю закрывается кликом, а любой клик вне меню
+  // закрывает и его, сбрасывая pick=1. Поэтому сначала проходим вступление,
+  // затем входим в режим по ссылке — иначе тест проверяет онбординг.
+  await open(page, "/", undefined, true);
+  await dismissOnboarding(page);
   await open(page, "/search?by=image&pick=1");
   await expect(menu).toBeVisible();
   await expect(menu.getByRole("menuitem", { name: /Камера/ })).toBeVisible();
@@ -806,6 +837,10 @@ test("пин с видео и слайдами листается и не лом
     data: { email, password: "secret12345", consent: true, display_name: "Мастер слайдов" },
   });
   expect(registered.ok()).toBe(true);
+  const verified = await page.request.post("/api/auth/verify-email", {
+    data: { email, code: await emailCode(page, email) },
+  });
+  expect(verified.ok()).toBe(true);
 
   await open(page, "/pin/new");
   await page.setInputFiles('input[type="file"]', [

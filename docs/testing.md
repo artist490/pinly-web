@@ -15,7 +15,7 @@ npm run perf:report        # LCP/FCP/CLS и байты на Pixel 7 + CPU×4 (н
 npm run build              # продакшн-сборка
 ```
 
-Текущий прогон: **97 pytest** + **23 Playwright** + аудит 34 проверки.
+Текущий прогон: **168 pytest** + **24 Playwright** + аудит 34 проверки.
 
 ## CI
 
@@ -44,10 +44,18 @@ npm run build              # продакшн-сборка
 
 В CI этого риска нет: задача `e2e` стартует бэкенд с
 `PINLY_DISABLE_RATE_LIMIT=1`, потому что смоук создаёт доски и комментирует с
-одного адреса десятки раз за прогон. Локально можно поступать так же —
-`PINLY_DISABLE_RATE_LIMIT=1 python -m uvicorn backend.app:app --port 8000`, —
-но только для браузерного смоука: pytest с этим флагом запускать нельзя
-(Gotcha №3).
+одного адреса десятки раз за прогон. Локально можно поступать так же:
+
+```bash
+PINLY_DISABLE_RATE_LIMIT=1 PINLY_MAIL_TRANSPORT=dev \
+  PINLY_ALLOW_LOCAL_ADMIN=1 \
+  python -m uvicorn backend.app:app --port 8000
+```
+
+`dev` обязателен: регистрация теперь двухшаговая, а тест забирает код из
+`/api/auth/dev/code`. Вне dev-транспорта (и всегда при `PINLY_ENV=production`)
+ручка отвечает 404. Флаг лимитов — только для браузерного смоука: pytest с ним
+запускать нельзя (Gotcha №3).
 
 ## Gotcha №3 — pytest запускается без `PINLY_DISABLE_RATE_LIMIT`
 
