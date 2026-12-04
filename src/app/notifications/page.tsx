@@ -23,6 +23,10 @@ const ACTION: Record<NotificationType, string> = {
   comment: "прокомментировал ваш пин",
   inspired: "вдохновился вашим пином",
   useful: "отметил ваш пин как полезный",
+  reply: "ответил на ваш комментарий",
+  comment_like: "оценил ваш комментарий",
+  group_pin: "добавил пин в вашу группу",
+  group_poster: "дал вам право публиковать в группе",
 };
 
 function TypeIcon({ type }: { type: NotificationType }) {
@@ -63,6 +67,30 @@ function TypeIcon({ type }: { type: NotificationType }) {
       return (
         <span className={`${cls} bg-surface text-foreground`}>
           <IconCheck {...icon} />
+        </span>
+      );
+    case "reply":
+      return (
+        <span className={`${cls} bg-surface text-foreground`}>
+          <IconComment {...icon} />
+        </span>
+      );
+    case "comment_like":
+      return (
+        <span className={`${cls} bg-surface text-danger`}>
+          <IconHeart {...icon} />
+        </span>
+      );
+    case "group_pin":
+      return (
+        <span className={`${cls} bg-surface text-foreground`}>
+          <IconFolder {...icon} />
+        </span>
+      );
+    case "group_poster":
+      return (
+        <span className={`${cls} bg-surface text-foreground`}>
+          <IconUserPlus {...icon} />
         </span>
       );
   }
