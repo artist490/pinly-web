@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Geist } from "next/font/google";
+import { GeistSans } from "geist/font/sans";
 import { BoardsProvider } from "@/lib/state/boards";
 import { LikesProvider } from "@/lib/state/likes";
 import { UserProvider } from "@/lib/state/session";
@@ -7,15 +7,11 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { HydrationSignal } from "@/components/ui/HydrationSignal";
 import { SwRegister } from "@/components/ui/SwRegister";
 import { Header } from "@/components/layout/Header";
+import { BottomNav } from "@/components/layout/BottomNav";
 import { Splash } from "@/components/layout/Splash";
 import { Onboarding } from "@/components/onboarding/Onboarding";
 import { SITE_URL } from "@/lib/site";
 import "./globals.css";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin", "cyrillic"],
-});
 
 
 export const metadata: Metadata = {
@@ -58,7 +54,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="ru"
-      className={`${geistSans.variable} antialiased`}
+      className={`${GeistSans.variable} antialiased`}
       suppressHydrationWarning
     >
       <head>
@@ -98,9 +94,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                 >
                   Перейти к содержимому
                 </a>
-                <main id="content" className="pb-16">
+                <main id="content">
                   {children}
                 </main>
+                <BottomNav />
                 <HydrationSignal />
                 <SwRegister />
               </LikesProvider>

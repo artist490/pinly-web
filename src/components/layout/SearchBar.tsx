@@ -27,21 +27,18 @@ export function SearchBar() {
     <>
       {/* На мобильном в шапке нет места на широкое поле: пять кнопок +
           логотип съедают строку, поле сжималось до иконки-кружка. Там поиск
-          — иконкой на страницу поиска, на sm+ — прежнее поле. */}
-      <div className="flex shrink-0 items-center gap-1 sm:hidden">
+          — иконкой на страницу поиска, на sm+ — прежнее поле. Кнопка камеры
+          осталась только на sm+: на странице поиска выбор по фото есть
+          всегда, а в шапке она была третьей лишней. */}
+      {/* На мобильном блок поиска занимает всё свободное место и прижимает
+          иконки к правому краю: логотип слева, действия справа. */}
+      <div className="flex min-w-0 flex-1 items-center justify-end gap-1 sm:hidden">
         <Link
           href="/search"
           aria-label="Поиск пинов"
           className="grid h-11 w-11 place-items-center rounded-full bg-surface"
         >
-          <IconSearch size={18} className="text-muted" />
-        </Link>
-        <Link
-          href="/search?by=image&pick=1"
-          aria-label="Поиск по фото"
-          className="grid h-11 w-11 place-items-center rounded-full bg-surface"
-        >
-          <IconCamera size={18} className="text-muted" />
+          <IconSearch size={20} className="text-foreground" />
         </Link>
       </div>
       <form

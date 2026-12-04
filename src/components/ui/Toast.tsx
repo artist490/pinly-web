@@ -52,7 +52,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div
         role="status"
         aria-live="polite"
-        className="pointer-events-none fixed inset-x-0 bottom-6 z-[60] flex flex-col items-center gap-2 px-4"
+        className="pointer-events-none fixed inset-x-0 bottom-20 z-[60] flex flex-col items-center gap-2 px-4 sm:bottom-6"
       >
         {items.map((item) => (
           <button
@@ -60,7 +60,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             type="button"
             onClick={() => retire(item.id)}
             aria-label="Закрыть сообщение"
-            className={`pointer-events-auto max-w-md rounded-full bg-foreground px-4 py-2.5 text-center text-sm font-medium text-background shadow-overlay ${
+            className={`glass-strong relative pointer-events-auto max-w-md rounded-full px-4 py-2.5 text-center text-sm font-medium text-foreground ${
               item.leaving ? "animate-sink" : "animate-rise"
             }`}
           >

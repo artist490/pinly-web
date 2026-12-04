@@ -25,6 +25,14 @@
   --elev-card: 0 6px 20px rgba(0, 0, 0, 0.14);
   --elev-overlay: 0 16px 40px rgba(0, 0, 0, 0.22);
   --motion-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  /* Жидкое стекло: полупрозрачная плоскость, размытость под ней и
+     волосяная кромка со световым бликом сверху. Токены на белом —
+     стекло едва заметно, в тёмной теме — заметнее. */
+  --glass-bg: color-mix(in srgb, var(--background) 72%, transparent);
+  --glass-bg-strong: color-mix(in srgb, var(--background) 86%, transparent);
+  --glass-border: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --glass-highlight: color-mix(in srgb, white 45%, transparent);
+  --glass-blur: 18px;
 }
 
 [data-theme="dark"] {
@@ -41,6 +49,10 @@
   --scrim: rgba(0, 0, 0, 0.65);
   --elev-card: 0 6px 20px rgba(0, 0, 0, 0.55);
   --elev-overlay: 0 16px 40px rgba(0, 0, 0, 0.7);
+  --glass-bg: color-mix(in srgb, var(--background) 62%, transparent);
+  --glass-bg-strong: color-mix(in srgb, var(--background) 82%, transparent);
+  --glass-border: color-mix(in srgb, white 14%, transparent);
+  --glass-highlight: color-mix(in srgb, white 12%, transparent);
 }
 
 @theme inline {
@@ -82,6 +94,132 @@
 html {
   background: var(--background);
   color-scheme: light;
+}
+
+/* Живой фон для стекла: два мягких пятна акцента под контентом.
+   Без него blur нечего размывать — стекло на ровном белом не читается. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: -10% -10% 25% -10%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(560px 420px at 10% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
+    radial-gradient(700px 480px at 95% 30%, color-mix(in srgb, var(--accent-strong) 10%, transparent), transparent 72%);
+}
+
+[data-theme="dark"] body::before {
+  background:
+    radial-gradient(560px 420px at 10% 0%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 70%),
+    radial-gradient(700px 480px at 95% 30%, color-mix(in srgb, var(--accent-strong) 7%, transparent), transparent 72%);
+}
+
+/* Плоскость стекла: размытие + насыщенность фона под ней, полупрозрачная
+   заливка, волосяная рамка и блик на верхней кромке (имитация кривизны).
+   .glass-strong — для всплывающих меню и диалогов над лентой. */
+/* Внимание: position здесь не задавать — unlayered CSS перебьёт Tailwind
+   sticky/fixed. Позиционирование — через утилиты на самом элементе. */
+.glass {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.6);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.6);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    inset 0 -1px 0 color-mix(in srgb, white 15%, transparent),
+    var(--elev-card);
+}
+
+.glass-strong {
+  background: var(--glass-bg-strong);
+  -webkit-backdrop-filter: blur(calc(var(--glass-blur) + 6px)) saturate(1.7);
+  backdrop-filter: blur(calc(var(--glass-blur) + 6px)) saturate(1.7);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    inset 0 -1px 0 color-mix(in srgb, white 15%, transparent),
+    var(--elev-overlay);
+}
+
+/* Линза активна (Chromium с url(#id) в backdrop-filter): заливку режем —
+   преломление должно быть видно, а не прятаться за 86% непрозрачности. */
+.glass-lens {
+  background: color-mix(in srgb, var(--background) 48%, transparent);
+}
+
+[data-theme="dark"] .glass-lens {
+  background: color-mix(in srgb, var(--background) 38%, transparent);
+}
+
+/* На узких экранах под шапкой всегда прокручиваются фото — прозрачность
+   режем сильнее, иначе иконки тонут в текстуре снимка. */
+@media (max-width: 639.98px) {
+  .glass-lens {
+    background: color-mix(in srgb, var(--background) 74%, transparent);
+  }
+  [data-theme="dark"] .glass-lens {
+    background: color-mix(in srgb, var(--background) 70%, transparent);
+  }
+}
+
+/* Спекуляр: свет падает сверху слева, мягкое пятно на передней поверхности.
+   Легче вспышки в фильтре линзы — работает и там, где линзы нет. */
+.glass::before,
+.glass-strong::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    120% 70% at 25% 0%,
+    var(--glass-highlight),
+    transparent 55%
+  );
+}
+
+/* У «меньше прозрачности» стекло бессмысленно: плотная поверхность,
+   без размытия и без живого фона. */
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .glass-strong {
+    background: var(--background);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .glass::before,
+  .glass-strong::before {
+    display: none;
+  }
+  body::before {
+    display: none;
+  }
+}
+
+/* Если blur не поддерживается — стекло превращается в плотную
+   поверхность без эффекта. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass {
+    background: var(--background);
+  }
+  .glass-strong {
+    background: var(--background);
+  }
+}
+
+/* Мобильная нижняя навигация фиксируется у нижней кромки, а iPhone home bar
+   уезжает поверх контента: отступ = высота панели + safe-area, чтобы лента
+   не заканчивалась под стеклом. */
+@media (max-width: 639.98px) {
+  body {
+    padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.glass-safe-bottom {
+  padding-bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));
 }
 
 html[data-theme="dark"] {

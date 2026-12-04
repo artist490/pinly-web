@@ -45,7 +45,7 @@ export function ThemeToggle() {
       type="button"
       onClick={() => applyTheme(theme === "dark" ? "light" : "dark")}
       aria-label={theme === "dark" ? "Светлая тема" : "Тёмная тема"}
-      className="grid h-11 w-11 place-items-center rounded-full text-muted hover:bg-surface-hover hover:text-foreground"
+      className="grid h-11 w-11 place-items-center rounded-full bg-surface text-foreground hover:bg-surface-hover"
     >
       {theme === "dark" ? <SunIcon /> : <MoonIcon />}
     </button>

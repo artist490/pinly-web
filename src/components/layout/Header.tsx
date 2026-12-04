@@ -15,6 +15,7 @@ import { NavLinks } from "@/components/layout/NavLinks";
 import { SearchBar } from "@/components/layout/SearchBar";
 import { MessagesLink, NotificationBell } from "@/components/layout/UnreadBadges";
 import { UserMenu } from "@/components/layout/UserMenu";
+import { LiquidGlass } from "@/components/ui/LiquidGlass";
 
 // Поле поиска вместе решением «показывать ли его»: usePathname внутри
 // Suspense-дыры, а не в шапке — статический шелл PPR-страниц не должен читать
@@ -29,7 +30,12 @@ function SearchSlot() {
 
 export function Header() {
   return (
-    <header className="sticky top-0 z-50 border-b border-border-soft bg-background/95 backdrop-blur">
+    <LiquidGlass
+      as="header"
+      strength={18}
+      band={16}
+      className="glass-strong sticky top-0 z-50 border-x-0 border-t-0"
+    >
       <div className="mx-auto flex w-full max-w-shell-wide items-center gap-3 px-4 py-2">
         <Link href="/" aria-label="Pinly — на главную" className="flex min-h-11 shrink-0 items-center gap-2">
           <LogoMark className="h-9 w-9 text-foreground" />
@@ -71,6 +77,6 @@ export function Header() {
           </Suspense>
         </nav>
       </div>
-    </header>
+    </LiquidGlass>
   );
 }
