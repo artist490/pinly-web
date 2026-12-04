@@ -81,6 +81,9 @@ ROUTES = (
     ("DELETE", "/api/pins/{pin_id}"),
     ("DELETE", "/api/users/{user_id}/follow"),
     ("GET", "/api/auth/me"),
+    # вход по QR-коду (backend/qrlogin.py): картинка и опрос состояния
+    ("GET", "/api/auth/qr/{token}/image.svg"),
+    ("GET", "/api/auth/qr/{token}/status"),
     ("GET", "/api/boards"),
     ("GET", "/api/boards/{board_id}/public"),
     ("GET", "/api/admin/reports"),
@@ -130,6 +133,10 @@ ROUTES = (
     ("POST", "/api/auth/login"),
     ("POST", "/api/auth/logout"),
     ("POST", "/api/auth/register"),
+    # вход по QR-коду: заявка, подтверждение с телефона и выдача сессии
+    ("POST", "/api/auth/qr/start"),
+    ("POST", "/api/auth/qr/{token}/approve"),
+    ("POST", "/api/auth/qr/{token}/claim"),
     ("POST", "/api/boards"),
     ("POST", "/api/admin/reports/{report_id}/resolve"),
     ("POST", "/api/chats"),

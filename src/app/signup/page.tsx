@@ -13,6 +13,15 @@ import { track } from "@/lib/track";
 import { Field } from "@/components/ui/Field";
 import { resetOnboarding } from "@/lib/onboarding";
 
+// ?next= — вернуться на страницу подтверждения QR: телефон мог прийти сюда,
+// потому что на нём ещё нет аккаунта. Читаем в момент перехода, а не в
+// эффекте: значение нужно только в обработчике (там window уже есть).
+// Только внутренние пути: «//evil.com» браузер понял бы как чужой сайт.
+function afterSignup(): string {
+  const raw = new URLSearchParams(window.location.search).get("next");
+  return raw && raw.startsWith("/") && !raw.startsWith("//") ? raw : "/boards?welcome=1";
+}
+
 export default function SignupPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -42,7 +51,7 @@ export default function SignupPage() {
       window.dispatchEvent(new Event("pinly:onboarding:reset"));
       // не в ленту чужих картинок, а к своим доскам — там объяснение, что
       // показывать заказчику
-      await finish("/boards?welcome=1");
+      await finish(afterSignup());
     } catch (err) {
       fail(
         isStatus(err, 409)

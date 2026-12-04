@@ -1,17 +1,30 @@
 "use client";
 
-// Вход по email+паролю: сессию ставит Python-бэкенд (httpOnly-cookie).
+// Вход: пароль или QR-код. Сессию в обоих случаях ставит Python-бэкенд
+// (httpOnly-cookie), разница только в том, кто её выдаёт — форма или телефон.
 
 import { useState } from "react";
 import { apiLogin } from "@/lib/api/auth";
 import { isStatus } from "@/lib/api/http";
 import { AuthError, AuthShell, AuthSubmit } from "@/components/auth/AuthShell";
+import { QrLogin } from "@/components/auth/QrLogin";
 import { useAuthFlow } from "@/components/auth/useAuthFlow";
 import { Field } from "@/components/ui/Field";
+
+// ?next= — куда вернуться после входа. Так телефон, пришедший по QR,
+// возвращается на страницу подтверждения, а не в ленту.
+// Читаем в момент перехода, а не в эффекте: значение нужно только в обработчике
+// (там window уже есть), и это избавляет от setState внутри эффекта.
+// Только внутренние пути: «//evil.com» браузер понял бы как чужой сайт.
+function nextPath(): string {
+  const raw = new URLSearchParams(window.location.search).get("next");
+  return raw && raw.startsWith("/") && !raw.startsWith("//") ? raw : "/";
+}
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [qr, setQr] = useState(false);
   const { busy, error, start, finish, fail } = useAuthFlow();
 
   const signIn = async (e: React.FormEvent) => {
@@ -19,7 +32,7 @@ export default function LoginPage() {
     start();
     try {
       await apiLogin(email, password);
-      await finish();
+      await finish(nextPath());
     } catch (err) {
       fail(
         isStatus(err, 401)
@@ -29,6 +42,8 @@ export default function LoginPage() {
     }
   };
 
+  const done = () => finish(nextPath());
+
   return (
     <AuthShell
       title="Вход в Pinly"
@@ -36,26 +51,48 @@ export default function LoginPage() {
       href="/signup"
       linkLabel="Зарегистрируйтесь"
     >
-      <form onSubmit={signIn} className="mt-8 space-y-4">
-        <Field
-          label="Email"
-          type="email"
-          autoComplete="email"
-          required
-          value={email}
-          onChange={setEmail}
-        />
-        <Field
-          label="Пароль"
-          type="password"
-          autoComplete="current-password"
-          required
-          value={password}
-          onChange={setPassword}
-        />
-        <AuthError message={error} />
-        <AuthSubmit busy={busy} label="Войти" busyLabel="Входим…" />
-      </form>
+      {qr ? (
+        <>
+          <QrLogin onDone={done} />
+          <button
+            type="button"
+            onClick={() => setQr(false)}
+            className="mt-4 flex min-h-11 w-full items-center justify-center text-sm font-semibold text-accent-strong hover:underline"
+          >
+            Войти по паролю
+          </button>
+        </>
+      ) : (
+        <>
+          <form onSubmit={signIn} className="mt-8 space-y-4">
+            <Field
+              label="Email"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={setEmail}
+            />
+            <Field
+              label="Пароль"
+              type="password"
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={setPassword}
+            />
+            <AuthError message={error} />
+            <AuthSubmit busy={busy} label="Войти" busyLabel="Входим…" />
+          </form>
+          <button
+            type="button"
+            onClick={() => setQr(true)}
+            className="mt-4 flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-border-soft text-sm font-semibold transition-colors duration-150 hover:bg-surface-card"
+          >
+            Войти по QR-коду
+          </button>
+        </>
+      )}
     </AuthShell>
   );
 }

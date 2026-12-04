@@ -74,3 +74,53 @@ export async function apiUploadAvatar(file: File): Promise<void> {
 export async function apiDeleteAccount(): Promise<void> {
   await requestJson("/api/auth/account", { method: "DELETE" });
 }
+
+// --- вход по QR-коду (backend/qrlogin.py) ---
+
+export type QrStart = {
+  token: string;
+  /** Сколько секунд код остаётся действительным. */
+  expiresIn: number;
+  /** Адрес, зашитый в QR: уже с сетевым IP, а не с localhost. */
+  approveUrl: string;
+  imageUrl: string;
+};
+
+/** pending — ждём телефон; approved — подтверждён, можно забирать; claimed —
+ * код уже использован; expired — истёк; unknown — сервер его не знает. */
+export type QrStatus = "pending" | "approved" | "claimed" | "expired" | "unknown";
+
+/**
+ * Начать вход по QR. origin передаём сами: за прокси бэкенд видит только
+ * 127.0.0.1:8000 и не может восстановить настоящий адрес сайта.
+ */
+export async function apiQrStart(origin: string): Promise<QrStart> {
+  return requestJson<QrStart>("/api/auth/qr/start", {
+    method: "POST",
+    body: JSON.stringify({ origin }),
+  });
+}
+
+export async function apiQrStatus(token: string): Promise<QrStatus> {
+  const data = await requestJson<{ status: QrStatus }>(
+    `/api/auth/qr/${encodeURIComponent(token)}/status`,
+  );
+  return data.status;
+}
+
+/** Подтверждение с телефона: требует активной сессии на нём. */
+export async function apiQrApprove(token: string): Promise<void> {
+  await requestJson(`/api/auth/qr/${encodeURIComponent(token)}/approve`, {
+    method: "POST",
+    body: "{}",
+  });
+}
+
+/** Компьютер забирает подтверждение и получает свою сессионную куку. */
+export async function apiQrClaim(token: string): Promise<AccountUser> {
+  const data = await requestJson<{ user: AccountUser }>(
+    `/api/auth/qr/${encodeURIComponent(token)}/claim`,
+    { method: "POST", body: "{}" },
+  );
+  return data.user;
+}

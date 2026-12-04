@@ -38,6 +38,17 @@ class DisplayNameBody(BaseModel):
     display_name: str
 
 
+class QrStartBody(BaseModel):
+    """Вход по QR: браузер сообщает свой origin.
+
+    Бэкенд за Next-прокси видит адресом 127.0.0.1:8000, поэтому настоящий
+    адрес сайта (и порт) из запроса не восстановить. Клиент присылает его сам,
+    а сервер лишь подставляет сетевой IP вместо localhost.
+    """
+
+    origin: str = ""
+
+
 class BoardTitleBody(BaseModel):
     title: str
     is_secret: bool = False

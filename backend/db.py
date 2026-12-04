@@ -211,6 +211,16 @@ create table if not exists reports (
   detail       text
 );
 create index if not exists reports_status_idx on reports (status, created_at desc);
+create table if not exists qr_logins (
+  token       text primary key,
+  user_id     text references users(id) on delete cascade,
+  approve_url text,
+  created_at  real not null,
+  expires_at  real not null,
+  approved_at real,
+  claimed_at  real
+);
+create index if not exists qr_logins_expiry_idx on qr_logins (expires_at);
 """
 
 # Колонки, появившиеся после первой версии базы. Порядок = порядок применения:
@@ -231,6 +241,9 @@ MIGRATIONS = (
     # флагом auto_review, пояснение вердикта уходит в detail
     "alter table reports add column auto_review integer not null default 0",
     "alter table reports add column detail text",
+    # адрес подтверждения хранится в самой заявке: картинку QR отдаёт отдельный
+    # GET без тела запроса, и восстановить из него origin браузера неоткуда
+    "alter table qr_logins add column approve_url text",
 )
 
 # Индексы по свежедобавленным колонкам: в SCHEMA их ставить нельзя — на старой
