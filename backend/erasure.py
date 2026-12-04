@@ -9,7 +9,7 @@
 
 import sqlite3
 
-from . import accounts, boards, chats, groups, likes, media, moderation, notifications, pins, slides, social, uploads
+from . import accounts, boards, chats, groups, likes, media, moderation, notifications, pins, reactions, slides, social, uploads
 from .db import connection
 
 
@@ -22,6 +22,7 @@ def erase_pin(pin: sqlite3.Row) -> None:
         slide_names = slides.filenames_of(conn, pin_id)
         boards.remove_pin_rows(conn, pin_id)
         likes.remove_pin_rows(conn, pin_id)
+        reactions.remove_pin_rows(conn, pin_id)
         social.remove_pin_rows(conn, pin_id)
         # уведомления о лайках/сохранениях/комментариях мёртвого пина не нужны
         notifications.remove_pin_rows(conn, pin_id)
@@ -52,6 +53,7 @@ def erase_account(user: sqlite3.Row) -> None:
         boards.remove_rows_of_user_pins(conn, user_id)
         likes.remove_user_rows(conn, user_id)
         likes.remove_rows_of_user_pins(conn, user_id)
+        reactions.remove_rows_of_user_pins(conn, user_id)
         social.remove_user_rows(conn, user_id)
         social.remove_rows_of_user_pins(conn, user_id)
         groups.remove_rows_of_user_pins(conn, user_id)

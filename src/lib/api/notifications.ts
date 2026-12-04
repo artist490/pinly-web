@@ -1,9 +1,9 @@
-// Уведомления: личные события (лайк, сохранение, подписка, комментарий).
+// Уведомления: личные события (лайк, реакция, сохранение, подписка, комментарий).
 // Список и счётчик отдаёт бэкенд строго по своей сессии.
 
 import { requestJson } from "@/lib/api/http";
 
-export type NotificationType = "like" | "save" | "follow" | "comment";
+export type NotificationType = "like" | "save" | "follow" | "comment" | "inspired" | "useful";
 
 export type NotificationItem = {
   id: string;

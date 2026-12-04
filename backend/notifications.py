@@ -1,5 +1,5 @@
-# Личные уведомления: таблица notifications — лайки, сохранения в доску,
-# подписки и комментарии на собственных пинах пользователя.
+# Личные уведомления: таблица notifications — лайки, реакции, сохранения в
+# доску, подписки и комментарии на собственных пинах пользователя.
 #
 # Индивидуальность гарантируется сервером: список отдаётся только по сессии
 # (me["id"]), чужие уведомления недоступны ни в каком виде. Свои действия
@@ -64,6 +64,11 @@ def notify_save(actor_id: str, pin_id: str) -> None:
 
 def notify_comment(actor_id: str, pin_id: str) -> None:
     _notify_pin_owner(actor_id, pin_id, "comment")
+
+
+def notify_reaction(actor_id: str, pin_id: str, kind: str) -> None:
+    """Тип уведомления совпадает с видом реакции: inspired или useful."""
+    _notify_pin_owner(actor_id, pin_id, kind)
 
 
 def notify_reply(actor_id: str, recipient_id: str, pin_id: str | None) -> None:

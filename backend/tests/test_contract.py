@@ -73,6 +73,7 @@ ROUTES = (
     ("DELETE", "/api/comments/{comment_id}"),
     ("DELETE", "/api/comments/{comment_id}/like"),
     ("DELETE", "/api/likes/{pin_id}"),
+    ("DELETE", "/api/pin/{pin_id}/reactions/{kind}"),
     ("DELETE", "/api/groups/{group_id}"),
     ("DELETE", "/api/groups/{group_id}/pins/{pin_id}"),
     ("DELETE", "/api/media/{media_id}"),
@@ -98,6 +99,7 @@ ROUTES = (
     ("GET", "/api/img"),
     ("GET", "/api/img/download"),
     ("GET", "/api/likes"),
+    ("GET", "/api/pin/{pin_id}/reactions"),
     ("GET", "/api/groups/{group_id}"),
     ("GET", "/api/groups/{group_id}/members"),
     ("GET", "/api/mealdb/list"),
@@ -152,6 +154,7 @@ ROUTES = (
     ("PUT", "/api/comments/{comment_id}/like"),
     ("PUT", "/api/groups/{group_id}/pins/{pin_id}"),
     ("PUT", "/api/likes/{pin_id}"),
+    ("PUT", "/api/pin/{pin_id}/reactions/{kind}"),
 )
 
 

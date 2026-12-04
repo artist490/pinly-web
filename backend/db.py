@@ -56,6 +56,14 @@ create table if not exists likes (
   created_at real not null,
   primary key (user_id, pin_id)
 );
+create table if not exists pin_reactions (
+  user_id    text not null references users(id) on delete cascade,
+  pin_id     text not null,
+  kind       text not null,
+  created_at real not null,
+  primary key (user_id, pin_id, kind)
+);
+create index if not exists pin_reactions_pin_idx on pin_reactions (pin_id, kind);
 create table if not exists pins (
   id          text primary key,
   user_id     text not null references users(id) on delete cascade,

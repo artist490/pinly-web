@@ -12,7 +12,7 @@ import { useUser } from "@/lib/state/session";
 import { timeAgo } from "@/lib/time";
 import { Avatar } from "@/components/ui/Avatar";
 import { SignInGate } from "@/components/ui/SignInGate";
-import { IconBell, IconComment, IconFolder, IconHeart, IconUserPlus } from "@/components/ui/Icons";
+import { IconBell, IconCheck, IconComment, IconFolder, IconHeart, IconImage, IconUserPlus } from "@/components/ui/Icons";
 
 // Текст действия — согласуется с мужским именем автора события по умолчанию,
 // как в RU-интерфейсах Pinterest/VK; пол автора серверу неизвестен.
@@ -21,6 +21,8 @@ const ACTION: Record<NotificationType, string> = {
   save: "сохранил ваш пин",
   follow: "подписался на вас",
   comment: "прокомментировал ваш пин",
+  inspired: "вдохновился вашим пином",
+  useful: "отметил ваш пин как полезный",
 };
 
 function TypeIcon({ type }: { type: NotificationType }) {
@@ -49,6 +51,18 @@ function TypeIcon({ type }: { type: NotificationType }) {
       return (
         <span className={`${cls} bg-surface text-foreground`}>
           <IconComment {...icon} />
+        </span>
+      );
+    case "inspired":
+      return (
+        <span className={`${cls} bg-surface text-foreground`}>
+          <IconImage {...icon} />
+        </span>
+      );
+    case "useful":
+      return (
+        <span className={`${cls} bg-surface text-foreground`}>
+          <IconCheck {...icon} />
         </span>
       );
   }

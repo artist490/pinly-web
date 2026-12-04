@@ -20,7 +20,7 @@ if (process.env.PINLY_REQUIRE_SITE_URL === "1" && !process.env.NEXT_PUBLIC_SITE_
 // забытый подпуть — это не 404, а тихо вернувшийся Next-роут.
 //
 // Особые случаи отдельно: /api/feed и /api/img — роуты самого Next (у ленты
-// оттуда только /api/feed/subscriptions), /api/pin/:pid/comments живёт внутри
+// оттуда только /api/feed/subscriptions), /api/pin/:pid/comments и /reactions живут внутри
 // чужого префикса.
 const BACKEND_PREFIXES = [
   "/api/auth",
@@ -131,6 +131,8 @@ const nextConfig: NextConfig = {
         ]),
         ...BACKEND_EXACT.map((path) => toBackend(backend, path)),
         toBackend(backend, "/api/pin/:pid/comments"),
+        toBackend(backend, "/api/pin/:pid/reactions"),
+        toBackend(backend, "/api/pin/:pid/reactions/:kind"),
       ],
     };
   },

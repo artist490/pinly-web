@@ -15,6 +15,7 @@ import { Comments } from "@/components/pin/Comments";
 import { MasonryGrid } from "@/components/ui/MasonryGrid";
 import { OwnerControls } from "@/components/pin/OwnerControls";
 import { PinActions } from "@/components/pin/PinActions";
+import { ReactionBar } from "@/components/pin/ReactionBar";
 import { ReportButton } from "@/components/report/ReportButton";
 import { SaveControls } from "@/components/pin/SaveControls";
 import { IconArrowLeft, IconHeart } from "@/components/ui/Icons";
@@ -112,6 +113,7 @@ export function PinDetail({ pin, related }: { pin: Pin; related: Pin[] }) {
             <SaveControls pin={pin} size="large" />
           </div>
           <PinActions pin={pin} />
+          <ReactionBar pinId={pin.id} />
 
           <h1 className="mt-4 text-2xl font-extrabold leading-snug sm:text-3xl">{pin.title}</h1>
           {pin.description && (
