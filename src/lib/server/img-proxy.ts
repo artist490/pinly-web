@@ -23,6 +23,9 @@ const ALLOWED_IMG_HOSTS = [
   "themealdb.com",
   "www.themealdb.com",
   "i.ibb.co", // CDN бесплатного хостинга ImgBB
+  "wallhaven.cc", // обои: превью и оригиналы Wallhaven
+  "th.wallhaven.cc",
+  "imgs.xkcd.com", // комиксы xkcd
 ];
 
 export function isAllowedImgHost(host: string): boolean {

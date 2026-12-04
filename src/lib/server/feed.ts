@@ -13,9 +13,11 @@ import { commonsPins, getCommonsPin } from "@/lib/server/providers/commons";
 import { clevelandPins, getClevelandPin } from "@/lib/server/providers/cleveland";
 import { getMealPin, mealdbPins } from "@/lib/server/providers/mealdb";
 import { getMetPin, metPins } from "@/lib/server/providers/met";
+import { getWallhavenPin, wallhavenPins } from "@/lib/server/providers/wallhaven";
+import { getXkcdPin, xkcdPins } from "@/lib/server/providers/xkcd";
 import { embedTexts, embeddingsEnabled } from "@/lib/server/providers/embeddings";
 import { loadStore, searchVectors } from "@/lib/server/vector-store";
-import { queriesFor } from "@/lib/server/queries";
+import { MEME_QUERIES, queriesFor } from "@/lib/server/queries";
 import { backendJson } from "@/lib/server/backend";
 
 export { SESSION_COOKIE } from "@/lib/server/backend";
@@ -36,6 +38,8 @@ const DETAIL_LOADERS: Record<string, DetailLoader> = {
   cle: getClevelandPin,
   wc: getCommonsPin,
   meal: getMealPin,
+  wh: getWallhavenPin,
+  xkcd: getXkcdPin,
 };
 
 function splitId(id: string): { source: string; rest: string } {
@@ -90,6 +94,24 @@ async function categoryExtras(category: string | undefined, cursor: number): Pro
   try {
     if (category === "Рецепты") return await mealdbPins(page, 8);
 
+    // Мемы: свободные мемы из Commons плюс комиксы xkcd. Два источника, потому
+    // что по отдельности каждый быстро выдыхается — мемов в Commons немного,
+    // а xkcd даёт по одному кадру на страницу.
+    if (category === "Мемы") {
+      const query = MEME_QUERIES[cursor % MEME_QUERIES.length];
+      const [meme, comics] = await Promise.all([
+        commonsPins(query, "Мемы", page, 5),
+        xkcdPins(page, 3),
+      ]);
+      return [...meme, ...comics];
+    }
+
+    // Обои: Wallhaven отдаёт готовые превью с точными размерами.
+    if (category === "Обои") {
+      const queries = queriesFor("Обои");
+      return await wallhavenPins(queries[cursor % queries.length], "Обои", page, 8);
+    }
+
     const terms = category ? MUSEUM_TERMS[category] : undefined;
     // проверка category рядом с terms — иначе TS не видит, что строка уже не undefined
     if (terms && category) {
@@ -102,7 +124,19 @@ async function categoryExtras(category: string | undefined, cursor: number): Pro
 
     // общий фид и остальные категории — Wikimedia Commons
     const queries = queriesFor(category);
-    return await commonsPins(queries[cursor % queries.length], category ?? "идеи", page, 6);
+    const common = commonsPins(queries[cursor % queries.length], category ?? "идеи", page, 6);
+
+    // Общая лента: к Commons периодически подмешиваем мемы и обои, иначе они
+    // видны только тем, кто зашёл в категорию. Периоды разные (3 и 4), чтобы
+    // страницы не совпадали и лента не выглядела однообразной.
+    if (!category) {
+      const groups: Array<Promise<Pin[]>> = [common];
+      if (cursor % 3 === 0) groups.push(xkcdPins(page, 3));
+      if (cursor % 4 === 0) groups.push(wallhavenPins("abstract", "Обои", page, 4));
+      return (await Promise.all(groups)).flat();
+    }
+
+    return await common;
   } catch {
     return [];
   }
