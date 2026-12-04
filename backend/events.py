@@ -248,3 +248,58 @@ def board_stats(me_id: str, board_id_raw: str, days: int) -> dict:
             for r in channels
         ],
     }
+
+
+# Что автор видит о своих пинах: показы, сохранения и дочитанные слайды.
+# Собственные действия автора не считаются — иначе он накручивает себе цифры.
+AUTHOR_NAMES = ("pin_view", "pin_save", "slide_view")
+
+
+def author_stats(me_id: str, days: int) -> dict:
+    """Цифры по пинам автора за окно. Только счётчики, без посетителей и
+    рефереров: как и в board_stats, наружу не уходят хеши и адреса."""
+    window = window_days(days, 30)
+    since = f"-{window - 1} days"
+    external = "(e.user_id is null or e.user_id != ?)"
+    names = ", ".join(f"'{n}'" for n in AUTHOR_NAMES)
+    with connection() as conn:
+        # пины автора без событий тоже нужны: нулевой пин — это ответ «пока не смотрели»
+        rows = conn.execute(
+            "select p.id as pin, p.title as title,"
+            " sum(case when e.name = 'pin_view' then 1 else 0 end) as views,"
+            " sum(case when e.name = 'pin_save' then 1 else 0 end) as saves,"
+            " sum(case when e.name = 'slide_view' then 1 else 0 end) as slides"
+            " from pins p"
+            f" left join events e on e.pin_id = p.id and e.name in ({names})"
+            f" and e.day >= date('now', ?) and {external}"
+            " where p.user_id = ?"
+            " group by p.id order by views desc, saves desc, p.created_at desc limit 50",
+            (since, me_id, me_id),
+        ).fetchall()
+        totals = conn.execute(
+            "select e.name as name, count(*) as c"
+            " from events e join pins p on p.id = e.pin_id"
+            f" where p.user_id = ? and e.name in ({names})"
+            f" and e.day >= date('now', ?) and {external}"
+            " group by e.name",
+            (me_id, since, me_id),
+        ).fetchall()
+    counts = {r["name"]: r["c"] for r in totals}
+    return {
+        "days": window,
+        "totals": {
+            "views": counts.get("pin_view", 0),
+            "saves": counts.get("pin_save", 0),
+            "slides": counts.get("slide_view", 0),
+        },
+        "pins": [
+            {
+                "id": r["pin"],
+                "title": r["title"],
+                "views": r["views"],
+                "saves": r["saves"],
+                "slides": r["slides"],
+            }
+            for r in rows
+        ],
+    }

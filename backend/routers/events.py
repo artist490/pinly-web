@@ -41,3 +41,9 @@ def event_board(
 ) -> dict:
     """Цифры по одной доске — только её владельцу."""
     return events.board_stats(me["id"], board, days)
+
+
+@router.get("/api/ev/author")
+def event_author(days: int = 30, me: sqlite3.Row = Depends(current_user)) -> dict:
+    """Цифры по своим пинам — показы, сохранения, слайды. Только владельцу."""
+    return events.author_stats(me["id"], days)

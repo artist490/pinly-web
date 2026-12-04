@@ -17,6 +17,7 @@ import { IconCompass, IconLock } from "@/components/ui/Icons";
 import { Avatar } from "@/components/ui/Avatar";
 import { ConfirmDialog } from "@/components/ui/Confirm";
 import { MasonryGrid } from "@/components/ui/MasonryGrid";
+import { AuthorStats } from "@/components/profile/AuthorStats";
 import { ProfileEditor } from "@/components/profile/ProfileEditor";
 import { PublicProfile } from "@/components/profile/PublicProfile";
 
@@ -146,6 +147,8 @@ export function ProfileView({ id }: { id: string }) {
           ))}
         </ul>
       )}
+
+      <AuthorStats />
 
       <section className="mt-10">
         <div className="flex items-center justify-between">

@@ -87,6 +87,7 @@ ROUTES = (
     ("GET", "/api/chats/unread"),
     ("GET", "/api/chats/{chat_id}"),
     ("GET", "/api/chats/{chat_id}/messages"),
+    ("GET", "/api/ev/author"),
     ("GET", "/api/ev/board"),
     ("GET", "/api/ev/summary"),
     ("GET", "/api/feed"),
