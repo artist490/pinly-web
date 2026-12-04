@@ -9,7 +9,10 @@ import { Intro } from "@/components/onboarding/Intro";
 import { Tour } from "@/components/onboarding/Tour";
 import { introSeen, markIntroSeen, resetOnboarding, tourDone } from "@/lib/onboarding";
 
-const AUTH_PAGE = /^\/(login|signup)(\/|$)/;
+// Страницы, где онбординг мешает делу: формы входа и подтверждение QR с
+// телефона. На /qr вступление закрывало бы кнопку «Подтвердить вход» — а
+// человек пришёл сюда на несколько секунд.
+const AUTH_PAGE = /^\/(login|signup|qr)(\/|$)/;
 
 export function Onboarding() {
   const [intro, setIntro] = useState(false);

@@ -41,8 +41,9 @@ export function Splash() {
   useEffect(() => {
     if (introSeen()) return;
     // На экране входа анимация задерживала бы вход, а после регистрации
-    // вступление включится само (см. signup/page.tsx).
-    if (/^\/(login|signup)(\/|$)/.test(window.location.pathname)) {
+    // вступление включится само (см. signup/page.tsx). Страница подтверждения
+    // QR — тоже не место для заставки: она пришла из камеры на пару секунд.
+    if (/^\/(login|signup|qr)(\/|$)/.test(window.location.pathname)) {
       markIntroSeen();
       return;
     }

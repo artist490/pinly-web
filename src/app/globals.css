@@ -623,10 +623,18 @@ html[data-intro="on"] body {
   letter-spacing: -0.045em;
 }
 
-.intro-word span {
+/* Слово собирается по буквам: каждая выезжает снизу из-под маски и встаёт
+   на своё место с лёгким перелётом. --i приходит из разметки, поэтому
+   задержка считается в CSS, а не в JS: нет ни одного лишнего ре-рендера. */
+.intro-word {
+  display: flex;
+}
+
+.intro-letter {
   display: block;
-  transform: translateX(-101%);
-  animation: intro-word 900ms var(--motion-ease) 1250ms both;
+  transform: translateY(105%) rotate(6deg);
+  transform-origin: 50% 100%;
+  animation: intro-letter 820ms var(--motion-ease) calc(1180ms + var(--i, 0) * 85ms) both;
 }
 
 .intro-tag {
@@ -678,6 +686,12 @@ html[data-intro="on"] body {
   overflow: hidden;
   padding: 12px;
   background: var(--background);
+  /* Параллакс: Intro.tsx пишет --px/--py по движению курсора. Смещение
+     маленькое и с запасом по краям (стена чуть больше окна), иначе на
+     краях показалась бы пустая полоса. */
+  transform: translate3d(var(--px, 0px), var(--py, 0px), 0) scale(1.04);
+  transition: transform 220ms var(--motion-ease);
+  will-change: transform;
 }
 
 /* Мягкие края стены: карточки уходят под фон, а не обрезаются ножом. */
@@ -755,8 +769,16 @@ html[data-intro="on"] body {
   }
 }
 
-@keyframes intro-word {
-  to {
+@keyframes intro-letter {
+  0% {
+    opacity: 0;
+    transform: translateY(105%) rotate(6deg);
+  }
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
     transform: none;
   }
 }

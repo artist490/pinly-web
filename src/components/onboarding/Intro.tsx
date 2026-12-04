@@ -1,9 +1,16 @@
 "use client";
 
 // Вступление первого визита: знак-пин падает на место, слово «Pinly»
-// выезжает из-за края, справа поднимается стена пинов. Показывается один
+// собирается из букв, справа поднимается стена пинов. Показывается один
 // раз на устройстве (флаги — src/lib/onboarding.ts) и заново после
-// регистрации. Экран не запирает сайт: «Пропустить», Esc и таймер.
+// регистрации.
+//
+// Экран не закрывается сам: он ждёт человека — кнопку «Начать сохранять»,
+// «Пропустить» или Esc. Авто-таймера нет намеренно: анимация должна
+// доиграть и дать прочитать фразу, а не исчезнуть под рукой.
+//
+// Стена реагирует на курсор лёгким параллаксом (только там, где есть
+// точный указатель и не просили «меньше движения»).
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { LogoMark } from "@/components/ui/LogoMark";
@@ -41,11 +48,11 @@ function makeColumns(count = 6): Pin[][] {
   });
 }
 
-// 4400 мс — последняя строка анимации садится на 2650 мс, остаётся время
-// прочитать фразу и нажать кнопку. При «меньше движения» экран закрывается
-// почти сразу: анимации в CSS уже выклюшены.
-const AUTO_CLOSE_MS = 4400;
-const AUTO_CLOSE_REDUCED_MS = 900;
+const WORD = "Pinly";
+
+// Фокус уводим на кнопку, когда буквы уже встали: до этого её ещё нет на
+// экране, и прыжок фокуса выглядел бы как мигание.
+const FOCUS_DELAY_MS = 1900;
 
 export function Intro({ onDone }: { onDone: () => void }) {
   const [columns] = useState(() => makeColumns());
@@ -53,6 +60,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
   const doneRef = useRef(false);
   const onDoneRef = useRef(onDone);
   const startRef = useRef<HTMLButtonElement>(null);
+  const wallRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     onDoneRef.current = onDone;
@@ -63,7 +71,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
     doneRef.current = true;
     setClosing(true);
     // даём кадру доиграть фейд (см. .intro-closing в globals.css), затем
-    // снимаем слой; при reduced-motion фейд не виден — таймер тот же
+    // снимаем слой
     window.setTimeout(() => onDoneRef.current(), 240);
   }, []);
 
@@ -71,22 +79,49 @@ export function Intro({ onDone }: { onDone: () => void }) {
     const root = document.documentElement;
     root.dataset.intro = "on";
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const timer = window.setTimeout(close, reduced ? AUTO_CLOSE_REDUCED_MS : AUTO_CLOSE_MS);
     const focusTimer = window.setTimeout(
       () => startRef.current?.focus({ preventScroll: true }),
-      reduced ? 0 : 1700,
+      reduced ? 0 : FOCUS_DELAY_MS,
     );
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
     };
     document.addEventListener("keydown", onKey);
     return () => {
-      window.clearTimeout(timer);
       window.clearTimeout(focusTimer);
       document.removeEventListener("keydown", onKey);
       delete root.dataset.intro;
     };
   }, [close]);
+
+  // Параллакс стены: смещение в пределах десятка пикселей, поэтому это
+  // глубина, а не карусель. Слушаем окно, а не сам слой, — курсор может
+  // быть где угодно, включая левую половину с текстом.
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) return;
+    const wall = wallRef.current;
+    if (!wall) return;
+    let frame = 0;
+    let lastX = 0;
+    let lastY = 0;
+    const apply = () => {
+      frame = 0;
+      wall.style.setProperty("--px", `${(lastX * -26).toFixed(2)}px`);
+      wall.style.setProperty("--py", `${(lastY * -18).toFixed(2)}px`);
+    };
+    const onMove = (e: PointerEvent) => {
+      lastX = e.clientX / window.innerWidth - 0.5;
+      lastY = e.clientY / window.innerHeight - 0.5;
+      if (frame) return;
+      frame = window.requestAnimationFrame(apply);
+    };
+    window.addEventListener("pointermove", onMove, { passive: true });
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, []);
 
   return (
     <div
@@ -104,7 +139,15 @@ export function Intro({ onDone }: { onDone: () => void }) {
           <LogoMark className="intro-logo" priority />
         </span>
         <h2 id="intro-title" className="intro-word">
-          <span>Pinly</span>
+          {WORD.split("").map((letter, i) => (
+            <span
+              key={i}
+              className="intro-letter"
+              style={{ "--i": i } as CSSProperties}
+            >
+              {letter}
+            </span>
+          ))}
         </h2>
         <p id="intro-tag" className="intro-tag">
           Визуальная лента идей: интерьер, рецепты, путешествия и многое
@@ -117,7 +160,7 @@ export function Intro({ onDone }: { onDone: () => void }) {
         </div>
       </section>
 
-      <div className="intro-wall" aria-hidden="true">
+      <div className="intro-wall" ref={wallRef} aria-hidden="true">
         {columns.map((pins, c) => (
           <div
             key={c}
