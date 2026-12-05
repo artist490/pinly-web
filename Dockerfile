@@ -35,14 +35,22 @@ RUN npm run build
 ENV PATH="/opt/venv/bin:$PATH" \
     ACCOUNTS_BACKEND_URL=http://127.0.0.1:8000 \
     PINLY_DATA_DIR=/app/.data \
-    NODE_ENV=production
+    NODE_ENV=production \
+    HOME=/home/node
 
 # .data переживает контейнер — база аккаунтов и загруженные пины
 VOLUME ["/app/.data"]
 EXPOSE 3000
 
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh
+# Контейнер не должен работать root: пробитый ffmpeg/парсер получает только
+# права node, а не весь хост.
+RUN chmod +x /usr/local/bin/entrypoint.sh \
+    && mkdir -p /app/.data \
+    && chown -R node:node /app/.data /app/.next
 
 # tini — чтобы сигналы доходили до обоих процессов и контейнер останавливался чисто
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]
+
+# Непривилегированный пользователь из базового образа node.
+USER node

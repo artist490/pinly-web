@@ -98,7 +98,9 @@ def test_deleting_account_removes_all_personal_rows(client, register):
     client.put(f"/api/boards/{board}/pins/{pin['id']}", json={**pin}, cookies=cookies)
     client.post(f"/api/pin/{pin['id']}/comments", json={"text": "комментарий"}, cookies=cookies)
 
-    assert client.delete("/api/auth/account", cookies=cookies).status_code == 200
+    assert client.request(
+        "DELETE", "/api/auth/account", json={"password": "secret12345"}, cookies=cookies
+    ).status_code == 200
     assert db("select * from users where id = ?", (user_id,)) == []
     assert db("select * from pins where user_id = ?", (user_id,)) == []
     assert db("select * from boards where user_id = ?", (user_id,)) == []

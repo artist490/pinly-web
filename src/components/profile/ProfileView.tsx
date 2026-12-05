@@ -15,7 +15,7 @@ import { useUser } from "@/lib/state/session";
 import { boardPinCount, pinCountLabel } from "@/lib/plural";
 import { IconCompass, IconLock } from "@/components/ui/Icons";
 import { Avatar } from "@/components/ui/Avatar";
-import { ConfirmDialog } from "@/components/ui/Confirm";
+import { DeleteAccountDialog } from "@/components/profile/DeleteAccountDialog";
 import { MasonryGrid } from "@/components/ui/MasonryGrid";
 import { AuthorStats } from "@/components/profile/AuthorStats";
 import { ProfileEditor } from "@/components/profile/ProfileEditor";
@@ -30,7 +30,6 @@ export function ProfileView({ id }: { id: string }) {
   const [ownPins, setOwnPins] = useState<Pin[]>([]);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   // Свои загрузки — на профиле тоже должны быть видны.
@@ -72,16 +71,18 @@ export function ProfileView({ id }: { id: string }) {
 
   if (editing) return <ProfileEditor onDone={() => setEditing(false)} />;
 
-  const removeAccount = async () => {
+  // Ошибку (неверный пароль, сеть) показывает диалог; сюда долетает только
+  // успех, после которого страница уходит в ленту.
+  const removeAccount = async (password: string) => {
     setBusy(true);
     try {
-      await apiDeleteAccount();
+      await apiDeleteAccount(password);
       await signOut();
+      setConfirmDelete(false);
       router.push("/");
       router.refresh();
-    } catch {
+    } finally {
       setBusy(false);
-      setError("Не удалось удалить аккаунт.");
     }
   };
 
@@ -114,12 +115,6 @@ export function ProfileView({ id }: { id: string }) {
           <PasswordForm email={user.email} />
         </div>
       </div>
-
-      {error && (
-        <p role="alert" className="mt-4 text-sm text-danger">
-          {error}
-        </p>
-      )}
 
       <h2 className="mt-10 text-lg font-bold">Мои доски</h2>
       {!boardsReady && <p className="py-8 text-center text-sm text-muted">Загрузка…</p>}
@@ -171,16 +166,10 @@ export function ProfileView({ id }: { id: string }) {
         )}
       </section>
 
-      <ConfirmDialog
+      <DeleteAccountDialog
         open={confirmDelete}
-        title="Удалить аккаунт?"
-        body="Доски, пины, лайки, подписки, комментарии и сообщения будут стёрты безвозвратно."
-        confirmLabel="Удалить аккаунт"
         onCancel={() => setConfirmDelete(false)}
-        onConfirm={() => {
-          setConfirmDelete(false);
-          removeAccount();
-        }}
+        onConfirm={removeAccount}
       />
     </div>
   );

@@ -101,8 +101,28 @@ export async function apiUploadAvatar(file: File): Promise<void> {
   await requestMultipart<undefined>("/api/auth/avatar", form);
 }
 
-export async function apiDeleteAccount(): Promise<void> {
-  await requestJson("/api/auth/account", { method: "DELETE" });
+/** Запросить ссылку сброса. Сервер отвечает одинаково для любого адреса. */
+export async function apiForgotPassword(email: string): Promise<void> {
+  await requestJson("/api/auth/password/forgot", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+/** Сменить пароль по ссылке из письма; все прежние сессии гасятся. */
+export async function apiResetPassword(token: string, newPassword: string): Promise<void> {
+  await requestJson("/api/auth/password/reset", {
+    method: "POST",
+    body: JSON.stringify({ token, new_password: newPassword }),
+  });
+}
+
+/** Удаление требует пароль: одной угнанной куки недостаточно. */
+export async function apiDeleteAccount(password: string): Promise<void> {
+  await requestJson("/api/auth/account", {
+    method: "DELETE",
+    body: JSON.stringify({ password }),
+  });
 }
 
 // --- вход по QR-коду (backend/qrlogin.py) ---
@@ -136,6 +156,20 @@ export async function apiQrStatus(token: string): Promise<QrStatus> {
     `/api/auth/qr/${encodeURIComponent(token)}/status`,
   );
   return data.status;
+}
+
+/** Контекст запроса для телефона: какой браузер и IP просят вход. */
+export type QrContext = {
+  host: string;
+  device: string;
+  ip: string;
+  createdAt: number;
+};
+
+export async function apiQrContext(token: string): Promise<QrContext> {
+  return requestJson<QrContext>(
+    `/api/auth/qr/${encodeURIComponent(token)}/context`,
+  );
 }
 
 /** Подтверждение с телефона: требует активной сессии на нём. */

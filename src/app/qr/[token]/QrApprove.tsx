@@ -10,7 +10,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { apiMe, apiQrApprove } from "@/lib/api/auth";
+import { apiMe, apiQrApprove, apiQrContext, type QrContext } from "@/lib/api/auth";
 import { isStatus } from "@/lib/api/http";
 
 type Phase = "checking" | "anon" | "ready" | "busy" | "done" | "error";
@@ -23,6 +23,8 @@ export function QrApprove() {
   // Адрес сайта из окна браузера: рендерим после монтирования, чтобы
   // prerender не отличался от hydrated-страницы.
   const [host, setHost] = useState("");
+  // Браузер и IP компьютера, который просит вход: главный признак фишинга.
+  const [context, setContext] = useState<QrContext | null>(null);
 
   // Сначала выясняем, есть ли на этом устройстве сессия: подтверждать вход
   // должен тот, кто уже вошёл.
@@ -34,6 +36,13 @@ export function QrApprove() {
       if (me.status === "ok") {
         setPhase("ready");
         setHost(window.location.host);
+        // Контекст не блокирует подтверждение: без него экран всё равно
+        // покажет сайт, а сервер мог не сохранить UA у старого QR.
+        void apiQrContext(token)
+          .then((data) => {
+            if (alive) setContext(data);
+          })
+          .catch(() => {});
       } else if (me.status === "anon") {
         setPhase("anon");
       } else {
@@ -44,7 +53,7 @@ export function QrApprove() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [token]);
 
   const approve = useCallback(async () => {
     setPhase("busy");
@@ -98,12 +107,26 @@ export function QrApprove() {
           {/* Фишинг: человек должен видеть, какой сайт просит вход. Адрес
               берём из окна браузера, не из токена — подменить его снаружи
               нельзя, а посторонний домен сразу видно. */}
-          <p className="mt-6 rounded-2xl bg-surface px-4 py-3 text-sm leading-relaxed">
-            Запрос с сайта <span className="font-semibold">{host || "…"}</span>
-          </p>
+          <div className="mt-6 rounded-2xl bg-surface px-4 py-3 text-left text-sm leading-relaxed">
+            <p>
+              Запрос с сайта <span className="font-semibold">{host || "…"}</span>
+            </p>
+            {context && (
+              <>
+                <p className="mt-2 text-muted">
+                  Устройство:{" "}
+                  <span className="font-semibold text-foreground">{context.device}</span>
+                </p>
+                <p className="mt-1 text-muted">
+                  IP:{" "}
+                  <span className="font-mono text-foreground">{context.ip || "неизвестен"}</span>
+                </p>
+              </>
+            )}
+          </div>
           <p className="mt-3 text-sm leading-relaxed text-muted">
-            Если это не тот сайт, где вы обычно открываете Pinly, — не
-            подтверждайте: вход запрашивает кто-то другой.
+            Если это не ваш компьютер или не тот сайт, где вы обычно открываете
+            Pinly, — не подтверждайте: вход запрашивает кто-то другой.
           </p>
           <button
             type="button"

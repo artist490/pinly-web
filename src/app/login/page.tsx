@@ -3,6 +3,7 @@
 // Вход: пароль или QR-код. Сессию в обоих случаях ставит Python-бэкенд
 // (httpOnly-cookie), разница только в том, кто её выдаёт — форма или телефон.
 
+import Link from "next/link";
 import { useState } from "react";
 import { apiLogin } from "@/lib/api/auth";
 import { ApiError, isStatus } from "@/lib/api/http";
@@ -90,6 +91,14 @@ export default function LoginPage() {
           value={password}
           onChange={setPassword}
         />
+        <div className="flex justify-end">
+          <Link
+            href="/forgot-password"
+            className="inline-flex min-h-9 items-center text-sm font-semibold text-accent-strong hover:underline"
+          >
+            Забыли пароль?
+          </Link>
+        </div>
         <AuthError message={error} />
         <AuthSubmit busy={busy} label="Войти" busyLabel="Входим…" />
       </form>

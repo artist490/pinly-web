@@ -132,11 +132,11 @@ def test_media_redirect_target_checked_like_the_first_url(monkeypatch):
 
     checked: list[str] = []
 
-    def fake_guard(url: str) -> str:
+    def fake_resolve(url: str) -> tuple[str, str, str]:
         checked.append(url)
         if not url.startswith("https://good.test"):
             raise HTTPException(400, "address not allowed")
-        return url
+        return "good.test", "93.184.216.34", url
 
     class _Stream:
         status_code = 302
@@ -149,10 +149,10 @@ def test_media_redirect_target_checked_like_the_first_url(monkeypatch):
             return False
 
     class _Client:
-        def stream(self, method: str, url: str):
+        def stream(self, method: str, url: str, **kwargs):
             return _Stream()
 
-    monkeypatch.setattr(module, "public_https", fake_guard)
+    monkeypatch.setattr(module, "resolve", fake_resolve)
     try:
         asyncio.run(module._fetch_capped(_Client(), "https://good.test/a.png"))
     except HTTPException as err:
@@ -163,9 +163,64 @@ def test_media_redirect_target_checked_like_the_first_url(monkeypatch):
     assert len(checked) == 2, checked
 
 
+def test_media_fetch_connects_to_the_validated_ip(monkeypatch):
+    """DNS rebinding: между проверкой и запросом имя может переехать на
+    127.0.0.1. Поэтому запрос идёт на проверенный IP, а домен остаётся только
+    в Host и SNI — TLS и виртуальный хост не ломаются."""
+    import asyncio
+
+    from backend import media as module
+
+    seen: list[tuple[str, dict]] = []
+
+    class _Ok:
+        status_code = 200
+        headers: dict[str, str] = {}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def aiter_bytes(self, size: int):
+            yield b"ok"
+
+    class _Client:
+        def stream(self, method: str, url: str, **kwargs):
+            seen.append((url, kwargs))
+            return _Ok()
+
+    monkeypatch.setattr(
+        module, "resolve", lambda url: ("cdn.test", "93.184.216.34", "https://cdn.test/a.png")
+    )
+    content = asyncio.run(module._fetch_capped(_Client(), "https://cdn.test/a.png"))
+    assert content == b"ok"
+    url, kwargs = seen[0]
+    # в адресе соединения нет имени, которое можно перерезолвить
+    assert url == "https://93.184.216.34/a.png"
+    assert kwargs["headers"]["Host"] == "cdn.test"
+    assert kwargs["extensions"]["sni_hostname"] == "cdn.test"
+
+
+def test_media_rejects_non_443_port():
+    """Публичный хост на нестандартном порту — обходной путь во внутренний
+    сервис на том же IP; для картинки порт 443 достаточен."""
+    from fastapi import HTTPException
+
+    from backend import media as module
+
+    try:
+        module.resolve("https://example.test:8443/a.png")
+    except HTTPException as err:
+        assert err.status_code == 400
+    else:
+        raise AssertionError("нестандартный порт прошёл")
+
+
 def test_login_rate_limit(client, register):
     """Брутфорс пароля должен упираться в лимит, а не перебирать бесконечно."""
-    ratelimit._attempts.clear()  # счётчик в памяти: тесты не должны мешать друг другу
+    ratelimit.reset()  # счётчик в памяти: тесты не должны мешать друг другу
     email = register().json()["user"]["email"]
     codes = [
         client.post(
@@ -175,28 +230,48 @@ def test_login_rate_limit(client, register):
     ]
     assert 401 in codes
     assert 429 in codes, codes
-    ratelimit._attempts.clear()
+    ratelimit.reset()
+
+
+def test_auth_rate_limit_is_shared_through_the_database(client, register):
+    """Счётчики входа лежат в SQLite: очистка памяти (как при рестарте воркера
+    или втором процессе) не должна снимать блокировку после перебора."""
+    ratelimit.reset()
+    email = register().json()["user"]["email"]
+    codes = [
+        client.post(
+            "/api/auth/login", json={"email": email, "password": "не-тот-пароль"}
+        ).status_code
+        for _ in range(25)
+    ]
+    assert 429 in codes, codes
+    ratelimit._attempts.clear()  # имитируем второй воркер с пустой памятью
+    blocked = client.post(
+        "/api/auth/login", json={"email": email, "password": "не-тот-пароль"}
+    )
+    assert blocked.status_code == 429, blocked.text
+    ratelimit.reset()
 
 
 def test_like_rate_limit_caps_notification_spam(client, user):
     """Каждый лайк пишет уведомление владельцу пина. Без потолка «лайк» — это
     не вежливость, а канал доставки: им можно забросать уведомлениями кого
     угодно. Проверяем, что серия упирается в 429, а не уходит в столбик."""
-    ratelimit._attempts.clear()
+    ratelimit.reset()
     codes = [client.put("/api/likes/pin-spam", cookies=user["cookies"]).status_code for _ in range(305)]
     assert codes[0] == 204
     assert 429 in codes, "лимит лайков не сработал"
     # и снятие лайка в том же бакете: переключение туда-сюда не должно
     # обнулять счётчик
     assert client.delete("/api/likes/pin-spam", cookies=user["cookies"]).status_code == 429
-    ratelimit._attempts.clear()
+    ratelimit.reset()
 
 
 def test_rate_limit_can_be_switched_off_for_test_contour(client, register, monkeypatch):
     """Под PINLY_DISABLE_RATE_LIMIT=1 живёт e2e-контур: смоук создаёт доски и
     комментирует десятки раз с одного адреса. Провераем обе стороны, чтобы
     флаг не выключил лимиты и в проде, и чтобы тесты не проверяли воздух."""
-    ratelimit._attempts.clear()
+    ratelimit.reset()
     email = register().json()["user"]["email"]
     monkeypatch.setenv("PINLY_DISABLE_RATE_LIMIT", "1")
     codes = [
@@ -208,4 +283,4 @@ def test_rate_limit_can_be_switched_off_for_test_contour(client, register, monke
     # дальше лимит работает как обычно
     monkeypatch.delenv("PINLY_DISABLE_RATE_LIMIT")
     assert client.post("/api/auth/login", json={"email": email, "password": "не-тот"}).status_code == 401
-    ratelimit._attempts.clear()
+    ratelimit.reset()

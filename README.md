@@ -155,12 +155,13 @@ AVIF) — в [docs/performance.md](docs/performance.md).
 npm run typecheck   # next typegen + tsc --noEmit
 npm run lint        # eslint
 npm run test:api    # pytest: валидация, права, каскады, кэш, носители — без сети
-npm run test:e2e    # Playwright: лента, регистрация, комментарий, поиск, доска, видео
+npm run test:e2e    # Playwright: лента, регистрация, комментарий, поиск, доска, видео,
+                    #            сброс пароля и удаление аккаунта
 npm run ui:audit    # дизайн-система по вычисленным стилям (нужен запущенный сервер)
 npm run build       # продакшн-сборка
 ```
 
-Сейчас это 168 pytest-тестов и 24 Playwright-сценария. Дизайн-аудит прогоняет 14
+Сейчас это 183 pytest-теста и 26 Playwright-сценариев. Дизайн-аудит прогоняет 14
 маршрутов в двух вьюпортах и следит за шкалой ширин, радиусами, сеткой отступов
 в 4 px, размером тап-цели и горизонтальным скроллом. CI
 ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) гоняет это тремя

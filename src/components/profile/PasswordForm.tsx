@@ -7,7 +7,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { apiChangePassword, apiLogin } from "@/lib/api/auth";
-import { isStatus } from "@/lib/api/http";
+import { ApiError, isStatus } from "@/lib/api/http";
 import { useUser } from "@/lib/state/session";
 
 export function PasswordForm({ email }: { email: string }) {
@@ -44,7 +44,9 @@ export function PasswordForm({ email }: { email: string }) {
     } catch (err) {
       setBusy(false);
       setError(
-        isStatus(err, 401)
+        isStatus(err, 400) &&
+          err instanceof ApiError &&
+          err.serverMessage === "bad_credentials"
           ? "Старый пароль неверный."
           : isStatus(err, 400)
             ? "Новый пароль — от 8 символов."

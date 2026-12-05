@@ -14,15 +14,18 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse
 
-from .. import accounts, erasure, mail, qrlogin, ratelimit, session, verification
+from .. import accounts, erasure, mail, password_reset, qrlogin, ratelimit, session, verification
 from ..deps import current_user, session_payload
 from ..schemas import (
     ChangePasswordBody,
+    DeleteAccountBody,
     DisplayNameBody,
+    ForgotPasswordBody,
     LoginBody,
     QrStartBody,
     RegisterBody,
     ResendCodeBody,
+    ResetPasswordBody,
     VerifyEmailBody,
 )
 
@@ -167,7 +170,11 @@ def auth_qr_start(request: Request, body: QrStartBody | None = None) -> dict:
     if not qrlogin.origin_allowed(origin):
         raise HTTPException(403, "origin_not_allowed")
     base = qrlogin.public_base_url(request, origin)
-    data = qrlogin.start(base)
+    data = qrlogin.start(
+        base,
+        request.headers.get("user-agent", ""),
+        ratelimit.client_ip(request),
+    )
     return {
         "token": data["token"],
         "expiresIn": data["expiresIn"],
@@ -194,6 +201,18 @@ def auth_qr_image(token: str, request: Request) -> Response:
 def auth_qr_status(token: str) -> dict:
     """Опрос компьютера. Дешёвый и без сессии: он лишь сообщает состояние."""
     return {"status": qrlogin.status(token)}
+
+
+@router.get("/api/auth/qr/{token}/context")
+def auth_qr_context(
+    token: str, user: sqlite3.Row = Depends(current_user)
+) -> dict:
+    """Что за браузер и IP просят вход. Только вошедшему: иначе токен из QR
+    раскрывал бы чужой адрес любому, кто его отсканировал."""
+    data = qrlogin.context(token)
+    if data is None:
+        raise HTTPException(404, "not found")
+    return data
 
 
 @router.post("/api/auth/qr/{token}/approve")
@@ -241,6 +260,42 @@ async def auth_avatar(
     return {"user": accounts.user_json(accounts.replace_avatar(user, content))}
 
 
+@router.post("/api/auth/password/forgot")
+def auth_password_forgot(
+    body: ForgotPasswordBody, request: Request, background: BackgroundTasks
+) -> dict:
+    """Запросить ссылку сброса. Ответ всегда одинаковый: по нему нельзя
+    узнать, зарегистрирован адрес или нет."""
+    ratelimit.rate_limit(request, "auth-forgot", limit=10, window_s=600.0)
+    if not mail.available():
+        raise HTTPException(503, "email_unavailable")
+    address = body.email.strip().lower()
+    if accounts.EMAIL_RE.match(address):
+        ratelimit.rate_limit_key(f"forgot-email:{address}", 3, 600.0)
+        row = accounts.user_by_email(address)
+        if row is not None:
+            token = password_reset.issue(row)
+            if token:
+                url = f"{mail.public_url()}/reset-password?token={token}"
+                minutes = password_reset.TTL_S // 60
+                if mail.immediate():
+                    mail.send_reset(address, url, minutes)
+                else:
+                    background.add_task(mail.send_reset, address, url, minutes)
+    return {"ok": True}
+
+
+@router.post("/api/auth/password/reset")
+def auth_password_reset(
+    body: ResetPasswordBody, request: Request, response: Response
+) -> dict:
+    """Сменить пароль по ссылке. Все прежние сессии гасятся."""
+    ratelimit.rate_limit(request, "auth-reset", limit=10, window_s=600.0)
+    password_reset.consume(body.token, body.new_password)
+    session.clear_session_cookie(response)
+    return {"ok": True}
+
+
 @router.post("/api/auth/password")
 def auth_change_password(
     body: ChangePasswordBody,
@@ -258,8 +313,16 @@ def auth_change_password(
 
 @router.delete("/api/auth/account")
 def auth_delete_account(
-    response: Response, user: sqlite3.Row = Depends(current_user)
+    body: DeleteAccountBody,
+    request: Request,
+    response: Response,
+    user: sqlite3.Row = Depends(current_user),
 ) -> dict:
+    """Удаление аккаунта требует пароль: одной угнанной куки недостаточно."""
+    ratelimit.rate_limit(request, "auth-delete", limit=5, window_s=600.0)
+    if not accounts.verify_password(body.password, user["password_hash"]):
+        # 400, а не 401: 401 на фронте означает «сессия протухла» и разлогинивает
+        raise HTTPException(400, "bad_credentials")
     # 152-ФЗ: удаление аккаунта и персональных данных — строки, файлы и
     # векторы; каскад чужих таблиц собран в erasure.py.
     erasure.erase_account(user)

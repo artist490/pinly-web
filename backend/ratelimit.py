@@ -1,20 +1,34 @@
 # Защита от автоматизации: брутфорс входа, спам записи, частота событий.
 #
-# Счётчики живут в памяти процесса: сбрасываются перезапуском и не синхронизируются
-# между воркерами — поэтому лимиты по смыслу «не спамь», а не «квота». Тесты чистят
-# _attempts напрямую.
+# Счётчики входа, QR и почтовых кодов живут в SQLite: Next может поднять
+# несколько воркеров uvicorn, и лимит в памяти каждого означал бы «в N раз
+# больше попыток». Горячие публичные действия (лайки, события, SEO) остаются
+# в памяти процесса: они не защищают секреты, а лишняя запись в базу на каждый
+# клик только мешает.
 
 import os
 import time
 
 from fastapi import HTTPException, Request
 
+from .db import connection
+
 # --- счётчик попыток ---
 
-# Ключ бакета — "action:ip", состояние живёт в памяти процесса: счётчики
-# сбрасываются перезапуском, а тесты чистят их напрямую (_attempts).
+# Ключ бакета — "action:ip" или "поле:значение"; этот словарь — только для
+# горячих путей. Тесты чистят состояние через reset().
 _attempts: dict[str, list[float]] = {}
 _MAX_TRACKED_BUCKETS = 10_000
+
+# Бакеты, где ошибка лимита защищает секрет (пароль, код, QR-токен), поэтому
+# счётчик обязан быть общим для всех процессов.
+_SHARED_PREFIXES = (
+    "auth",
+    "qr-",
+    "verify-email:",
+    "resend-email:",
+    "forgot-email:",
+)
 
 
 def disabled() -> bool:
@@ -29,9 +43,11 @@ def disabled() -> bool:
     return os.environ.get("PINLY_DISABLE_RATE_LIMIT") == "1"
 
 
-def _rate_limit(bucket: str, limit: int, window_s: float) -> None:
-    if disabled():
-        return
+def _shared(bucket: str) -> bool:
+    return bucket.startswith(_SHARED_PREFIXES)
+
+
+def _memory_limit(bucket: str, limit: int, window_s: float) -> None:
     now = time.time()
     hits = [t for t in _attempts.get(bucket, []) if now - t < window_s]
     if len(hits) >= limit:
@@ -43,12 +59,51 @@ def _rate_limit(bucket: str, limit: int, window_s: float) -> None:
             _attempts.pop(key, None)
 
 
-def rate_limit(request: Request, action: str, limit: int = 20, window_s: float = 300.0) -> None:
-    """Ограничить частоту действия action для этого клиента.
+_last_prune = 0.0
 
-    Бэкенд один рабочий процесс не гарантирует: счётчики в памяти, поэтому
-    лимиты консервативные и по смыслу «защита от автоматизации», а не «квота».
+
+def _shared_limit(bucket: str, limit: int, window_s: float) -> None:
+    """Счётчик в SQLite: один и тот же для всех воркеров и после перезапуска.
+
+    Между count и insert возможна гонка двух процессов — она даёт максимум
+    одну лишнюю попытку, что для брутфорса несущественно.
     """
+    global _last_prune
+    now = time.time()
+    exceeded = False
+    with connection() as conn:
+        conn.execute(
+            "delete from rate_limits where bucket = ? and ts < ?",
+            (bucket, now - window_s),
+        )
+        if now - _last_prune > 3600:
+            # старые бакеты, к которым больше не обращаются, не копим вечно
+            conn.execute("delete from rate_limits where ts < ?", (now - 86400,))
+            _last_prune = now
+        count = conn.execute(
+            "select count(*) from rate_limits where bucket = ?", (bucket,)
+        ).fetchone()[0]
+        if count >= limit:
+            exceeded = True
+        else:
+            conn.execute(
+                "insert into rate_limits (bucket, ts) values (?, ?)", (bucket, now)
+            )
+    if exceeded:
+        raise HTTPException(429, "too many attempts")
+
+
+def _rate_limit(bucket: str, limit: int, window_s: float) -> None:
+    if disabled():
+        return
+    if _shared(bucket):
+        _shared_limit(bucket, limit, window_s)
+    else:
+        _memory_limit(bucket, limit, window_s)
+
+
+def rate_limit(request: Request, action: str, limit: int = 20, window_s: float = 300.0) -> None:
+    """Ограничить частоту действия action для этого клиента."""
     _rate_limit(f"{action}:{client_ip(request)}", limit, window_s)
 
 
@@ -61,6 +116,13 @@ def rate_limit_key(bucket: str, limit: int, window_s: float) -> None:
     задевает остальных. Оба лимита работают одновременно.
     """
     _rate_limit(bucket, limit, window_s)
+
+
+def reset() -> None:
+    """Сбросить все счётчики — только для тестов."""
+    _attempts.clear()
+    with connection() as conn:
+        conn.execute("delete from rate_limits")
 
 
 # --- адрес клиента ---

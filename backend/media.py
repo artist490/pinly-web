@@ -66,22 +66,39 @@ def public_https(url: str) -> str:
     Медиатека сознательно принимает ЛЮБОЙ хостинг (в этом её смысл для
     пользователя), поэтому вместо allowlist проверяем, что адрес не внутренний:
     127.0.0.0/8, 10/8, 172.16/12, 192.168/16, link-local 169.254 (в нём же
-    метаданные облаков) и IPv6-аналоги. Проверяем все ответы DNS, а не первый.
-
-    Гонку «проверили — потом переподключилось» (DNS rebinding) это не закрывает
-    полностью: для этого нужно коннектиться к уже проверенному IP. На практике
-    сервер живёт в одной сети с базой и без облачных метаданных, поэтому шаг
-    закрыт проверкой каждого редиректа — он и есть основной путь внутрь.
+    метаданные облаков) и IPv6-аналоги. Проверяем все ответы DNS, а не первый,
+    и порт обязан быть 443: другой порт того же «публичного» хоста легко ведёт
+    на внутренний сервис.
     """
-    if not url.startswith("https://"):
+    resolve(url)
+    return url
+
+
+def resolve(url: str) -> tuple[str, str, str]:
+    """Разобрать https-ссылку и проверить её адрес.
+
+    Возвращает (хост, IP для подключения, абсолютный адрес запроса). Соединяемся
+    именно с проверенным IP, а Host и SNI оставляем доменными — TLS-сертификат
+    и виртуальный хост остаются прежними, но DNS между проверкой и запросом
+    больше не участвует (иначе rebinding: первый ответ 1.2.3.4, второй 127.0.0.1).
+    """
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https":
         raise HTTPException(400, "url must be https")
-    host = urllib.parse.urlsplit(url).hostname or ""
+    host = parts.hostname or ""
     if not host:
         raise HTTPException(400, "bad url")
     try:
+        port = parts.port or 443
+    except ValueError:
+        raise HTTPException(400, "bad url")
+    if port != 443:
+        raise HTTPException(400, "only port 443 is allowed")
+    try:
         infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-    except socket.gaierror:
+    except (socket.gaierror, UnicodeError):
         raise HTTPException(400, "host not resolved")
+    addresses: list[str] = []
     for info in infos:
         try:
             ip = ipaddress.ip_address(info[4][0])
@@ -89,21 +106,35 @@ def public_https(url: str) -> str:
             raise HTTPException(400, "bad address")
         if not ip.is_global:
             raise HTTPException(400, "address not allowed")
-    return url
+        addresses.append(ip.compressed)
+    if not addresses:
+        raise HTTPException(400, "host not resolved")
+    netloc = f"[{host}]" if ":" in host else host
+    path = parts.path or "/"
+    target = urllib.parse.urlunsplit(("https", netloc, path, parts.query, ""))
+    return host, addresses[0], target
 
 
 async def _fetch_capped(client: httpx.AsyncClient, url: str) -> bytes:
     """Скачать с потоковым чтением и потолком в байтах."""
-    target = public_https(url)
+    host, ip, target = resolve(url)
     for _ in range(MAX_REDIRECTS + 1):
-        async with client.stream("GET", target) as res:
+        pinned = f"https://{ip}{urllib.parse.urlsplit(target).path}"
+        if urllib.parse.urlsplit(target).query:
+            pinned += "?" + urllib.parse.urlsplit(target).query
+        async with client.stream(
+            "GET",
+            pinned,
+            headers={"Host": host},
+            extensions={"sni_hostname": host},
+        ) as res:
             if res.status_code in REDIRECT_STATUSES:
                 location = res.headers.get("location")
                 if not location:
                     raise HTTPException(502, "redirect without location")
                 # редирект проверяется наравне с первым адресом: иначе один
-                # 302 уводит на 127.0.0.1:8000 и allowlist не нужен
-                target = public_https(urllib.parse.urljoin(target, location))
+                # 302 уводит на 127.0.0.1:8000 и проверка не нужна
+                host, ip, target = resolve(urllib.parse.urljoin(target, location))
                 continue
             if res.status_code >= 400:
                 raise HTTPException(502, f"upstream {res.status_code}")

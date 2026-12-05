@@ -15,7 +15,7 @@ npm run perf:report        # LCP/FCP/CLS и байты на Pixel 7 + CPU×4 (н
 npm run build              # продакшн-сборка
 ```
 
-Текущий прогон: **168 pytest** + **24 Playwright** + аудит 34 проверки.
+Текущий прогон: **183 pytest** + **26 Playwright** + аудит 34 проверки.
 
 ## CI
 

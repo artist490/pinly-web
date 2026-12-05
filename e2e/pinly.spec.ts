@@ -950,3 +950,47 @@ test("пин с видео и слайдами листается и не лом
   await cardVideo.click();
   await expect(page).toHaveURL(new RegExp(`/pin/${pinId}`));
 });
+
+// ── безопасность аккаунта ───────────────────────────────────────────────
+
+test("запрос сброса пароля не раскрывает, есть ли такой аккаунт", async ({ page }) => {
+  await open(page, "/login");
+  await page.getByRole("link", { name: "Забыли пароль?" }).click();
+  await expect(page).toHaveURL("/forgot-password");
+  await page.getByRole("textbox", { name: "Email" }).last().fill(`nobody-${stamp}@example.test`);
+  await page.getByRole("button", { name: "Отправить ссылку" }).click();
+  // Ответ одинаковый для любого адреса — по нему нельзя перечислять аккаунты.
+  await expect(page.getByText(/Если такой адрес зарегистрирован/)).toBeVisible();
+});
+
+test("удаление аккаунта требует пароль и не срабатывает без него", async ({ page }) => {
+  const email = `delete-${stamp}@example.test`;
+  const registered = await page.request.post("/api/auth/register", {
+    data: { email, password: "secret12345", consent: true, display_name: "Удаляемый" },
+  });
+  expect(registered.ok()).toBe(true);
+  // регистрация больше не выдаёт сессию: пользователь появляется в ответе
+  // только после кода из письма
+  const verified = await page.request.post("/api/auth/verify-email", {
+    data: { email, code: await emailCode(page, email) },
+  });
+  expect(verified.ok()).toBe(true);
+  const userId = (await verified.json()).user.id as string;
+
+  await open(page, `/profile/${userId}`);
+  await page.getByRole("button", { name: "Удалить аккаунт" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+
+  await dialog.locator('input[type="password"]').fill("not-my-password");
+  await dialog.getByRole("button", { name: "Удалить аккаунт" }).click();
+  await expect(dialog.getByText("Неверный пароль.")).toBeVisible();
+  // аккаунт на месте: угнанная кука не может стереть данные без пароля
+  expect((await page.request.get("/api/auth/me")).status()).toBe(200);
+
+  await dialog.locator('input[type="password"]').fill("secret12345");
+  await dialog.getByRole("button", { name: "Удалить аккаунт" }).click();
+  await expect(page).toHaveURL("/");
+  expect((await page.request.get("/api/auth/me")).status()).toBe(401);
+});
+

@@ -24,6 +24,7 @@ import httpx
 log = logging.getLogger("pinly.mail")
 
 TEMPLATE = Path(__file__).resolve().parent / "templates" / "email" / "verify_code.html"
+RESET_TEMPLATE = Path(__file__).resolve().parent / "templates" / "email" / "reset_password.html"
 BREVO_URL = "https://api.brevo.com/v3/smtp/email"
 TIMEOUT_S = 10.0
 TRANSPORTS = ("brevo", "log", "dev", "capture")
@@ -85,17 +86,65 @@ def site_host() -> str:
     return public_url().split("://", 1)[-1].split("/", 1)[0]
 
 
-def render(code: str, minutes: int) -> str:
-    text = TEMPLATE.read_text(encoding="utf-8")
-    values = {
-        "code": html.escape(code),
-        "minutes": str(int(minutes)),
-        "site_url": html.escape(public_url(), quote=True),
-        "site_host": html.escape(site_host()),
-    }
+def _render(template: Path, values: dict[str, str]) -> str:
+    text = template.read_text(encoding="utf-8")
     for key, value in values.items():
         text = text.replace("{{" + key + "}}", value)
     return text
+
+
+def render(code: str, minutes: int) -> str:
+    return _render(
+        TEMPLATE,
+        {
+            "code": html.escape(code),
+            "minutes": str(int(minutes)),
+            "site_url": html.escape(public_url(), quote=True),
+            "site_host": html.escape(site_host()),
+        },
+    )
+
+
+def render_reset(url: str, minutes: int) -> str:
+    return _render(
+        RESET_TEMPLATE,
+        {
+            "reset_url": html.escape(url, quote=True),
+            "minutes": str(int(minutes)),
+            "site_url": html.escape(public_url(), quote=True),
+            "site_host": html.escape(site_host()),
+        },
+    )
+
+
+def _deliver(address: str, subject: str, html_content: str, text_content: str) -> bool:
+    """Одна точка отправки через Brevo. Без ключа и отправителя — False."""
+    api_key, sender = _api_key(), _sender()
+    payload = {
+        "sender": {
+            "email": sender,
+            "name": os.environ.get("PINLY_MAIL_FROM_NAME", "Pinly").strip() or "Pinly",
+        },
+        "to": [{"email": address}],
+        "subject": subject,
+        "htmlContent": html_content,
+        "textContent": text_content,
+    }
+    try:
+        res = httpx.post(
+            BREVO_URL,
+            headers={"api-key": api_key, "content-type": "application/json", "accept": "application/json"},
+            json=payload,
+            timeout=TIMEOUT_S,
+        )
+    except httpx.HTTPError as err:
+        # тело ответа и адрес в лог не пишем: там персональные данные
+        log.error("Brevo недоступен: %s", type(err).__name__)
+        return False
+    if res.status_code >= 400:
+        log.error("Brevo отклонил письмо: HTTP %s", res.status_code)
+        return False
+    return True
 
 
 def send_code(to_email: str, code: str, minutes: int) -> bool:
@@ -119,35 +168,43 @@ def send_code(to_email: str, code: str, minutes: int) -> bool:
         log.error("письмо для %s не отправлено: транспорт не настроен", address)
         return False
 
-    api_key, sender = _api_key(), _sender()
-    payload = {
-        "sender": {
-            "email": sender,
-            "name": os.environ.get("PINLY_MAIL_FROM_NAME", "Pinly").strip() or "Pinly",
-        },
-        "to": [{"email": address}],
-        "subject": f"Код подтверждения Pinly: {code}",
-        "htmlContent": render(code, minutes),
-        "textContent": (
+    return _deliver(
+        address,
+        f"Код подтверждения Pinly: {code}",
+        render(code, minutes),
+        (
             f"Код подтверждения Pinly: {code}. Он действует {int(minutes)} минут. "
             f"Если вы не регистрировались на {site_host()}, просто проигнорируйте письмо."
         ),
-    }
-    try:
-        res = httpx.post(
-            BREVO_URL,
-            headers={"api-key": api_key, "content-type": "application/json", "accept": "application/json"},
-            json=payload,
-            timeout=TIMEOUT_S,
-        )
-    except httpx.HTTPError as err:
-        # тело ответа и адрес в лог не пишем: там персональные данные
-        log.error("Brevo недоступен: %s", type(err).__name__)
+    )
+
+
+def send_reset(to_email: str, url: str, minutes: int) -> bool:
+    """Письмо со ссылкой сброса пароля.
+
+    Сам токен в журнал не попадает даже на стенде: он даёт смену пароля, а
+    логи читают не только владелец. Тестам токен возвращает password_reset.issue.
+    """
+    mode = transport()
+    address = to_email.strip().lower()
+    if mode in ("dev", "capture", "log"):
+        log.warning("ссылка сброса пароля для %s не отправлена (transport=%s)", address, mode)
+        return True
+    if mode != "brevo":
+        log.error("письмо для %s не отправлено: транспорт не настроен", address)
         return False
-    if res.status_code >= 400:
-        log.error("Brevo отклонил письмо: HTTP %s", res.status_code)
-        return False
-    return True
+
+    return _deliver(
+        address,
+        "Сброс пароля Pinly",
+        render_reset(url, minutes),
+        (
+            f"Сброс пароля Pinly: {url}\n\n"
+            f"Ссылка действует {int(minutes)} минут и срабатывает один раз. "
+            "Если вы не запрашивали сброс, просто проигнорируйте письмо — "
+            "пароль останется прежним."
+        ),
+    )
 
 
 def last_code(email: str) -> str | None:

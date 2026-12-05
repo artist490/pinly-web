@@ -147,10 +147,12 @@ def change_password(user: sqlite3.Row, old_password: str, new_password: str) -> 
 
     Старый пароль обязателен: кука может быть угнана (XSS-сосед, общий
     компьютер), и без неё угонщик сменил бы пароль и выгнал владельца.
-    Ошибки — машинные коды: 400 weak_password, 401 bad_credentials.
+    Ошибки — машинные коды: 400 weak_password / bad_credentials. Именно 400,
+    а не 401: фронт трактует 401 от любого эндпоинта как «сессия протухла» и
+    разлогинивает — неверный старый пароль не должен выкидывать из аккаунта.
     """
     if not verify_password(old_password, user["password_hash"]):
-        raise HTTPException(401, "bad_credentials")
+        raise HTTPException(400, "bad_credentials")
     if len(new_password) < 8:
         raise HTTPException(400, "weak_password")
     with connection() as conn:

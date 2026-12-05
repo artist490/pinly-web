@@ -106,15 +106,15 @@ def register(client):
 
 @pytest.fixture(autouse=True)
 def _clear_rate_limits():
-    """Счётчик rate-limit живёт в памяти процесса и общий на весь прогон:
-    без сброса тесты, создающие по несколько аккаунтов, ловят 429 от
+    """Счётчики rate-limit (память + таблица rate_limits) общие на весь
+    прогон: без сброса тесты, создающие по несколько аккаунтов, ловят 429 от
     регистраций предыдущих тестов. Тест, проверяющий лимит сам, чистит
-    счётчик явно до и после."""
+    счётчики явно до и после через ratelimit.reset()."""
     from backend import ratelimit
 
-    ratelimit._attempts.clear()
+    ratelimit.reset()
     yield
-    ratelimit._attempts.clear()
+    ratelimit.reset()
 
 
 @pytest.fixture

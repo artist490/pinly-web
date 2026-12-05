@@ -20,6 +20,7 @@
 # проекте нет, а таблица иначе росла бы вечно.
 
 import os
+import re
 import secrets
 import socket
 import time
@@ -62,19 +63,67 @@ def origin_allowed(origin: str) -> bool:
     return bool(got_host) and got_host == allowed_host
 
 
-def start(base_url: str) -> dict:
-    """Создать заявку на вход. Возвращает токен, срок жизни и адрес для QR."""
+def start(base_url: str, user_agent: str = "", ip: str = "") -> dict:
+    """Создать заявку на вход. Возвращает токен, срок жизни и адрес для QR.
+
+    User-Agent и IP сохраняем, чтобы телефон показал, чей браузер просит вход:
+    это единственное, что отличает настоящий QR от подсунутого на фишинговой
+    странице.
+    """
     token = secrets.token_urlsafe(32)
     approve = f"{base_url.rstrip('/')}/qr/{token}"
     now = time.time()
     with connection() as conn:
         conn.execute("delete from qr_logins where expires_at < ?", (now - RETAIN_S,))
         conn.execute(
-            "insert into qr_logins (token, approve_url, created_at, expires_at) "
-            "values (?, ?, ?, ?)",
-            (token, approve, now, now + TTL_S),
+            "insert into qr_logins (token, approve_url, user_agent, ip, created_at, expires_at) "
+            "values (?, ?, ?, ?, ?, ?)",
+            (token, approve, user_agent[:400], ip[:64], now, now + TTL_S),
         )
     return {"token": token, "expiresIn": int(TTL_S), "approveUrl": approve}
+
+
+_BROWSERS = (
+    (re.compile(r"Edg/"), "Edge"),
+    (re.compile(r"OPR/|Opera"), "Opera"),
+    (re.compile(r"YaBrowser/"), "Яндекс.Браузер"),
+    (re.compile(r"Firefox/"), "Firefox"),
+    (re.compile(r"Chrome/"), "Chrome"),
+    (re.compile(r"Safari/"), "Safari"),
+)
+_SYSTEMS = (
+    (re.compile(r"Windows NT"), "Windows"),
+    (re.compile(r"Android"), "Android"),
+    (re.compile(r"iPhone|iPad|iPod"), "iOS"),
+    (re.compile(r"Mac OS X"), "macOS"),
+    (re.compile(r"Linux"), "Linux"),
+)
+
+
+def describe_client(user_agent: str) -> str:
+    """Человеческая подпись браузера и ОС. Без UA — «неизвестное устройство»."""
+    ua = user_agent or ""
+    browser = next((name for pattern, name in _BROWSERS if pattern.search(ua)), "")
+    system = next((name for pattern, name in _SYSTEMS if pattern.search(ua)), "")
+    parts = [p for p in (browser, system) if p]
+    return " · ".join(parts) if parts else "неизвестное устройство"
+
+
+def context(token: str) -> dict | None:
+    """Данные запроса для экрана подтверждения (только для вошедшего)."""
+    with connection() as conn:
+        row = conn.execute(
+            "select approve_url, user_agent, ip, created_at from qr_logins where token = ?",
+            (token,),
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "host": urlsplit(row["approve_url"] or "").netloc,
+        "device": describe_client(row["user_agent"] or ""),
+        "ip": row["ip"] or "",
+        "createdAt": int(float(row["created_at"]) * 1000),
+    }
 
 
 def approve_url(token: str) -> str | None:

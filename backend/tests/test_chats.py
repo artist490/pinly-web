@@ -188,7 +188,9 @@ def test_account_deletion_cleans_chats(client, register, user):
     )
     # удаление одного участника: сообщения отправителя ушли по cascade,
     # чат жив для второго
-    assert client.delete("/api/auth/account", cookies=user["cookies"]).status_code == 200
+    assert client.request(
+        "DELETE", "/api/auth/account", json={"password": "secret12345"}, cookies=user["cookies"]
+    ).status_code == 200
     with sqlite3.connect(DB_PATH) as conn:
         # база общая на весь прогон — считаем только свой чат
         assert (
@@ -206,7 +208,9 @@ def test_account_deletion_cleans_chats(client, register, user):
     items = client.get("/api/chats", cookies=b.cookies).json()["items"]
     assert items == []
     # удаление второго: чат без участников подчищается
-    assert client.delete("/api/auth/account", cookies=b.cookies).status_code == 200
+    assert client.request(
+        "DELETE", "/api/auth/account", json={"password": "secret12345"}, cookies=b.cookies
+    ).status_code == 200
     with sqlite3.connect(DB_PATH) as conn:
         assert (
             conn.execute(

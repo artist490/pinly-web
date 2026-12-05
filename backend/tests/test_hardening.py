@@ -91,7 +91,9 @@ def test_account_erasure_pseudonymises_consent_log(user, register):
         ).fetchone()["email"]
     assert before == "keep@example.test"
 
-    assert user["client"].delete("/api/auth/account", cookies=cookies).status_code == 200
+    assert user["client"].request(
+        "DELETE", "/api/auth/account", json={"password": "secret12345"}, cookies=cookies
+    ).status_code == 200
 
     with connection() as conn:
         rows = conn.execute(

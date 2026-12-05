@@ -50,6 +50,17 @@ create table if not exists email_codes (
   consumed_at real
 );
 create index if not exists email_codes_user_idx on email_codes (user_id, created_at desc);
+-- Ссылки сброса пароля: в базе только HMAC токена, срок и признак использования.
+create table if not exists password_resets (
+  id         integer primary key autoincrement,
+  user_id    text not null references users(id) on delete cascade,
+  token_hash text not null,
+  created_at real not null,
+  expires_at real not null,
+  used_at    real
+);
+create index if not exists password_resets_user_idx on password_resets (user_id, created_at desc);
+create index if not exists password_resets_hash_idx on password_resets (token_hash);
 create table if not exists boards (
   id         text primary key,
   user_id    text not null references users(id) on delete cascade,
@@ -229,12 +240,20 @@ create table if not exists qr_logins (
   token       text primary key,
   user_id     text references users(id) on delete cascade,
   approve_url text,
+  user_agent  text,
+  ip          text,
   created_at  real not null,
   expires_at  real not null,
   approved_at real,
   claimed_at  real
 );
 create index if not exists qr_logins_expiry_idx on qr_logins (expires_at);
+-- Общий счётчик частоты: нужен, когда backend работает в несколько воркеров.
+create table if not exists rate_limits (
+  bucket text not null,
+  ts     real not null
+);
+create index if not exists rate_limits_bucket_idx on rate_limits (bucket, ts);
 """
 
 # Колонки, появившиеся после первой версии базы. Порядок = порядок применения:
@@ -261,6 +280,10 @@ MIGRATIONS = (
     # подтверждение почты: у старых аккаунтов default=1, новый register()
     # вставляет 0 явно и выдаёт сессию только после verify-email
     "alter table users add column email_verified integer not null default 1",
+    # контекст QR-запроса: телефон показывает, чей браузер просит вход, —
+    # это и есть защита от подмены QR на фишинговой странице
+    "alter table qr_logins add column user_agent text",
+    "alter table qr_logins add column ip text",
 )
 
 # Индексы по свежедобавленным колонкам: в SCHEMA их ставить нельзя — на старой

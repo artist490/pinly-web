@@ -5,7 +5,7 @@
 import time
 import uuid
 
-from backend import accounts, mail, session
+from backend import accounts, mail, password_reset, session
 from backend.db import connection
 
 
@@ -269,7 +269,9 @@ def test_password_change_requires_old_password(client):
         json={"old_password": "wrong-password", "new_password": "newpass12345"},
         cookies=cookies,
     )
-    assert response.status_code == 401
+    # 400, а не 401: иначе общий обработчик фронта разлогинил бы пользователя
+    assert response.status_code == 400
+    assert response.json()["detail"] == "bad_credentials"
     # старый пароль всё ещё работает
     assert client.post("/api/auth/login", json={"email": email, "password": "secret12345"}).status_code == 200
     client.cookies.clear()
@@ -330,3 +332,150 @@ def test_qr_approve_page_mentions_requesting_host(client, monkeypatch):
 
     source = Path("src/app/qr/[token]/QrApprove.tsx").read_text(encoding="utf-8")
     assert "window.location.host" in source or "setHost" in source
+
+
+# --- сброс пароля и контекст QR ---
+
+
+def test_reset_email_template_renders_link_and_expiry():
+    """Шаблон письма — часть потока: незаполненный {{reset_url}} отправил бы
+    человеку битую ссылку, и сброс молча не работал бы."""
+    html = mail.render_reset("https://pinly.example/reset-password?token=abc123", 30)
+    assert "https://pinly.example/reset-password?token=abc123" in html
+    assert "30 минут" in html
+    assert "{{" not in html
+
+
+def test_password_reset_changes_password_and_burns_the_link(client):
+    email, cookies = _verified_user(client, "reset")
+    row = accounts.user_by_email(email)
+    assert row is not None
+    token = password_reset.issue(row)
+    assert token
+
+    response = client.post(
+        "/api/auth/password/reset",
+        json={"token": token, "new_password": "newpass12345"},
+        cookies=cookies,
+    )
+    assert response.status_code == 200, response.text
+    # прежняя сессия погашена вместе со сменой пароля
+    assert client.get("/api/auth/me", cookies=cookies).status_code == 401
+    # ссылка одноразовая
+    again = client.post(
+        "/api/auth/password/reset",
+        json={"token": token, "new_password": "another12345"},
+    )
+    assert again.status_code == 400
+    assert again.json()["detail"] == "invalid_token"
+    # старый пароль больше не подходит, новый — да
+    assert client.post("/api/auth/login", json={"email": email, "password": "secret12345"}).status_code == 401
+    assert client.post("/api/auth/login", json={"email": email, "password": "newpass12345"}).status_code == 200
+    client.cookies.clear()
+
+
+def test_password_reset_keeps_weak_password_out_and_link_alive(client):
+    email, cookies = _verified_user(client, "resetweak")
+    row = accounts.user_by_email(email)
+    assert row is not None
+    token = password_reset.issue(row)
+    assert token
+
+    weak = client.post(
+        "/api/auth/password/reset",
+        json={"token": token, "new_password": "short"},
+    )
+    assert weak.status_code == 400
+    assert weak.json()["detail"] == "weak_password"
+    # отклонённая попытка не сжигает ссылку
+    ok = client.post(
+        "/api/auth/password/reset",
+        json={"token": token, "new_password": "newpass12345"},
+    )
+    assert ok.status_code == 200, ok.text
+    client.cookies.clear()
+
+
+def test_password_reset_expired_link_is_rejected(client):
+    email, cookies = _verified_user(client, "resetexp")
+    row = accounts.user_by_email(email)
+    assert row is not None
+    token = password_reset.issue(row)
+    assert token
+    with connection() as conn:
+        conn.execute(
+            "update password_resets set expires_at = ? where user_id = ?",
+            (time.time() - 1, row["id"]),
+        )
+    response = client.post(
+        "/api/auth/password/reset",
+        json={"token": token, "new_password": "newpass12345"},
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "token_expired"
+    client.cookies.clear()
+
+
+def test_forgot_password_answers_the_same_for_known_and_unknown_email(client):
+    email, _ = _verified_user(client, "forgot")
+    known = client.post("/api/auth/password/forgot", json={"email": email})
+    unknown = client.post(
+        "/api/auth/password/forgot", json={"email": _email("nobody")}
+    )
+    assert known.status_code == unknown.status_code == 200
+    assert known.json() == unknown.json() == {"ok": True}
+    # письмо уже запрошено — повторный issue в ту же минуту не создаёт ссылку
+    assert password_reset.issue(accounts.user_by_email(email)) is None
+    client.cookies.clear()
+
+
+def test_delete_account_requires_the_password(client):
+    email, cookies = _verified_user(client, "delete")
+    user_id = accounts.user_by_email(email)["id"]
+    wrong = client.request(
+        "DELETE",
+        "/api/auth/account",
+        json={"password": "not-my-password"},
+        cookies=cookies,
+    )
+    # 400, а не 401: 401 на фронте означает «сессия протухла» и разлогинивает
+    assert wrong.status_code == 400
+    assert wrong.json()["detail"] == "bad_credentials"
+    assert accounts.user_by_id(user_id) is not None
+    right = client.request(
+        "DELETE",
+        "/api/auth/account",
+        json={"password": "secret12345"},
+        cookies=cookies,
+    )
+    assert right.status_code == 200
+    assert accounts.user_by_id(user_id) is None
+    client.cookies.clear()
+
+
+def test_qr_context_shows_the_requesting_browser_to_the_logged_in_phone(client):
+    email, cookies = _verified_user(client, "qrctx")
+    # дальше проверяем именно анонимный запрос — джар общего клиента чистим
+    client.cookies.clear()
+    started = client.post(
+        "/api/auth/qr/start",
+        json={"origin": "http://localhost:3000"},
+        headers={
+            "user-agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+            )
+        },
+    )
+    assert started.status_code == 200, started.text
+    token = started.json()["token"]
+
+    # без сессии контекст не отдаём: токен из QR не должен раскрывать чужой IP
+    assert client.get(f"/api/auth/qr/{token}/context").status_code == 401
+    context = client.get(f"/api/auth/qr/{token}/context", cookies=cookies)
+    assert context.status_code == 200, context.text
+    data = context.json()
+    assert "Chrome" in data["device"] and "Windows" in data["device"]
+    assert data["ip"]
+    assert data["host"]
+    client.cookies.clear()

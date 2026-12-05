@@ -52,6 +52,25 @@ class ChangePasswordBody(BaseModel):
     new_password: str
 
 
+class ForgotPasswordBody(BaseModel):
+    """Запрос ссылки сброса. Ответ не зависит от того, есть ли аккаунт."""
+
+    email: str
+
+
+class ResetPasswordBody(BaseModel):
+    """Новый пароль по одноразовой ссылке из письма."""
+
+    token: str
+    new_password: str
+
+
+class DeleteAccountBody(BaseModel):
+    """Удаление требует пароль: угнанная кука не должна стирать аккаунт."""
+
+    password: str
+
+
 class DisplayNameBody(BaseModel):
     display_name: str
 
