@@ -20,6 +20,9 @@ export function QrApprove() {
   const token = typeof params.token === "string" ? params.token : "";
   const [phase, setPhase] = useState<Phase>("checking");
   const [reason, setReason] = useState("");
+  // Адрес сайта из окна браузера: рендерим после монтирования, чтобы
+  // prerender не отличался от hydrated-страницы.
+  const [host, setHost] = useState("");
 
   // Сначала выясняем, есть ли на этом устройстве сессия: подтверждать вход
   // должен тот, кто уже вошёл.
@@ -30,6 +33,7 @@ export function QrApprove() {
       if (!alive) return;
       if (me.status === "ok") {
         setPhase("ready");
+        setHost(window.location.host);
       } else if (me.status === "anon") {
         setPhase("anon");
       } else {
@@ -91,9 +95,15 @@ export function QrApprove() {
 
       {phase === "ready" && (
         <>
-          <p className="mt-6 text-sm leading-relaxed text-muted">
-            Подтвердите вход в браузере на другом устройстве. Пароль там
-            вводить не придётся.
+          {/* Фишинг: человек должен видеть, какой сайт просит вход. Адрес
+              берём из окна браузера, не из токена — подменить его снаружи
+              нельзя, а посторонний домен сразу видно. */}
+          <p className="mt-6 rounded-2xl bg-surface px-4 py-3 text-sm leading-relaxed">
+            Запрос с сайта <span className="font-semibold">{host || "…"}</span>
+          </p>
+          <p className="mt-3 text-sm leading-relaxed text-muted">
+            Если это не тот сайт, где вы обычно открываете Pinly, — не
+            подтверждайте: вход запрашивает кто-то другой.
           </p>
           <button
             type="button"

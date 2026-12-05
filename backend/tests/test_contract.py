@@ -133,6 +133,7 @@ ROUTES = (
     ("POST", "/api/auth/avatar"),
     ("POST", "/api/auth/login"),
     ("POST", "/api/auth/logout"),
+    ("POST", "/api/auth/password"),
     ("POST", "/api/auth/register"),
     ("POST", "/api/auth/resend-code"),
     ("POST", "/api/auth/verify-email"),

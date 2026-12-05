@@ -80,6 +80,14 @@ export async function apiLogout(): Promise<void> {
   await requestJson("/api/auth/logout", { method: "POST", body: "{}" });
 }
 
+/** Смена пароля: сервер гасит все сессии, включая текущую. */
+export async function apiChangePassword(oldPassword: string, newPassword: string): Promise<void> {
+  await requestJson("/api/auth/password", {
+    method: "POST",
+    body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
+  });
+}
+
 export async function apiUpdateDisplayName(displayName: string): Promise<void> {
   await requestJson("/api/auth/me", {
     method: "PATCH",

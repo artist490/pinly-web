@@ -19,6 +19,7 @@
 # Чистка старых строк идёт при каждом start(): отдельного планировщика в
 # проекте нет, а таблица иначе росла бы вечно.
 
+import os
 import secrets
 import socket
 import time
@@ -39,6 +40,26 @@ TTL_S = 180.0
 RETAIN_S = 3600.0
 
 LOCAL_NAMES = ("", "localhost", "127.0.0.1", "::1", "[::1]")
+
+
+def origin_allowed(origin: str) -> bool:
+    """Разрешён ли origin, который прислал браузер.
+
+    Без PINLY_PUBLIC_URL ограничений нет: адрес сайта может быть каким
+    угодно (localhost, LAN, ещё не названный домен) — фишинг тогда ловит
+    не allowlist, а экран подтверждения, где человек видит настоящий адрес.
+    Задан — принимаем только его: страница на постороннем домене не сможет
+    даже получить валидный QR со своим адресом.
+    """
+    allowed = (os.environ.get("PINLY_PUBLIC_URL") or os.environ.get("NEXT_PUBLIC_SITE_URL") or "").strip().rstrip("/")
+    if not allowed:
+        return True
+    try:
+        allowed_host = urlsplit(allowed).netloc.lower()
+        got_host = urlsplit(origin.strip()).netloc.lower()
+    except ValueError:
+        return False
+    return bool(got_host) and got_host == allowed_host
 
 
 def start(base_url: str) -> dict:

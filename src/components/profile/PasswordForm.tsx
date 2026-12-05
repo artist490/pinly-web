@@ -1,0 +1,129 @@
+"use client";
+
+// Смена пароля: старый пароль обязателен, после смены сервер гасит все
+// сессии — включая текущую. Поэтому дальше предлагаем войти заново с новым
+// паролем: человек сразу запоминает его, а угнанная сессия уже бесполезна.
+
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { apiChangePassword, apiLogin } from "@/lib/api/auth";
+import { isStatus } from "@/lib/api/http";
+import { useUser } from "@/lib/state/session";
+
+export function PasswordForm({ email }: { email: string }) {
+  const { refreshUser } = useUser();
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [oldPassword, setOldPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [repeat, setRepeat] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [changed, setChanged] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword !== repeat) {
+      setError("Новый пароль не совпадает с повтором.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await apiChangePassword(oldPassword, newPassword);
+      // Сессия погашена сервером. Тихо перелогиниваемся с новым паролем:
+      // человеку не нужно вручную идти на /login.
+      await apiLogin(email, newPassword);
+      await refreshUser();
+      router.refresh();
+      setOpen(false);
+      setOldPassword("");
+      setNewPassword("");
+      setRepeat("");
+      setChanged(true);
+    } catch (err) {
+      setBusy(false);
+      setError(
+        isStatus(err, 401)
+          ? "Старый пароль неверный."
+          : isStatus(err, 400)
+            ? "Новый пароль — от 8 символов."
+            : isStatus(err, 429)
+              ? "Слишком много попыток. Подождите немного."
+              : "Сервер недоступен. Попробуйте позже.",
+      );
+      return;
+    }
+    setBusy(false);
+  };
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="min-h-11 rounded-full px-3 text-xs text-muted hover:text-danger"
+      >
+        {changed ? "Пароль изменён" : "Сменить пароль"}
+      </button>
+    );
+  }
+
+  return (
+    <form
+      onSubmit={(e) => void submit(e)}
+      className="mt-2 w-full max-w-xs space-y-3 rounded-2xl bg-surface p-4"
+    >
+      <p className="text-sm font-semibold">Смена пароля</p>
+      <input
+        type="password"
+        value={oldPassword}
+        onChange={(e) => setOldPassword(e.target.value)}
+        placeholder="Старый пароль"
+        required
+        autoComplete="current-password"
+        className="w-full rounded-2xl bg-background px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-accent/40"
+      />
+      <input
+        type="password"
+        value={newPassword}
+        onChange={(e) => setNewPassword(e.target.value)}
+        placeholder="Новый пароль (от 8 символов)"
+        required
+        minLength={8}
+        autoComplete="new-password"
+        className="w-full rounded-2xl bg-background px-3 py-3 text-sm outline-none focus:ring-2 focus:ring-accent/40"
+      />
+      <input
+        type="password"
+        value={repeat}
+        onChange={(e) => setRepeat(e.target.value)}
+        placeholder="Повторите новый пароль"
+        required
+        minLength={8}
+        autoComplete="new-password"
+        className="w-full rounded-2xl bg-background px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-accent/40"
+      />
+      <div className="flex gap-2">
+        <button
+          type="submit"
+          disabled={busy}
+          className="flex-1 rounded-full bg-foreground py-3 text-sm font-semibold text-background disabled:opacity-50"
+        >
+          {busy ? "Меняем…" : "Сменить пароль"}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            setError(null);
+          }}
+          className="rounded-full px-4 py-3 text-sm font-semibold text-muted hover:bg-surface-card"
+        >
+          Отмена
+        </button>
+      </div>
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+    </form>
+  );
+}

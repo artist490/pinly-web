@@ -19,6 +19,7 @@ import { ConfirmDialog } from "@/components/ui/Confirm";
 import { MasonryGrid } from "@/components/ui/MasonryGrid";
 import { AuthorStats } from "@/components/profile/AuthorStats";
 import { ProfileEditor } from "@/components/profile/ProfileEditor";
+import { PasswordForm } from "@/components/profile/PasswordForm";
 import { PublicProfile } from "@/components/profile/PublicProfile";
 
 export function ProfileView({ id }: { id: string }) {
@@ -110,6 +111,7 @@ export function ProfileView({ id }: { id: string }) {
           >
             Удалить аккаунт
           </button>
+          <PasswordForm email={user.email} />
         </div>
       </div>
 

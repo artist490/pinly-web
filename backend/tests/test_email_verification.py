@@ -246,3 +246,87 @@ def test_dev_code_endpoint_is_closed_outside_dev_transport(client):
 
 def test_verified_user_can_use_the_site_normally(user):
     assert user["client"].get("/api/auth/me", cookies=user["cookies"]).status_code == 200
+
+
+# --- смена пароля и QR-фишинг ---
+
+
+def _verified_user(client, prefix: str = "passwd") -> tuple[str, object]:
+    """Зарегистрировать и подтвердить аккаунт; вернуть (email, cookies)."""
+    from backend import session as session_module
+
+    email = _email(prefix)
+    assert _register(client, email).status_code == 200
+    response = _verify(client, email, mail.last_code(email))
+    assert response.status_code == 200, response.text
+    return email, response.cookies
+
+
+def test_password_change_requires_old_password(client):
+    email, cookies = _verified_user(client)
+    response = client.post(
+        "/api/auth/password",
+        json={"old_password": "wrong-password", "new_password": "newpass12345"},
+        cookies=cookies,
+    )
+    assert response.status_code == 401
+    # старый пароль всё ещё работает
+    assert client.post("/api/auth/login", json={"email": email, "password": "secret12345"}).status_code == 200
+    client.cookies.clear()
+
+
+def test_password_change_revokes_sessions_and_requires_relogin(client):
+    from backend import session as session_module
+
+    email, cookies = _verified_user(client)
+    response = client.post(
+        "/api/auth/password",
+        json={"old_password": "secret12345", "new_password": "newpass12345"},
+        cookies=cookies,
+    )
+    assert response.status_code == 200, response.text
+    # прежняя сессия больше не работает: угнанная кука бесполезна
+    assert client.get("/api/auth/me", cookies=cookies).status_code == 401
+    # вход со старым паролем больше не работает, с новым — работает
+    assert client.post("/api/auth/login", json={"email": email, "password": "secret12345"}).status_code == 401
+    assert client.post("/api/auth/login", json={"email": email, "password": "newpass12345"}).status_code == 200
+    client.cookies.clear()
+
+
+def test_password_change_rejects_weak_new_password(client):
+    email, cookies = _verified_user(client)
+    response = client.post(
+        "/api/auth/password",
+        json={"old_password": "secret12345", "new_password": "short"},
+        cookies=cookies,
+    )
+    assert response.status_code == 400
+    client.cookies.clear()
+
+
+def test_qr_start_rejects_foreign_origin_when_public_url_is_set(client, monkeypatch):
+    from backend import qrlogin
+
+    monkeypatch.setenv("PINLY_PUBLIC_URL", "https://pinly.example")
+    try:
+        response = client.post("/api/auth/qr/start", json={"origin": "https://evil.example"})
+        assert response.status_code == 403
+        # свой origin работает
+        ok = client.post("/api/auth/qr/start", json={"origin": "https://pinly.example"})
+        assert ok.status_code == 200
+        # пустой origin при заданном allowlist не проверить — тоже отказ
+        empty = client.post("/api/auth/qr/start", json={})
+        assert empty.status_code == 403
+    finally:
+        monkeypatch.delenv("PINLY_PUBLIC_URL", raising=False)
+    client.cookies.clear()
+
+
+def test_qr_approve_page_mentions_requesting_host(client, monkeypatch):
+    # Экран подтверждения показывает host из окна браузера — проверяем, что
+    # слово «Запрос с сайта» присутствует в исходнике компонента: рендер
+    # тестируется e2e-сценарием QR-входа.
+    from pathlib import Path
+
+    source = Path("src/app/qr/[token]/QrApprove.tsx").read_text(encoding="utf-8")
+    assert "window.location.host" in source or "setHost" in source

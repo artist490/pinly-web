@@ -142,6 +142,27 @@ def login(email: str, password: str) -> sqlite3.Row:
     return row
 
 
+def change_password(user: sqlite3.Row, old_password: str, new_password: str) -> None:
+    """Смена пароля вошедшим пользователем.
+
+    Старый пароль обязателен: кука может быть угнана (XSS-сосед, общий
+    компьютер), и без неё угонщик сменил бы пароль и выгнал владельца.
+    Ошибки — машинные коды: 400 weak_password, 401 bad_credentials.
+    """
+    if not verify_password(old_password, user["password_hash"]):
+        raise HTTPException(401, "bad_credentials")
+    if len(new_password) < 8:
+        raise HTTPException(400, "weak_password")
+    with connection() as conn:
+        conn.execute(
+            "update users set password_hash = ? where id = ?",
+            (hash_password(new_password), user["id"]),
+        )
+    # пароль сменился — все прежние сессии (возможно, украденные) больше
+    # не действительны: текущая сессия перелогинивается заново
+    revoke_sessions(user["id"])
+
+
 def users_by_ids(conn: sqlite3.Connection, user_ids: list[str]) -> dict[str, sqlite3.Row]:
     """Профили списком одним запросом — карточки пинов строятся пакетом."""
     if not user_ids:

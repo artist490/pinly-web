@@ -45,6 +45,13 @@ class ResendCodeBody(BaseModel):
     email: str
 
 
+class ChangePasswordBody(BaseModel):
+    """Смена пароля требует старый: угнанная сессия без него бессильна."""
+
+    old_password: str
+    new_password: str
+
+
 class DisplayNameBody(BaseModel):
     display_name: str
 

@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from .. import accounts, erasure, mail, qrlogin, ratelimit, session, verification
 from ..deps import current_user, session_payload
 from ..schemas import (
+    ChangePasswordBody,
     DisplayNameBody,
     LoginBody,
     QrStartBody,
@@ -160,7 +161,12 @@ def auth_qr_start(request: Request, body: QrStartBody | None = None) -> dict:
     в заголовках не сохраняется (см. backend/qrlogin.py).
     """
     ratelimit.rate_limit(request, "qr-start", limit=30, window_s=60.0)
-    base = qrlogin.public_base_url(request, body.origin if body else "")
+    origin = body.origin if body else ""
+    # Фишинг: вредоносный сайт не должен получать валидный QR со своим адресом.
+    # Если PINLY_PUBLIC_URL задан — принимаем только его.
+    if not qrlogin.origin_allowed(origin):
+        raise HTTPException(403, "origin_not_allowed")
+    base = qrlogin.public_base_url(request, origin)
     data = qrlogin.start(base)
     return {
         "token": data["token"],
@@ -233,6 +239,21 @@ async def auth_avatar(
     ratelimit.rate_limit(request, "avatar", limit=10, window_s=3600.0)
     content = await file.read(accounts.MAX_AVATAR_BYTES + 1)
     return {"user": accounts.user_json(accounts.replace_avatar(user, content))}
+
+
+@router.post("/api/auth/password")
+def auth_change_password(
+    body: ChangePasswordBody,
+    request: Request,
+    response: Response,
+    user: sqlite3.Row = Depends(current_user),
+) -> dict:
+    """Смена пароля. Старый пароль обязателен, все прежние сессии гасятся,
+    включая текущую: человеку предложат войти заново с новым паролем."""
+    ratelimit.rate_limit(request, "auth-password", limit=10, window_s=600.0)
+    accounts.change_password(user, body.old_password, body.new_password)
+    session.clear_session_cookie(response)
+    return {"ok": True}
 
 
 @router.delete("/api/auth/account")
