@@ -4,10 +4,8 @@
 # Оба пути обязаны видеть ОДНО приложение, поэтому настоящего тела здесь нет:
 # оно в backend/server.py, а сюда добавляется только родительский каталог —
 # относительные импорты пакета работают лишь когда backend виден пакетом.
-#
-# Моки ленты — backend/mock-pins.json (выгружены из src/data/pins.ts).
 # Env (как в .env.local): OPENVERSE_API_KEY, EMBED_API_KEY (или VOYAGE_API_KEY),
-# EMBED_MODEL, EMBED_DIMENSIONS, EMBED_BASE_URL.
+# EMBED_MODEL, EMBED_DIMENSIONS, EMBED_BASE_URL, CROWLLM_API_KEY (для авто-модерации).
 
 import sys
 from pathlib import Path

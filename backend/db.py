@@ -15,6 +15,15 @@ WEB_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("PINLY_DATA_DIR") or WEB_ROOT / ".data")
 DB_PATH = DATA_DIR / "accounts.db"
 
+# durability журнала (pragma synchronous). Читается при импорте: conftest
+# успевает выставить переменную до загрузки приложения.
+_SQLITE_SYNC_LEVELS = ("off", "normal", "full", "extra")
+SYNCHRONOUS = (os.environ.get("PINLY_SQLITE_SYNCHRONOUS") or "full").strip().lower()
+if SYNCHRONOUS not in _SQLITE_SYNC_LEVELS:
+    raise RuntimeError(
+        f"PINLY_SQLITE_SYNCHRONOUS: ожидалось одно из {_SQLITE_SYNC_LEVELS}, получено {SYNCHRONOUS!r}"
+    )
+
 # Порядок создания = порядок зависимостей: ссылки users(id) должны существовать
 # до таблиц, которые на них ссылаются.
 SCHEMA = """
@@ -308,6 +317,11 @@ def connection() -> Iterator[sqlite3.Connection]:
     conn.execute("pragma foreign_keys = on")
     conn.execute("pragma journal_mode = wal")
     conn.execute("pragma busy_timeout = 5000")
+    # durability журнала: FULL по умолчанию (падение процесса не теряет
+    # зафиксированные записи). На медленном диске fsync стоит сотни
+    # миллисекунд на каждый запрос с записью — тестовый контур и локальный
+    # стенд выключают его через PINLY_SQLITE_SYNCHRONOUS=off/normal.
+    conn.execute(f"pragma synchronous = {SYNCHRONOUS}")
     try:
         with conn:
             yield conn

@@ -57,18 +57,17 @@ function toBackend(backend: string, path: string) {
 // CSP — единственный слой, который переживает ошибку в рендере: без него любая
 // инъекция в разметку исполняется с полными правами страницы.
 //
-// script-src пока с 'unsafe-inline': в layout.tsx два инлайн-скрипта (тема и
-// заставка) пишутся литералами, а Next добавляет свои для гидрации. Переход на
-// nonce — отдельный шаг через middleware; до него CSP закрывает object, base,
-// frame и form-action, но не инлайн-XSS.
+// script-src без 'unsafe-inline': оба скрипта в layout (тема и заставка)
+// вынесены во внешние файлы public/js/*.js, прикрываемые 'self'. Next'
+// гидрационные скрипты тоже 'self'. Инлайн-XSS больше не проходит.
 //
 // 'unsafe-eval' и ws: нужны только dev-серверу (HMR и React Refresh). В
-// прод-сборку они не попадают — иначе CSP перестаёт что-либо значить.
+// прод-сборку они не попадают — иначе CSP перестаёт что-либо znacit.
 const isDev = process.env.NODE_ENV !== "production";
 
 const CSP = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
+  `script-src 'self'${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   // свои /api/img и /api/uploads, оптимизатор next/image (self),
   // data:/blob: для превью и офлайн-кэша service worker'а

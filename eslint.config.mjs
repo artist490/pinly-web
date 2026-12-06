@@ -12,6 +12,15 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Не исходники приложения: скрипты/данные/вендор/промо-материалы.
+    // public/js — минифицированные inline-скрипты, которые грузит layout.tsx.
+    ".cache/**",
+    ".shots/**",
+    "android/**",
+    "docs/**",
+    "plugins/**",
+    "public/**",
+    "continue-on-max-tokens-plugin/**",
   ]),
 ]);
 

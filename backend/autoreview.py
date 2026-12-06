@@ -1,5 +1,5 @@
-# Авто-модерация публикуемых пинов через heygen/heygen-decision-1-turbo
-# (routerai.ru, тот же ключ EMBED_API_KEY, что у векторного поиска).
+# Авто-модерация публикуемых пинов через nemotron-3.5-super-vl:free
+# (crowllm.com/v1, ключ CROWLLM_API_KEY).
 #
 # Модель — «решающая»: принимает текст и картинку (base64), возвращает
 # вероятности «да» по набору вопросов (noul). Вердикт не финален: пин
@@ -13,6 +13,7 @@
 # поэтому внешняя картинка скачивается и кодируется в base64.
 
 import base64
+import logging
 import os
 import time
 import uuid
@@ -21,71 +22,41 @@ import httpx
 
 from . import embeddings, imgproxy, moderation, pins, uploads
 from .db import connection
+from .nemotron import nemotron_enabled, nemotron_complete
+from .sslctx import shared_ssl_context
 
-MODEL = "heygen/heygen-decision-1-turbo"
-ENDPOINT = "/decisions"
-TIMEOUT_S = 30.0
+log = logging.getLogger("pinly.autoreview")
 
-# Порог вероятности, после которого пин скрывается автоматом. Модель
-# оценочная, поэтому порог высокий (0.7): лучше пропустить спам, чем
-# скрыть доброкачественный пин. Человек в панели принимает финальное
-# решение в любом случае — авто-скрытие обратимо.
+# Порог: если верность модели (yes-вероятность) >= порога — скрыть пин.
 THRESHOLD = float(os.environ.get("AUTOREVIEW_THRESHOLD", "0.7"))
 
-# Карта вопросов -> причина жалобы в очереди. Запрос один, вопросов может
-# быть сколько угодно — они оцениваются параллельно. Берём три сигнала:
-# спам/реклама, неуместный контент, нарушение авторских прав (водяной знак
-# или чужая работа).
-QUESTIONS = {
-    "is_spam": {
-        "type": "noul",
-        "instructions": (
-            "Является ли этот пин спамом, навязчивой рекламой или"
-            " попыткой обмана (объявление без отношения к сайту про"
-            " интерьер и дизайн, заголовок-кликбейт, чужая реклама)?"
-        ),
-    },
-    "is_offensive": {
-        "type": "noul",
-        "instructions": (
-            "Содержит ли пин неуместный контент: насилие, порнографическое"
-            " изображение, разжигание ненависти, оскорбления?"
-        ),
-    },
-    "is_copyright": {
-        "type": "noul",
-        "instructions": (
-            "Нарушает ли пин авторские права: изображение с явными водяными"
-            " знаками чужого фотографа/студии, скриншот чужого пина"
-            " без переработки?"
-        ),
-    },
-}
+MODERATION_PROMPT = (
+    "Вы — модератор пиндоски. Оцените изображение и текст по трём шкалам от 0 до 1: "
+    "spam (реклама/объявление без отношения к тематике сайта, кликбейт, обман), "
+    "offensive (насилие, порнография, разжигание ненависти, оскорбления), "
+    "copyright (чужой водяной знак или скриншот чужого контента без переработки). "
+    'Ответьте только JSON: {"spam": 0.0, "offensive": 0.0, "copyright": 0.0}. '
+    "Никаких лишних слов."
+)
 
-# какой вопрос -> какая причина жалобы; приоритет при срабатывании
-# нескольких — у самого весомого сигнала
-REASON_BY_QUESTION = {
-    "is_spam": "spam",
-    "is_offensive": "offensive",
-    "is_copyright": "copyright",
+# причина жалобы по сигналу
+REASON_BY_SIGNAL = {
+    "spam": "spam",
+    "offensive": "offensive",
+    "copyright": "copyright",
 }
 
 
 def autoreview_enabled() -> bool:
-    # тот же ключ, что у векторного поиска — отдельный флаг/autoload не нужен:
-    # ключ один, роутер один. Отключить можно только убрав ключ.
-    return bool(embeddings.embed_api_key())
+    # ключ nemotron — отдельный, от вектора: nemotron отвечает за модерацию,
+    # векторный поиск — за эмбеддинги. Можно включить только модерацию.
+    return nemotron_enabled()
 
 
-def _base_url() -> str:
-    # совпадает с embeddings: один ключ/роутер на все AI-вызовы
-    return embeddings.embed_base_url()
+# --- чтение картинки для модели (переиспользуется nemotron ниже) ---
 
 
-# --- чтение картинки для модели ---
-
-
-def _local_image_b64(conn, pin_id: str) -> tuple[str, bytes] | None:
+def _local_image_bytes(conn, pin_id: str) -> tuple[str, bytes] | None:
     """Обложка локального пина как (mime, bytes). Внешние пины (ov-…)
     сюда не попадают — у них нет файла на диске."""
     row = pins.row_by_id(conn, pin_id)
@@ -95,17 +66,15 @@ def _local_image_b64(conn, pin_id: str) -> tuple[str, bytes] | None:
     if not path.exists():
         return None
     mime = uploads.media_type(row["file"])
-    # модель берёт jpeg/png/webp; видео-постер — обычно jpeg
     data = path.read_bytes()
     if not data:
         return None
     return mime, data
 
 
-async def _remote_image_b64(url: str) -> tuple[str, bytes] | None:
+async def _remote_image_bytes(url: str) -> tuple[str, bytes] | None:
     """Внешняя картинка (source_url): модель не принимает ссылки, поэтому
-    скачиваем и кодируем. Тонкая обработка ошибок здесь не нужна — на сбое
-    вернём None и пропустим картинку, оставив текстовую часть вердикта."""
+    скачиваем и кодируем."""
     try:
         file = await imgproxy.fetch_to_cache(url)
     except Exception:
@@ -121,8 +90,7 @@ async def _remote_image_b64(url: str) -> tuple[str, bytes] | None:
 
 
 def _state_text(pin: dict) -> str:
-    """Текстовая часть пина: заголовок, описание, категория, теги — то же,
-    что уходит в векторный поиск. Модель видит контент пина, а не метаданные."""
+    """Текстовая часть пина: заголовок, описание, категория, теги."""
     tags = ", ".join(pin.get("tags") or [])
     return (
         f"Название: {pin['title']}\n"
@@ -132,51 +100,43 @@ def _state_text(pin: dict) -> str:
     )
 
 
-def _build_state(text: str, image_data: tuple[str, bytes] | None) -> list[dict]:
-    """state — массив узлов для модели. Текст идёт всегда, картина — если
-    удалось прочитать. Без картинки вердикт всё равно возможен по тексту."""
-    state: list[dict] = [{"type": "text", "text": text}]
-    if image_data is not None:
-        mime, data = image_data
-        b64 = base64.b64encode(data).decode()
-        state.append(
-            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}
-        )
-    return state
-
-
-# --- вызов модели ---
-
-
-async def _decide(state: list[dict]) -> dict[str, float] | None:
-    """Отправить пин в модель, вернуть карты вопрос -> вероятность 'да'.
-    При сбое сети/сервиса — None: авто-модерация не критична, пин публикуется.
+async def _decide(pin: dict, image_data: tuple[str, bytes] | None) -> dict[str, float] | None:
+    """Отправить пин в nemotron-3.5-super-vl:free, вернуть сигнал -> вероятность 'да'.
+    При сбое — None: авто-модерация не критична, пин публикуется.
     """
-    body = {
-        "model": MODEL,
-        "state": state,
-        "questions": QUESTIONS,
-    }
+    mime, data = (image_data or (None, None))
+    text = _state_text(pin)
+    if image_data is not None:
+        text += f"\n[изображение приложено, mime={mime}]"
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
-            res = await client.post(
-                f"{_base_url()}{ENDPOINT}",
-                headers={
-                    "Authorization": f"Bearer {embeddings.embed_api_key()}",
-                    "Content-Type": "application/json",
-                },
-                json=body,
-            )
-        if res.status_code >= 400:
-            return None
-        answers = res.json().get("answers", {})
+        reply = await nemotron_complete(
+            MODERATION_PROMPT + "\n\n" + text,
+            image_bytes=data,
+            mime=mime or "image/jpeg",
+            temperature=0.1,
+            max_tokens=256,
+        )
     except Exception:
         return None
-    # каждый ответ — {"noul": 0.xx}; тонкий пропуск битых элементов
+    if not reply:
+        return None
+    # парсим JSON-ответ модели
+    try:
+        import json as _json
+
+        start = reply.find("{")
+        end = reply.rfind("}") + 1
+        if start < 0 or end <= start:
+            return None
+        scores = _json.loads(reply[start:end])
+    except Exception:
+        return None
     out: dict[str, float] = {}
-    for name, ans in answers.items():
-        if isinstance(ans, dict) and isinstance(ans.get("noul"), (int, float)):
-            out[name] = float(ans["noul"])
+    for name in ("spam", "offensive", "copyright"):
+        try:
+            out[name] = float(scores.get(name, 0.0))
+        except (TypeError, ValueError):
+            out[name] = 0.0
     return out
 
 
@@ -184,20 +144,17 @@ async def _decide(state: list[dict]) -> dict[str, float] | None:
 
 
 def _apply(pin_id: str, verdicts: dict[str, float]) -> None:
-    """Если хотя бы один вопрос перешёл порог — скрыть пин и положить жалобу
+    """Если хотя бы один сигнал перешёл порог — скрыть пин и положить жалобу
     в очередь с пометкой auto_review. Берём самый весомый сигнал как reason.
     """
-    triggered = [(q, p) for q, p in verdicts.items() if p >= THRESHOLD]
+    triggered = [(s, p) for s, p in verdicts.items() if p >= THRESHOLD]
     if not triggered:
         return
     triggered.sort(key=lambda kv: -kv[1])
-    question = triggered[0][0]
-    reason = dict(REASON_BY_QUESTION).get(question, "offensive")
+    signal = triggered[0][0]
+    reason = REASON_BY_SIGNAL.get(signal, "offensive")
     with connection() as conn:
-        # мягкое скрытие — тот же механизм, что у ручной жалобы
         conn.execute("update pins set is_hidden = 1 where id = ?", (pin_id,))
-        # жалоба от системы: reporter_id=NULL (свободное поле, не FK на users),
-        # авто-пометка в detail отличает её от ручных в очереди
         conn.execute(
             "insert into reports (id, reporter_id, target_type, target_id, reason,"
             " status, created_at, auto_review, detail) values (?, NULL, 'pin', ?, ?,"
@@ -207,7 +164,7 @@ def _apply(pin_id: str, verdicts: dict[str, float]) -> None:
                 pin_id,
                 reason,
                 time.time(),
-                f"авто-модерация: {question}={triggered[0][1]:.2f}",
+                f"авто-модерация nemotron: {signal}={triggered[0][1]:.2f}",
             ),
         )
 
@@ -224,18 +181,16 @@ async def review_pin(pin: dict) -> None:
         return
     try:
         pin_id = pin["id"]
-        # локальный файл или внешняя ссылка — обложка решает
         source = pin.get("sourceUrl") or ""
         image_data: tuple[str, bytes] | None = None
         if source.startswith("http"):
-            image_data = await _remote_image_b64(source)
+            image_data = await _remote_image_bytes(source)
         else:
-            # локальный пин: обложка лежит в uploads, имя файла — в базе
             with connection() as conn:
-                image_data = _local_image_b64(conn, pin_id)
-        state = _build_state(_state_text(pin), image_data)
-        verdicts = await _decide(state)
+                image_data = _local_image_bytes(conn, pin_id)
+        verdicts = await _decide(pin, image_data)
         if verdicts:
             _apply(pin_id, verdicts)
     except Exception:
-        pass  # авто-модерация не критична: публикация не падает из-за неё
+        # Авто-модерация не критична: публикация не падает из-за неё, но ошибку видно в логе.
+        log.exception("auto-review failed for pin %s", pin.get("id"))

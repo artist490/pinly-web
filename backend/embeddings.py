@@ -6,12 +6,12 @@
 # server.load_dotenv подгружает .env.local уже после импортов.
 
 import json
-import math
 import os
 
 import httpx
 
 from .cache import CACHE_DIR, cached
+from .sslctx import shared_ssl_context
 
 STORE_PATH = CACHE_DIR / "vectors.json"
 STORE_VERSION = 2
@@ -96,34 +96,13 @@ class VectorStore:
 store = VectorStore()
 
 
-def search_vectors(vector: list[float], top_k: int, exclude_id: str | None = None):
-    scored = []
-    for it in store.items:
-        pin = it["pin"]
-        if pin.get("id") == exclude_id:
-            continue
-        scored.append((cosine(vector, it["vector"]), pin))
-    scored.sort(key=lambda s: -s[0])
-    return [{"score": sc, "pin": pin} for sc, pin in scored[:top_k]]
-
-
-def cosine(a: list[float], b: list[float]) -> float:
-    dot = na = nb = 0.0
-    for x, y in zip(a, b):
-        dot += x * y
-        na += x * x
-        nb += y * y
-    denom = math.sqrt(na) * math.sqrt(nb)
-    return dot / denom if denom else 0.0
-
-
 # --- эмбеддинги текстов (тот же ключ кэша, что у Node-версии) ---
 
 async def embed_texts(texts: list[str]) -> list[list[float]] | None:
     if not embeddings_enabled():
         return None
     model, dimensions, base = embed_model(), embed_dimensions(), embed_base_url()
-    async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
+    async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=TIMEOUT_S) as client:
         out: list[list[float] | None] = [None] * len(texts)
         for i in range(0, len(texts), BATCH):
             batch = texts[i:i + BATCH]

@@ -60,3 +60,5 @@ next-env.d.ts
 # python
 __pycache__/
 *.pyc
+# скриншоты предпросмотра/отладки
+/.shots

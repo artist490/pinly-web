@@ -18,6 +18,7 @@ from fastapi import HTTPException
 from . import uploads
 from .db import connection
 from .images import FETCHER_USER_AGENT, detect_image_ext
+from .sslctx import shared_ssl_context
 
 # ImgBB: бесплатный хостинг с разрешённым хотлинкинг-ом. Ключ держится на
 # бэкенде (IMGBB_API_KEY), клиенту показывается только признак «включено».
@@ -153,6 +154,7 @@ async def add_from_url(user_id: str, url: str, title: str, width: int, height: i
     # Wikimedia требует описательный UA с контактом (их robot policy):
     # маскировка под браузер получает 403, честный бот — 200
     async with httpx.AsyncClient(
+        verify=shared_ssl_context(),
         timeout=URL_FETCH_TIMEOUT_S,
         follow_redirects=False,  # сопровождаем сами и проверяем каждый хоп
         headers={"User-Agent": FETCHER_USER_AGENT},
@@ -179,7 +181,7 @@ async def add_external(user_id: str, content: bytes, filename_hint: str) -> dict
     if ext is None:
         raise HTTPException(400, "unsupported file type (jpg/png/webp)")
 
-    async with httpx.AsyncClient(timeout=IMGBB_TIMEOUT_S) as client:
+    async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=IMGBB_TIMEOUT_S) as client:
         try:
             res = await client.post(
                 IMGBB_UPLOAD_URL,

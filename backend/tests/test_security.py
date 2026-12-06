@@ -1,5 +1,7 @@
 # Валидация ввода и раздача чужих байтов: то, что должно быть закрыто на замок.
 
+import socket
+
 from backend import ratelimit
 
 from conftest import FAKE_PNG, PNG, upload
@@ -37,8 +39,8 @@ def test_img_proxy_blocks_lookalike_hosts(client):
         "https://notupload.wikimedia.org/x.png",
         "https://example.com/a.jpg",
     ):
-        assert client.get("/api/img", params={"u": url}).status_code == 403, url
-    assert client.get("/api/img", params={"u": "http://staticflickr.com/a.jpg"}).status_code == 400
+        assert client.get("/api/img/download", params={"u": url}).status_code == 403, url
+    assert client.get("/api/img/download", params={"u": "http://staticflickr.com/a.jpg"}).status_code == 400
 
 
 def test_public_pin_payload_has_no_email(client, register):
@@ -101,10 +103,17 @@ def test_board_pin_payload_is_validated(client, user):
     assert ok.status_code == 204
 
 
-def test_media_from_url_rejects_internal_addresses(client, user):
+def test_media_from_url_rejects_internal_addresses(client, user, monkeypatch):
     """Медиатека принимает «ссылку с любого хостинга» — значит проверка одна:
     адрес не должен смотреть внутрь сети (петбэк, приватные подсети, метаданные
     облака) и протокол обязан быть https."""
+    # Нерезолвящийся хост на Windows из-за таймаутов DNS съедает секунды.
+    # Подменяем резолвер: для теста важно, что ошибка резолва даёт 400,
+    # а не куда реально ходит машина.
+    def fail_resolve(host, port, **_):
+        raise socket.gaierror(11001, "getaddrinfo failed")
+
+    monkeypatch.setattr(socket, "getaddrinfo", fail_resolve)
     for url in (
         "http://example.test/a.png",
         "https://127.0.0.1/a.png",
@@ -253,12 +262,17 @@ def test_auth_rate_limit_is_shared_through_the_database(client, register):
     ratelimit.reset()
 
 
-def test_like_rate_limit_caps_notification_spam(client, user):
+def test_like_rate_limit_caps_notification_spam(client, user, monkeypatch):
     """Каждый лайк пишет уведомление владельцу пина. Без потолка «лайк» — это
     не вежливость, а канал доставки: им можно забросать уведомлениями кого
     угодно. Проверяем, что серия упирается в 429, а не уходит в столбик."""
+    from backend.routers import likes as likes_router
+
+    # прод-лимит 300: на его проверку ушло бы 300 запросов. Суть теста —
+    # упор в потолок, а не конкретное число.
+    monkeypatch.setattr(likes_router, "LIKE_RATE_LIMIT", 20)
     ratelimit.reset()
-    codes = [client.put("/api/likes/pin-spam", cookies=user["cookies"]).status_code for _ in range(305)]
+    codes = [client.put("/api/likes/pin-spam", cookies=user["cookies"]).status_code for _ in range(25)]
     assert codes[0] == 204
     assert 429 in codes, "лимит лайков не сработал"
     # и снятие лайка в том же бакете: переключение туда-сюда не должно

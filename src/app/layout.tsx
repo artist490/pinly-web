@@ -61,9 +61,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <head>
         {/* Тема до первой отрисовки: сохранённая или системная — без мигания */}
         <script
-          dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem("pinly:theme");if(t!=="light"&&t!=="dark"){t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";}document.documentElement.dataset.theme=t;}catch(e){document.documentElement.dataset.theme="light";}})();`,
-          }}
+          src="/js/theme-init.js"
+          defer
         />
         {/* Стартовый экран, две фазы: когда документ загружен и шрифты готовы
             (но не раньше 600 мс, чтобы экран не мигал) — "burst", из заставки
@@ -76,9 +75,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             неустановленным и экран не показывается вовсе (см. .splash в
             globals.css). */}
         <script
-          dangerouslySetInnerHTML={{
-            __html: `(function(){try{var d=document.documentElement;var seen=false;try{seen=sessionStorage.getItem("pinly:splash:seen")==="1";}catch(e){}if(seen){d.dataset.splash="skipped";return;}d.dataset.splash="on";try{sessionStorage.setItem("pinly:splash:seen","1");}catch(e){}var t0=Date.now(),done=false;function hide(){if(done)return;done=true;var wait=Math.max(0,600-(Date.now()-t0));setTimeout(function(){d.dataset.splash="burst";setTimeout(function(){d.dataset.splash="hidden";},1800);},wait);}var pending=2;function step(){if(--pending===0)hide();}if(document.readyState==="complete")step();else addEventListener("load",step,{once:true});if(document.fonts&&document.fonts.ready)document.fonts.ready.then(step);else step();setTimeout(hide,5000);}catch(e){try{document.documentElement.dataset.splash="hidden";}catch(_){}}})();`,
-          }}
+          src="/js/splash-init.js"
+          defer
         />
       </head>
       <body className="min-h-screen bg-background text-foreground">

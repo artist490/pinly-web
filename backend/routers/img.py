@@ -1,4 +1,4 @@
-# Маршруты прокси картинок: /api/img?u= и /api/img/download.
+# Скачивание оригинала: /api/img/download. Просмотр /api/img отдаёт Node (img-proxy.ts).
 
 from fastapi import APIRouter, Query
 from fastapi.responses import FileResponse
@@ -6,15 +6,6 @@ from fastapi.responses import FileResponse
 from .. import imgproxy
 
 router = APIRouter()
-
-
-@router.get("/api/img")
-async def api_img(u: str = Query(...)) -> FileResponse:
-    imgproxy.check_url(u)
-    file = await imgproxy.fetch_to_cache(u)
-    return FileResponse(
-        file, media_type=imgproxy.media_type(imgproxy.kind(file)), headers=imgproxy.IMG_HEADERS
-    )
 
 
 @router.get("/api/img/download")

@@ -8,6 +8,7 @@
 import httpx
 
 from .cache import cached
+from .sslctx import shared_ssl_context
 
 MEALDB_API = "https://www.themealdb.com/api/json/v1/1"
 USER_AGENT = {"User-Agent": "Pinly/1.0 (local demo)"}
@@ -26,7 +27,7 @@ async def _fetch_cached(key: str, path: str, params: dict) -> dict:
     """Ответ upstream-а кэшируется на сутки: список блюд меняется реже."""
 
     async def fetch():
-        async with httpx.AsyncClient(follow_redirects=True, timeout=TIMEOUT_S) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), follow_redirects=True, timeout=TIMEOUT_S) as client:
             res = await client.get(f"{MEALDB_API}/{path}", params=params, headers=USER_AGENT)
             res.raise_for_status()
             return res.json()

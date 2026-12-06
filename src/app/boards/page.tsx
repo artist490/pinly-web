@@ -19,7 +19,8 @@ function BoardThumb({ pin }: { pin: Pin }) {
     <PinImage
       pin={pin}
       sizes="(max-width: 640px) 45vw, (max-width: 1024px) 28vw, 18vw"
-      className="aspect-square w-1/3 rounded-none object-cover"
+      wrapperClassName="w-1/3 h-full rounded-none"
+      className="h-full w-full rounded-none object-cover"
     />
   );
 }
@@ -40,13 +41,13 @@ function BoardCard({ id }: { id: string }) {
               <IconPin size={36} />
             </div>
           ) : (
-            <div className="flex w-full">
+            <div className="flex h-full w-full">
               {preview.map((pin) => (
                 <BoardThumb key={pin.id} pin={pin} />
               ))}
               {preview.length < 3 &&
                 Array.from({ length: 3 - preview.length }).map((_, i) => (
-                  <div key={i} className="aspect-square w-1/3 bg-surface" />
+                  <div key={i} className="h-full w-1/3 bg-surface" />
                 ))}
             </div>
           )}

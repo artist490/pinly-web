@@ -9,6 +9,7 @@
 # и его нельзя читать в память whole-file — поэтому save_upload пишет частями
 # и снимает файл, если упёрся в потолок или в сбой диска.
 
+import json
 import re
 import uuid
 from pathlib import Path
@@ -21,12 +22,14 @@ from .images import detect_image_ext, detect_media_ext, is_video_ext
 
 UPLOADS_DIR = DATA_DIR / "uploads"
 
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024
-MAX_VIDEO_BYTES = 60 * 1024 * 1024
+# Лимиты общие с фронтом: shared/upload-limits.json читают и Node (src/lib/upload-limits.ts),
+# и бэкенд. Меняется в одном месте.
+_LIMITS = json.loads((Path(__file__).resolve().parents[1] / "shared" / "upload-limits.json").read_text(encoding="utf-8"))
+MAX_UPLOAD_BYTES = _LIMITS["maxUploadMb"] * 1024 * 1024
+MAX_VIDEO_BYTES = _LIMITS["maxVideoMb"] * 1024 * 1024
 
-# Сколько носителей максимум в одном пине: 8 — это уже длиннее, чем любой
-# разумный «до/после» или показ украшений по частям.
-MAX_SLIDES_PER_PIN = 8
+# Сколько носителей максимум в одном пине (см. shared/upload-limits.json).
+MAX_SLIDES_PER_PIN = _LIMITS["maxSlides"]
 
 HEAD_BYTES = 32 * 1024
 CHUNK_BYTES = 256 * 1024

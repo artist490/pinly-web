@@ -26,10 +26,18 @@ def db(sql, params=()):
 def review(monkeypatch):
     """Ключ включён, _decide подменён: вердикты задаёт тест, а факт
     вызова виден в списке calls."""
-    monkeypatch.setenv("EMBED_API_KEY", "test-key")
+    monkeypatch.setenv("CROWLLM_API_KEY", "test-key")
+    # Ключ включает авто-модерацию через nemotron, а векторизация — через embeddings.
+    # Векторизация в этих тестах не проверяется — гасим.
+    from backend import pins as pins_module
+
+    async def fake_embed(_texts):
+        return None
+
+    monkeypatch.setattr(pins_module, "embed_texts", fake_embed)
     holder = {"calls": 0, "verdicts": {}}
 
-    async def fake_decide(state):
+    async def fake_decide(pin, image_data):
         holder["calls"] += 1
         return holder["verdicts"]
 
@@ -42,11 +50,11 @@ def _pin_row(pin_id):
 
 
 def test_no_key_no_calls(client, user, monkeypatch):
-    monkeypatch.delenv("EMBED_API_KEY", raising=False)
+    monkeypatch.delenv("CROWLLM_API_KEY", raising=False)
     calls = []
 
-    async def spy(state):
-        calls.append(state)
+    async def spy(pin, image_data):
+        calls.append(pin)
 
     monkeypatch.setattr(autoreview, "_decide", spy)
     upload(user, content=PNG)
@@ -97,9 +105,9 @@ def test_dismiss_restores_auto_hidden_pin(client, user, review):
 
 
 def test_model_failure_does_not_block_publish(client, user, monkeypatch):
-    monkeypatch.setenv("EMBED_API_KEY", "test-key")
+    monkeypatch.setenv("CROWLLM_API_KEY", "test-key")
 
-    async def broken(state):
+    async def broken(pin, image_data):
         raise RuntimeError("сервис недоступен")
 
     monkeypatch.setattr(autoreview, "_decide", broken)

@@ -90,7 +90,7 @@ export async function POST(req: NextRequest) {
       });
     case "no-key":
       return NextResponse.json(
-        { error: "Поиск по фото не настроен: добавьте EMBED_API_KEY в web/.env.local." },
+        { error: "Поиск по фото не настроен: добавьте EMBED_API_KEY и CROWLLM_API_KEY в web/.env.local." },
         { status: 503 },
       );
     case "empty-index":

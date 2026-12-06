@@ -1,22 +1,16 @@
-// Подпись картинки через vision-модель RouterAI.
+// Подпись картинки через nemotron-3.5-super-vl:free (crowllm.com/v1).
 //
-// Зачем это здесь, а не эмбеддинг картинки напрямую: шлюз RouterAI принимает в
-// /v1/embeddings только строки. Data-URL он не декодирует, а токенизирует как
-// текст — проверено на cohere/embed-5-fast, voyage-multimodal-3.5 и
-// titan-embed-image-v1: косинус «картинка ↔ та же строка текстом» равен 1.0.
-// То есть картинка не попадает в модель как картинка ни в одном формате.
-//
-// Рабочий обход: vision-модель описывает картинку словами, а описание уходит в
-// текстовые эмбеддинги. Теряется часть визуального (композиция, фактура), но
-// поиск получается смысловой, а не по имени файла в base64.
+// Модель мультимодальная: принимает текст + картинку, возвращает текст.
+// Используется для генерации подписи к картинкам (для поиска).
 //
 // Настройки из env:
-//   VISION_MODEL   — по умолчанию google/gemini-2.5-flash
-//   EMBED_API_KEY  — тот же ключ, что у эмбеддингов
+//   CROWLLM_API_KEY   — bearer-токен (обязателен)
+//   CROWLLM_BASE_URL  — базовый URL (по умолчанию https://crowllm.com/v1)
+//   CROWLLM_MODEL     — имя модели (по умолчанию nemotron-3.5-super-vl:free)
 
-const BASE_URL = process.env.EMBED_BASE_URL ?? "https://routerai.ru/api/v1";
-const MODEL = process.env.VISION_MODEL ?? "google/gemini-2.5-flash";
-const API_KEY = process.env.EMBED_API_KEY ?? process.env.VOYAGE_API_KEY;
+const BASE_URL = process.env.CROWLLM_BASE_URL ?? "https://crowllm.com/v1";
+const MODEL = process.env.CROWLLM_MODEL ?? "nemotron-3.5-super-vl:free";
+const API_KEY = process.env.CROWLLM_API_KEY;
 const TIMEOUT_MS = 45_000;
 
 // Промт держим в одном месте: подпись, сделанная для запроса-фото, и подпись
@@ -37,7 +31,7 @@ export function visionModel(): string {
 
 /** Описание картинки по data-URL. Бросает при отказе провайдера. */
 export async function captionImage(dataUrl: string): Promise<string> {
-  if (!API_KEY) throw new Error("EMBED_API_KEY не задан");
+  if (!API_KEY) throw new Error("CROWLLM_API_KEY не задан");
 
   const res = await fetch(`${BASE_URL}/chat/completions`, {
     method: "POST",

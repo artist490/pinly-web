@@ -19,6 +19,12 @@ Next.js 16 (App Router, RSC, cacheComponents)
 cookie-сессия ставится для сайта и CORS не нужен ни в браузере, ни в тестах.
 Адрес бэкенда настраивается `ACCOUNTS_BACKEND_URL`.
 
+## Кто чем владеет
+
+- **Node** — лента и подборки (`src/lib/server/feed.ts`), поиск по фото (`/api/search/image`), картинки с дисковым кэшем (`/api/img`), чтение индекса `.cache/vectors.json`. Python для ленты нужен только за персональными данными: `/api/user-pins`, `/api/taste/pins`, `/api/pin/{id}` для загруженных пинов.
+- **Python** — аккаунты, пины и загрузки, социальные функции, модерация (nemotron), запись векторов при создании пина (`embeddings.py`), скачивание оригиналов (`/api/img/download`).
+- **Общие контракты** — формат `.cache/vectors.json` и лимиты `shared/upload-limits.json`, которые читают оба.
+
 ## Слои
 
 | Слой | Файлы |
@@ -58,7 +64,7 @@ src/
     image-dims.ts      — размеры картинки до загрузки
     categories.ts      — slug'и и тексты посадочных страниц категорий
     plural.ts, time.ts — русские счётчики и «5 минут назад»
-    upload-limits.ts   — потолки файла и числа слайдов, те же, что на сервере
+    upload-limits.ts   — потолки файла и числа слайдов из shared/upload-limits.json (их читает и сервер)
     site.ts, track.ts  — базовый адрес сайта; счётчик событий
   components/
     ui/                — Avatar, MasonryGrid, MediaCarousel, SlideImage, Toast,
@@ -85,8 +91,8 @@ backend/
   ratelimit.py         — счётчик «action:ip» для входа, записи и событий
   accounts.py          — пароли (PBKDF2), таблица users, журнал согласий
   pins.py slides.py video.py uploads.py media.py boards.py likes.py
-  chats.py social.py notifications.py events.py seo.py mealdb.py feed.py
-  imgproxy.py images.py cache.py embeddings.py mock-pins.json
+  chats.py social.py notifications.py events.py seo.py mealdb.py
+  imgproxy.py images.py cache.py embeddings.py
                        — сервисы доменов: запросы к БД и правила, без HTTP
   routers/             — HTTP-слой: auth, boards, likes, pins, media, social,
                          chats, notifications, events, seo, mealdb, feed, img

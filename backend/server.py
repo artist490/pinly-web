@@ -199,6 +199,6 @@ def create_app() -> FastAPI:
     app.include_router(moderation.router)  # /api/reports, /api/admin/reports*
     app.include_router(events.router)  # /api/ev* — события продукта (см. events.py)
     app.include_router(seo.router)  # /api/seo/urls — адреса для sitemap.ts
-    app.include_router(feed_routes.router)  # /api/feed, /api/pin/{id}[/related]
-    app.include_router(img.router)  # /api/img — прокси картинок (см. imgproxy.py)
+    app.include_router(feed_routes.router)  # /api/pin/{id} — деталь пина-загрузки для Node-ленты
+    app.include_router(img.router)  # /api/img/download — оригинал; /api/img отдаёт Node
     return app

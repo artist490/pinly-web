@@ -1,0 +1,5 @@
+{
+  "maxUploadMb": 10,
+  "maxVideoMb": 60,
+  "maxSlides": 8
+}

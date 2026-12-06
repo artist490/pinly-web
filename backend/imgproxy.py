@@ -1,4 +1,5 @@
-# Прокси картинок: /api/img?u= — чужое содержимое отдаётся с нашего домена.
+# Загрузка внешних картинок: проверка адреса (check_url) и кэш оригинала. Используют
+# /api/img/download и автомодерация. Просмотр /api/img отдаёт Node (src/lib/server/img-proxy.ts).
 #
 # ОРИГИНАЛ скачивается ровно один раз на URL и ложится в дисковый кэш
 # web/.cache/img/<md5>.bin. Разрешены только хосты из allowlist (images.py),
@@ -14,6 +15,7 @@ from fastapi import HTTPException
 
 from .cache import CACHE_DIR
 from .images import FETCHER_USER_AGENT, detect_image_ext, is_allowed_img_host
+from .sslctx import shared_ssl_context
 
 TIMEOUT_S = 8.0
 MAX_IMG_BYTES = 15 * 1024 * 1024
@@ -49,6 +51,7 @@ async def fetch_to_cache(u: str) -> Path:
     # под браузер у них даёт 403.
     try:
         async with httpx.AsyncClient(
+            verify=shared_ssl_context(),
             timeout=TIMEOUT_S,
             follow_redirects=False,
             headers={"User-Agent": FETCHER_USER_AGENT},

@@ -1,13 +1,14 @@
 # Маршруты пинов: /api/pins*, /api/uploads/*, /api/user-pins, /api/saves-count.
 
 import json
+import logging
 import sqlite3
 
 from anyio import to_thread
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 
-from .. import autoreview, boards, erasure, pins, ratelimit, uploads
+from .. import autoreview, boards, erasure, nemotron, pins, ratelimit, uploads
 from ..deps import current_user
 from ..schemas import PinFromUrlBody, PinUpdateBody
 
@@ -95,6 +96,28 @@ async def pins_create(
     # публикация не падает из-за внешнего сервиса. Пин с отрицательным
     # вердиктом скрывается и уходит в очередь жалоб с пометкой авто.
     await autoreview.review_pin(pin)
+
+    # nemotron: предложить заголовок и теги (черновик, пользователь правит перед публикацией)
+    if nemotron.nemotron_enabled() and not pin.get("source_url"):
+        try:
+            from ..db import connection as _conn_ctx
+
+            with _conn_ctx() as _conn:
+                _row = pins.row_by_id(_conn, pin["id"])
+            if _row and _row["file"]:
+                _path = uploads.location(_row["file"])
+                if _path.exists():
+                    _mime = uploads.media_type(_row["file"])
+                    _data = _path.read_bytes()
+                    _caption = await nemotron.nemotron_caption(_data, _mime, pin.get("category", ""))
+                    _tags = await nemotron.nemotron_tags(_data, _mime, pin.get("description", ""))
+                    if _caption:
+                        pin["suggestedTitle"] = _caption.strip()
+                    if _tags:
+                        pin["suggestedTags"] = _tags.strip()
+        except Exception:
+            logging.getLogger("pinly.pins").exception("nemotron hints failed for pin %s", pin.get("id"))
+
     return {"pin": pin}
 
 

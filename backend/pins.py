@@ -9,6 +9,7 @@
 # авторизации.
 
 import json
+import logging
 import sqlite3
 import time
 import urllib.parse
@@ -18,6 +19,8 @@ from fastapi import HTTPException
 
 from . import accounts, boards, likes, slides, uploads, video
 from .db import connection
+
+log = logging.getLogger("pinly.pins")
 from .embeddings import embed_texts, embeddings_enabled, store as vector_store
 from .images import is_allowed_img_host
 from .schemas import PinFromUrlBody, PinUpdateBody
@@ -402,4 +405,4 @@ async def vectorize(pin: dict) -> None:
             vector_store.upsert(pin, embs[0])
             vector_store.save()
     except Exception:
-        pass  # поиск не критичен для загрузки
+        log.exception("embedding failed for pin %s", pin.get("id"))  # поиск не критичен для загрузки

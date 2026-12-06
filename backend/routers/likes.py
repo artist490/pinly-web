@@ -11,6 +11,13 @@ from ..schemas import MAX_PIN_ID_LEN
 
 router = APIRouter()
 
+# 300 в минуту — не квота, а упор для скрипта: каждый лайк пишет уведомление
+# владельцу пина, и без потолка «лайк» превращается в канал доставки до кого
+# угодно. Реальному человеку такая скорость не нужна. Константа — чтобы тест
+# мог проверить сам факт упора на маленьком лимите, а не гонять 300 запросов.
+LIKE_RATE_LIMIT = 300
+LIKE_RATE_WINDOW_S = 60.0
+
 
 @router.get("/api/likes")
 def likes_list(user: sqlite3.Row = Depends(current_user)) -> dict:
@@ -23,10 +30,8 @@ def likes_put(
 ) -> Response:
     if len(pin_id) > MAX_PIN_ID_LEN:
         raise HTTPException(400, "bad pin_id")
-    # 300 в минуту — не квота, а упор для скрипта: каждый лайк пишет
-    # уведомление владельцу пина, и без потолка «лайк» превращается в канал
-    # доставки до кого угодно. Реальному человеку такая скорость не нужна.
-    ratelimit.rate_limit(request, "like", limit=300, window_s=60.0)
+    # см. LIKE_RATE_LIMIT выше
+    ratelimit.rate_limit(request, "like", limit=LIKE_RATE_LIMIT, window_s=LIKE_RATE_WINDOW_S)
     likes.add(user["id"], pin_id)
     # уведомление владельцу пина
     notifications.notify_like(user["id"], pin_id)
@@ -37,7 +42,7 @@ def likes_put(
 def likes_delete(
     pin_id: str, request: Request, user: sqlite3.Row = Depends(current_user)
 ) -> Response:
-    ratelimit.rate_limit(request, "like", limit=300, window_s=60.0)
+    ratelimit.rate_limit(request, "like", limit=LIKE_RATE_LIMIT, window_s=LIKE_RATE_WINDOW_S)
     likes.remove(user["id"], pin_id)
     return Response(status_code=204)
 

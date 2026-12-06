@@ -21,6 +21,7 @@ export function PinImage({
   onError,
   sizes = CARD_SIZES,
   className = "w-full rounded-2xl",
+  wrapperClassName = "",
 }: {
   pin: Pin;
   // preload = приоритет: fetchpriority=high + eager + <link rel=preload>.
@@ -32,6 +33,10 @@ export function PinImage({
   priority?: boolean;
   sizes?: string;
   className?: string;
+  // Классы обёртки (ячейки вокруг <img>): нужны там, где картинка должна
+  // занимать всю полосу, а не пропорции самого пина — например, в коллаже
+  // превью доски.
+  wrapperClassName?: string;
   // Ошибка известна не только картинке: карточка без неё оставила бы пустую
   // ячейку с висящим оверлеем.
   onError?: () => void;
@@ -57,7 +62,10 @@ export function PinImage({
     // ячейка не белая дыра — под картинкой лежит скелетон, и закрытая ссылка
     // на доску в чате выглядит как «работы сейчас появятся», а не как пустой
     // сайт. JS для этого не нужен: картинка перекрывает скелетон сама.
-    <div style={ratio} className="pin-skeleton w-full overflow-hidden rounded-2xl">
+    <div
+      style={ratio}
+      className={`pin-skeleton w-full overflow-hidden rounded-2xl ${wrapperClassName}`}
+    >
       <Image
         src={src}
         alt={pin.title}

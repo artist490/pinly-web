@@ -365,7 +365,7 @@ CI (`.github/workflows/ci.yml`) гоняет это тремя работами:
 - Тип файла определяется по байтам, а не по расширению: `mp4` с содержимым HTML не пройдёт.
 - Грузится только активный слайд. Замер: 2 МБ за 220 мс на играющем ролике и 0 байт на соседних карточках с видео.
 
-Потолки — 10 МБ на картинку, 60 МБ на видео, 8 носителей на пин; на фронте и в бэкенде одни и те же лимиты, [`src/lib/upload-limits.ts`](src/lib/upload-limits.ts) обязан совпадать с [`backend/uploads.py`](backend/uploads.py). Как это лежит на диске — в [docs/architecture.md](docs/architecture.md).
+Потолки — 10 МБ на картинку, 60 МБ на видео, 8 носителей на пин; фронт и бэкенд читают одни и те же лимиты из [`shared/upload-limits.json`](shared/upload-limits.json). Как это лежит на диске — в [docs/architecture.md](docs/architecture.md).
 
 ---
 
