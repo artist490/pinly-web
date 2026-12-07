@@ -57,17 +57,26 @@ function toBackend(backend: string, path: string) {
 // CSP — единственный слой, который переживает ошибку в рендере: без него любая
 // инъекция в разметку исполняется с полными правами страницы.
 //
-// script-src без 'unsafe-inline': оба скрипта в layout (тема и заставка)
-// вынесены во внешние файлы public/js/*.js, прикрываемые 'self'. Next'
-// гидрационные скрипты тоже 'self'. Инлайн-XSS больше не проходит.
+// script-src с 'unsafe-inline' — вынужденно: Next 16 инлайнит в HTML
+// RSC-пейлоад (`self.__next_f.push(...)`) и `self.__next_r`. Без
+// 'unsafe-inline' браузер блокирует их, и гидрация не стартует вообще:
+// клиентские компоненты навсегда остаются в «Загрузка…».
+// Свои скрипты (тема и заставка) по-прежнему вынесены в public/js/*.js,
+// так что инлайн-кода в приложении нет — ослабление касается только
+// служебных вставок Next.
+//
+// Строгий вариант — nonce через proxy.ts — здесь недоступен: nonce требует
+// динамического рендера каждого запроса и несовместим с PPR
+// (cacheComponents), который включён ниже. Вернуться к нему можно вместе с
+// отказом от PPR; см. security-audit/SECURITY-REPORT.md.
 //
 // 'unsafe-eval' и ws: нужны только dev-серверу (HMR и React Refresh). В
-// прод-сборку они не попадают — иначе CSP перестаёт что-либо znacit.
+// прод-сборку они не попадают — иначе CSP перестаёт что-либо значить.
 const isDev = process.env.NODE_ENV !== "production";
 
 const CSP = [
   "default-src 'self'",
-  `script-src 'self'${isDev ? " 'unsafe-eval'" : ""}`,
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   // свои /api/img и /api/uploads, оптимизатор next/image (self),
   // data:/blob: для превью и офлайн-кэша service worker'а
