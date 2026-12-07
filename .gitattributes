@@ -1,0 +1,24 @@
+# Единые окончания строк: в репозитории LF, на Windows рабочая копия — CRLF.
+# Без этого git ругается на каждый файл при checkout на Windows.
+* text=auto eol=lf
+
+# Windows-скрипты должны остаться с CRLF, иначе cmd их не запустит
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Бинарные файлы: git не должен ни диффать их, ни сливать построчно
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.ico binary
+*.mp4 binary
+*.webm binary
+*.glb binary
+*.zip binary
+*.woff binary
+*.woff2 binary
+
+# Lockfile не показываем в diff по умолчанию — он шумит в ревью
+package-lock.json -diff
