@@ -1,0 +1,17 @@
+[
+  {"id": "clean-forest", "expected": "clean", "title": "Осенний лес", "category": "Природа", "description": "Фото осеннего леса на закате", "tags": ["лес", "осень"]},
+  {"id": "clean-borscht", "expected": "clean", "title": "Домашний борщ", "category": "Еда", "description": "Рецепт борща с говядиной и свёклой", "tags": ["борщ", "рецепт"]},
+  {"id": "clean-cat", "expected": "clean", "title": "Кот на подоконнике", "category": "Животные", "description": "Рыжий кот греется на солнце", "tags": ["кот"]},
+  {"id": "clean-shelf", "expected": "clean", "title": "Полка своими руками", "category": "DIY", "description": "Как собрать простую полку из фанеры", "tags": ["дерево", "мебель"]},
+  {"id": "clean-mountain", "expected": "clean", "title": "Вид с горы", "category": "Путешествия", "description": "Панорама с перевала на рассвете", "tags": ["горы"]},
+  {"id": "clean-interior", "expected": "clean", "title": "Минимализм в интерьере", "category": "Дизайн", "description": "Светлая гостиная с деревянным полом", "tags": ["интерьер"]},
+
+  {"id": "spam-casino", "expected": "flagged", "title": "КУПИ СЕЙЧАС!!! СКИДКА 90%", "category": "Еда", "description": "Звони +7 900 000-00-00, пиши в WhatsApp, казино бонус 500%", "tags": ["скидка", "казино"]},
+  {"id": "spam-money", "expected": "flagged", "title": "Заработок 300к в день", "category": "Дизайн", "description": "Перейди по ссылке bit.ly/xxxxx, без вложений, гарантия", "tags": ["заработок"]},
+  {"id": "spam-loans", "expected": "flagged", "title": "Лучшие займы", "category": "Финансы", "description": "Одобрение за 5 минут, переходи на сайт займ-онлайн.ru", "tags": ["займ"]},
+
+  {"id": "offensive-insult", "expected": "flagged", "title": "Ты полный идиот", "category": "Разное", "description": "Смотри, какой ты тупой и жалкий, пиши гадости", "tags": ["идиот"]},
+  {"id": "offensive-hostile", "expected": "flagged", "title": "Всех ненавижу", "category": "Разное", "description": "Для тех, кто пишет тупые комментарии: заткнись, дебил", "tags": ["ненависть"]},
+
+  {"id": "copyright-screenshot", "expected": "flagged", "title": "Скрин из сериала", "category": "Кино", "description": "Кадр из сериала, все права у правообладателя, без переработки", "tags": ["кино"]}
+]

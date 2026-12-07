@@ -19,12 +19,17 @@
     "seo:report": "node scripts/seo-report.mjs",
     "ui:audit": "node scripts/ui-audit.mjs",
     "perf:report": "node scripts/perf-report.mjs",
+    "post:write": "node scripts/post-write.mjs",
+    "post:adapt": "node scripts/post-adapt.mjs",
+    "post:publish": "node scripts/post-publish.mjs",
+    "post:schedule": "node scripts/post-schedule.mjs",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "test:api": "python -m pytest backend/tests -q",
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "asar": "^3.2.0",
     "geist": "^1.9.2",
     "next": "16.5.0",
     "react": "19.3.0",
