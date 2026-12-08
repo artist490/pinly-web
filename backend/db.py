@@ -263,6 +263,15 @@ create table if not exists rate_limits (
   ts     real not null
 );
 create index if not exists rate_limits_bucket_idx on rate_limits (bucket, ts);
+-- Настройки уведомлений: выключенный тип не создаётся вовсе. Строки нет —
+-- тип включён (дефолт), поэтому таблица хранит только отказы и не требует
+-- заполнения при регистрации.
+create table if not exists notification_prefs (
+  user_id  text not null references users(id) on delete cascade,
+  ntype    text not null,
+  enabled  integer not null default 1,
+  primary key (user_id, ntype)
+);
 """
 
 # Колонки, появившиеся после первой версии базы. Порядок = порядок применения:

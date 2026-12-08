@@ -39,3 +39,21 @@ export async function apiNotificationsCount(signal?: AbortSignal): Promise<numbe
 export async function apiNotificationsReadAll(): Promise<void> {
   await requestJson("/api/notifications/read-all", { method: "POST" });
 }
+
+/** Типы уведомлений, которыми управляет /settings. */
+export type NotificationPrefs = Record<string, boolean>;
+
+export async function apiNotificationPrefs(signal?: AbortSignal): Promise<NotificationPrefs> {
+  const data = await requestJson<{ prefs: NotificationPrefs }>("/api/notifications/prefs", {
+    signal,
+  });
+  return data.prefs;
+}
+
+export async function apiSetNotificationPrefs(prefs: NotificationPrefs): Promise<NotificationPrefs> {
+  const data = await requestJson<{ prefs: NotificationPrefs }>("/api/notifications/prefs", {
+    method: "PUT",
+    body: JSON.stringify({ prefs }),
+  });
+  return data.prefs;
+}

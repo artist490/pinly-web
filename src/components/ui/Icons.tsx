@@ -313,6 +313,17 @@ export function IconMoon({ size = 18, className }: IconProps) {
   );
 }
 
+// Монитор — «системная тема»: третье состояние переключателя, когда выбор
+// отдан операционной системе.
+export function IconMonitor({ size = 18, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <rect x="2.5" y="4" width="19" height="13" rx="2" />
+      <path d="M8.5 20.5h7M12 17v3.5" />
+    </svg>
+  );
+}
+
 export function IconPlay({ size = 16, className }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden>

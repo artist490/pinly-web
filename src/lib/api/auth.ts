@@ -125,6 +125,28 @@ export async function apiDeleteAccount(password: string): Promise<void> {
   });
 }
 
+/**
+ * Выгрузка своих данных. Не через requestJson: ответ — файл-вложение, а не
+ * JSON для разбора. Сохраняем его ссылкой с download, имя берём из
+ * Content-Disposition, если сервер его прислал.
+ */
+export async function apiExportData(): Promise<void> {
+  const res = await fetch("/api/auth/export");
+  if (!res.ok) throw new Error(`export ${res.status}`);
+  const disposition = res.headers.get("content-disposition") ?? "";
+  const match = /filename="([^"]+)"/.exec(disposition);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = match?.[1] ?? "pinly-export.json";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  // Освобождаем blob после клика: без revoke он висит до перезагрузки.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 // --- вход по QR-коду (backend/qrlogin.py) ---
 
 export type QrStart = {

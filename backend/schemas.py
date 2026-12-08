@@ -75,6 +75,13 @@ class DisplayNameBody(BaseModel):
     display_name: str
 
 
+class PrefsBody(BaseModel):
+    """Настройки уведомлений: тип -> включено. Неизвестные типы бэкенд
+    игнорирует, поэтому здесь просто словарь, а не перечисление."""
+
+    prefs: dict[str, bool]
+
+
 class QrStartBody(BaseModel):
     """Вход по QR: браузер сообщает свой origin.
 

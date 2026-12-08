@@ -1,5 +1,6 @@
-# Маршруты аккаунтов: /api/auth/* (вход, сессия, профиль, удаление).
+# Маршруты аккаунтов: /api/auth/* (вход, сессия, профиль, выгрузка, удаление).
 
+import json
 import sqlite3
 
 from fastapi import (
@@ -14,7 +15,7 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse
 
-from .. import accounts, erasure, mail, password_reset, qrlogin, ratelimit, session, verification
+from .. import accounts, erasure, export_data, mail, password_reset, qrlogin, ratelimit, session, verification
 from ..deps import current_user, session_payload
 from ..schemas import (
     ChangePasswordBody,
@@ -328,3 +329,25 @@ def auth_delete_account(
     erasure.erase_account(user)
     session.clear_session_cookie(response)
     return {"ok": True}
+
+
+@router.get("/api/auth/export")
+def auth_export_data(
+    request: Request,
+    user: sqlite3.Row = Depends(current_user),
+) -> Response:
+    """Выгрузка своих данных одним JSON-файлом — право на переносимость.
+
+    Отдаём вложением (Content-Disposition), чтобы браузер сохранил файл, а не
+    показал JSON вкладкой. Никаких чужих данных и секретов аутентификации
+    внутри нет — что именно попадает в файл, описано в export_data.py.
+    """
+    ratelimit.rate_limit(request, "auth-export", limit=5, window_s=600.0)
+    payload = export_data.build_export(user)
+    body = json.dumps(payload, ensure_ascii=False, indent=2)
+    filename = f"pinly-export-{user['id'][:8]}.json"
+    return Response(
+        content=body,
+        media_type="application/json; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

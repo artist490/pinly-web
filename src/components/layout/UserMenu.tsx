@@ -90,6 +90,7 @@ export function UserMenu() {
           {item("/notifications", "Уведомления")}
           {item("/media", "Медиатека")}
           {item("/boards", "Мои доски")}
+          {item("/settings", "Настройки")}
           {user.isAdmin && item("/admin", "Модерация")}
           <button
             type="button"

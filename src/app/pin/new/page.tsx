@@ -15,6 +15,7 @@ import { useBoards } from "@/lib/state/boards";
 import { useUser } from "@/lib/state/session";
 import { PinDropzone } from "@/components/pin/PinDropzone";
 import { usePinMedia } from "@/components/pin/usePinMedia";
+import { clearDraft, readDraft, usePinDraft } from "@/components/pin/usePinDraft";
 import { MAX_UPLOAD_MB, MAX_VIDEO_MB } from "@/lib/upload-limits";
 
 export default function NewPinPage() {
@@ -40,6 +41,31 @@ function NewPinInner() {
   const [busy, setBusy] = useState(false);
 
   const { slides, addFiles, attachMedia, removeAt, move, clear } = usePinMedia(setError);
+
+  // Черновик: текст, категория и теги переживают закрытие вкладки. Файлы —
+  // нет (blob не переживает перезагрузку), поэтому восстановление касается
+  // только полей формы. Читаем один раз при монтировании.
+  //
+  // setState в эффекте здесь оправдан: черновик лежит в localStorage, на
+  // сервере его нет, а инициализация состояния из него дала бы расхождение
+  // гидрации. Однократное восстановление после монтирования — единственный
+  // способ, который не мигает полями.
+  const restored = useRef(false);
+  /* eslint-disable react-hooks/set-state-in-effect -- восстановление черновика из localStorage, см. комментарий выше */
+  useEffect(() => {
+    if (restored.current) return;
+    restored.current = true;
+    const draft = readDraft();
+    if (!draft) return;
+    setTitle((t) => t || draft.title);
+    setDescription((d) => d || draft.description);
+    setCategory((c) => (c && c !== CATEGORIES[0] ? c : draft.category || c));
+    setTags((t) => t || draft.tags);
+  }, []);
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  const draft = { title, description, category, tags };
+  const flushDraft = usePinDraft(draft, ready && !!user);
 
   // Возврат назад после публикации: браузер восстанавливает страницу из
   // bfcache вместе с залипшим «Публикуем…» — сбрасываем состояние формы
@@ -138,6 +164,10 @@ function NewPinInner() {
               ...common,
             });
       if (boardId) togglePin(boardId, published);
+      // Публикация прошла — черновик больше не нужен: иначе при следующем
+      // заходе форма предложила бы восстановить уже опубликованный текст.
+      flushDraft();
+      clearDraft();
       router.push(`/pin/${published.id}`);
       router.refresh();
     } catch (err) {

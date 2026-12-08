@@ -20,11 +20,64 @@ from .schemas import MAX_PIN_ID_LEN
 
 MAX_KEEP = 200  # на пользователя, старые вытесняются при добавлении
 
+# Типы, которыми человек может управлять на /settings. Список — контракт с
+# фронтом: неизвестный тип не сохраняется, иначе в таблице копился бы мусор
+# от опечаток.
+PREF_TYPES = (
+    "like",
+    "save",
+    "follow",
+    "comment",
+    "inspired",
+    "useful",
+    "reply",
+    "comment_like",
+    "group_pin",
+    "group_poster",
+)
+
+
+def prefs_of(user_id: str) -> dict[str, bool]:
+    """Все типы с текущим значением: отсутствие строки = включено."""
+    with connection() as conn:
+        rows = conn.execute(
+            "select ntype, enabled from notification_prefs where user_id = ?",
+            (user_id,),
+        ).fetchall()
+    stored = {r["ntype"]: bool(r["enabled"]) for r in rows}
+    return {ntype: stored.get(ntype, True) for ntype in PREF_TYPES}
+
+
+def set_prefs(user_id: str, prefs: dict[str, bool]) -> dict[str, bool]:
+    """Сохранить только известные типы; остальные игнорируем."""
+    with connection() as conn:
+        for ntype, enabled in prefs.items():
+            if ntype not in PREF_TYPES:
+                continue
+            conn.execute(
+                "insert into notification_prefs (user_id, ntype, enabled) values (?, ?, ?) "
+                "on conflict(user_id, ntype) do update set enabled = excluded.enabled",
+                (user_id, ntype, 1 if enabled else 0),
+            )
+    return prefs_of(user_id)
+
+
+def _wants(conn: sqlite3.Connection, user_id: str, ntype: str) -> bool:
+    """Согласие на тип: строки нет — значит включено."""
+    row = conn.execute(
+        "select enabled from notification_prefs where user_id = ? and ntype = ?",
+        (user_id, ntype),
+    ).fetchone()
+    return True if row is None else bool(row["enabled"])
+
 
 def _notify(conn: sqlite3.Connection, recipient_id: str, actor_id: str, ntype: str, pin_id: str | None) -> None:
     """Положить уведомление: себе — никогда, непрочитанный дубликат того же
-    события — не плодим (лайк-анлайк-лайк не спамит)."""
+    события — не плодим (лайк-анлайк-лайк не спамит). Выключенный в настройках
+    тип не создаётся вовсе."""
     if recipient_id == actor_id or pin_id is not None and len(pin_id) > MAX_PIN_ID_LEN:
+        return
+    if not _wants(conn, recipient_id, ntype):
         return
     dup = conn.execute(
         "select 1 from notifications where user_id = ? and actor_id = ? and type = ? "

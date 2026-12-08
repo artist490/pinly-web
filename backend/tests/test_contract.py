@@ -110,6 +110,11 @@ ROUTES = (
     ("GET", "/api/media/external"),
     ("GET", "/api/notifications"),
     ("GET", "/api/notifications/count"),
+    # настройки уведомлений: какие типы включены (отсутствие строки = включён)
+    ("GET", "/api/notifications/prefs"),
+    ("PUT", "/api/notifications/prefs"),
+    # выгрузка своих данных (152-ФЗ): файл-вложение, не JSON-ответ
+    ("GET", "/api/auth/export"),
     ("GET", "/api/pin/{pin_id}"),
     ("GET", "/api/pin/{pin_id}/comments"),
     ("GET", "/api/saves-count"),
