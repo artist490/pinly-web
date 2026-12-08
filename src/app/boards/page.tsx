@@ -4,8 +4,9 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
-import { type Pin } from "@/lib/pin";
+import { memo, Suspense, useState } from "react";
+import { type Board } from "@/lib/api/boards";
+import type { Pin } from "@/lib/pin";
 import { PinImage } from "@/components/feed/PinCard";
 import { ConfirmDialog } from "@/components/ui/Confirm";
 import { useBoards } from "@/lib/state/boards";
@@ -25,11 +26,17 @@ function BoardThumb({ pin }: { pin: Pin }) {
   );
 }
 
-function BoardCard({ id }: { id: string }) {
-  const { boards, deleteBoard } = useBoards();
+// Доска приходит пропом, а не ищется в контексте: список перерисовывается при
+// каждой правке любой доски, и find в каждой карточке — лишняя работа.
+// memo снимает перерисовку карточек, чьи данные не менялись.
+const BoardCard = memo(function BoardCard({
+  board,
+  onDelete,
+}: {
+  board: Board;
+  onDelete: (id: string) => void;
+}) {
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const board = boards.find((b) => b.id === id);
-  if (!board) return null;
   const preview = board.pins.slice(0, 3);
 
   return (
@@ -77,12 +84,12 @@ function BoardCard({ id }: { id: string }) {
         onCancel={() => setConfirmDelete(false)}
         onConfirm={() => {
           setConfirmDelete(false);
-          deleteBoard(board.id);
+          onDelete(board.id);
         }}
       />
     </div>
   );
-}
+});
 
 // Появляется только по ?welcome=1 — то есть сразу после регистрации, где
 // человек ещё не знает, что у него уже есть доски и что с ними делать.
@@ -116,7 +123,7 @@ function WelcomeNote({ count }: { count: number }) {
 }
 
 export default function BoardsPage() {
-  const { boards, createBoard, ready } = useBoards();
+  const { boards, createBoard, deleteBoard, ready } = useBoards();
   const { user, enabled } = useUser();
   const [title, setTitle] = useState("");
   const [secret, setSecret] = useState(false);
@@ -193,7 +200,7 @@ export default function BoardsPage() {
       {ready && boards.length > 0 && (
         <div className="mt-6 grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
           {boards.map((board) => (
-            <BoardCard key={board.id} id={board.id} />
+            <BoardCard key={board.id} board={board} onDelete={deleteBoard} />
           ))}
         </div>
       )}

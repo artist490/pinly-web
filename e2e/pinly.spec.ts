@@ -926,6 +926,14 @@ test("пин с видео и слайдами листается и не лом
   await expect(card.getByText("0:01")).toBeVisible();
   const before = await card.boundingBox();
   await card.getByRole("button", { name: "Слайд 2 из 2" }).click();
+  // Индекс активного слайда обновляется по scroll-событию (rAF-троттлинг), и
+  // до него соседний слайд остаётся inert — кнопки в нём не кликаются. Ждём
+  // смену aria-current, иначе следующий клик по «Остановить видео» упирается
+  // в inert-слайд и падает по таймауту.
+  await expect(card.getByRole("button", { name: "Слайд 2 из 2" })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
   const after = await card.boundingBox();
   // Hover-увеличение карточки меняет и ширину, и высоту — сравниваем пропорцию:
   // обложка 1×1 задала квадрат, и второй слайд другой пропорции её не двигает.
@@ -992,5 +1000,65 @@ test("удаление аккаунта требует пароль и не ср
   await dialog.getByRole("button", { name: "Удалить аккаунт" }).click();
   await expect(page).toHaveURL("/");
   expect((await page.request.get("/api/auth/me")).status()).toBe(401);
+});
+
+test("настройки уведомлений выключают тип и переживают перезагрузку", async ({ page }) => {
+  const email = `settings-${stamp}@example.test`;
+  const registered = await page.request.post("/api/auth/register", {
+    data: { email, password: "secret12345", consent: true, display_name: "Настройки" },
+  });
+  expect(registered.ok()).toBe(true);
+  await page.request.post("/api/auth/verify-email", {
+    data: { email, code: await emailCode(page, email) },
+  });
+
+  await open(page, "/settings");
+  await expect(page.getByRole("heading", { name: "Настройки" })).toBeVisible();
+
+  // По умолчанию «Лайки пинов» включены
+  const likeSwitch = page.getByRole("switch", { name: "Лайки пинов" });
+  await expect(likeSwitch).toHaveAttribute("aria-checked", "true");
+
+  // Выключаем и ждём, пока сервер подтвердит: переключатель обновляется
+  // оптимистично, поэтому читать состояние сразу — гонка с записью.
+  await likeSwitch.click();
+  await expect(likeSwitch).toHaveAttribute("aria-checked", "false");
+  await expect
+    .poll(async () => {
+      const res = await page.request.get("/api/notifications/prefs");
+      return (await res.json()).prefs.like;
+    })
+    .toBe(false);
+
+  // Перезагрузка: состояние приходит с сервера, а не из памяти компонента
+  await open(page, "/settings");
+  await expect(page.getByRole("switch", { name: "Лайки пинов" })).toHaveAttribute(
+    "aria-checked",
+    "false",
+  );
+});
+
+test("выгрузка данных скачивается файлом с своими данными", async ({ page }) => {
+  const email = `export-${stamp}@example.test`;
+  const registered = await page.request.post("/api/auth/register", {
+    data: { email, password: "secret12345", consent: true, display_name: "Экспорт" },
+  });
+  expect(registered.ok()).toBe(true);
+  await page.request.post("/api/auth/verify-email", {
+    data: { email, code: await emailCode(page, email) },
+  });
+
+  // Не через кнопку: браузерное скачивание в headless проверять неудобно, а
+  // контракт эндпоинта — вложение и содержимое — проверяется напрямую.
+  const res = await page.request.get("/api/auth/export");
+  expect(res.ok()).toBe(true);
+  expect(res.headers()["content-disposition"]).toContain("attachment");
+
+  const body = await res.json();
+  expect(body.exportVersion).toBeGreaterThanOrEqual(1);
+  expect(body.profile.email).toBe(email);
+  // Секретов аутентификации в файле нет
+  expect(body.profile.password).toBeUndefined();
+  expect(body.profile.password_hash).toBeUndefined();
 });
 

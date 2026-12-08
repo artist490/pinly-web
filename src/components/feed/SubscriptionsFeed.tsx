@@ -8,6 +8,7 @@ import type { Pin } from "@/lib/pin";
 import { type PublicBoard } from "@/lib/api/boards";
 import { apiSubscriptions } from "@/lib/api/social";
 import { MasonryGrid } from "@/components/ui/MasonryGrid";
+import { SkeletonGrid } from "@/components/ui/SkeletonGrid";
 import { PublicBoardCard } from "@/components/board/PublicBoardCard";
 import { IconUserPlus } from "@/components/ui/Icons";
 
@@ -38,7 +39,18 @@ export function SubscriptionsFeed() {
     };
   }, []);
 
-  if (loading) return null;
+  // Пустой экран на время загрузки — это «сайт не работает». Скелетон сетки
+  // показывает, что контент едет, и повторяет раскладку будущих карточек.
+  if (loading) {
+    return (
+      <div className="py-2" aria-busy="true">
+        <span className="sr-only" role="status">
+          Загрузка подписок…
+        </span>
+        <SkeletonGrid count={10} />
+      </div>
+    );
+  }
 
   if (failed || (pins.length === 0 && boards.length === 0)) {
     return (

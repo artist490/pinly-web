@@ -6,7 +6,7 @@
 // импортов карточка ⇄ карусель.
 
 import Image from "next/image";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export function SlideImage({
   src,
@@ -44,11 +44,15 @@ export function SlideImage({
   // /api/uploads оптимизируются — это и есть основная экономия трафика.
   const external = src.startsWith("http");
 
+  // Сообщаем родителю об ошибке в эффекте, а не в теле рендера: вызов
+  // колбэка во время рендера — побочный эффект, React может выполнить его
+  // дважды (StrictMode) и ругается на setState чужого компонента.
+  useEffect(() => {
+    if (error) onError?.();
+  }, [error, onError]);
+
   // Никаких цветных заглушек: битая картинка — это отсутствие картинки.
-  if (error) {
-    onError?.();
-    return null;
-  }
+  if (error) return null;
 
   const image = (
     <Image
