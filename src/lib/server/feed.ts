@@ -204,10 +204,13 @@ async function personalizedPins(
 }
 
 // Счётчик сохранений для не-своих пинов (свои отдают saves сами).
+// Бэкенд режет список до 50 id, поэтому страница ленты (20 карточек) всегда
+// укладывается в один запрос, а URL не разрастается.
 async function fetchSaves(ids: string[]): Promise<Record<string, number>> {
   if (ids.length === 0) return {};
+  const wanted = ids.slice(0, 50);
   const data = await backendJson<{ counts: Record<string, number> }>(
-    `/api/saves-count?ids=${ids.map(encodeURIComponent).join(",")}`,
+    `/api/saves-count?ids=${wanted.map(encodeURIComponent).join(",")}`,
   );
   return data?.counts ?? {};
 }

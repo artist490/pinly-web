@@ -10,11 +10,20 @@ import time
 from .db import connection
 
 
-def list_pin_ids(user_id: str) -> list[str]:
+def list_pin_ids(user_id: str, limit: int | None = None) -> list[str]:
+    """Лайкнутые пины, свежие первыми.
+
+    `limit` нужен вектору вкуса в ленте: ему хватает последних нескольких
+    сотен, а без потолка активный пользователь с тысячами лайков отдавал бы
+    весь список на каждый запрос ленты.
+    """
     with connection() as conn:
-        rows = conn.execute(
-            "select pin_id from likes where user_id = ? order by created_at desc", (user_id,)
-        ).fetchall()
+        query = "select pin_id from likes where user_id = ? order by created_at desc"
+        args: list = [user_id]
+        if limit is not None:
+            query += " limit ?"
+            args.append(limit)
+        rows = conn.execute(query, args).fetchall()
         return [r["pin_id"] for r in rows]
 
 

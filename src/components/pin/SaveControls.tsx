@@ -2,10 +2,15 @@
 
 // Кнопка «Сохранить» с выбором доски. Два размера:
 // compact — оверлей карточки в ленте, large — страница пина.
+//
+// Карточка ленты рендерится сотнями, поэтому здесь важна подписка на контекст:
+// действия берём из стабильного useBoardsActions, а массив досок — только
+// внутри открытого меню (BoardMenu). Иначе сохранение любого пина
+// перерисовывало бы все карточки ленты.
 
 import { useEffect, useState } from "react";
 import type { Pin } from "@/lib/pin";
-import { useBoards } from "@/lib/state/boards";
+import { useBoards, useBoardsActions, useBoardsSelection } from "@/lib/state/boards";
 import { useUser } from "@/lib/state/session";
 import { boardPinCount } from "@/lib/plural";
 import { apiAddGroupPin, apiPostableGroups } from "@/lib/api/groups";
@@ -14,45 +19,11 @@ import { useToast } from "@/components/ui/Toast";
 import { track } from "@/lib/track";
 
 export function SaveControls({ pin, size = "compact" }: { pin: Pin; size?: "compact" | "large" }) {
-  const {
-    boards,
-    activeBoard,
-    activeBoardId,
-    setActiveBoardId,
-    createBoard,
-    togglePin,
-    isSavedIn,
-    ready,
-  } = useBoards();
+  const { setActiveBoardId, createBoard, togglePin, isSavedIn } = useBoardsActions();
+  // Только id/название активной доски, без массива: карточка ленты не должна
+  // перерисовываться, когда доски меняются целиком.
+  const { activeBoardId, activeBoardTitle, ready } = useBoardsSelection();
   const [open, setOpen] = useState(false);
-  const [newTitle, setNewTitle] = useState("");
-  const [groups, setGroups] = useState<{ id: string; title: string }[]>([]);
-  const [savedGroups, setSavedGroups] = useState<Set<string>>(new Set());
-  const { user } = useUser();
-  const { show } = useToast();
-
-  // Группы, куда вошедший может публиковать. Спрашиваем один раз при открытии
-  // меню: список меняется редко, а лишний запрос на каждую карточку ленты
-  // не нужен. Пустой список для закрытого меню — не повод синхронно чистить
-  // состояние: блок групп рисуется только внутри открытого меню.
-  useEffect(() => {
-    if (!open || !user) return;
-    const controller = new AbortController();
-    apiPostableGroups(controller.signal)
-      .then(setGroups)
-      .catch(() => setGroups([]));
-    return () => controller.abort();
-  }, [open, user]);
-
-  const saveToGroup = async (groupId: string) => {
-    try {
-      await apiAddGroupPin(groupId, pin);
-      setSavedGroups((prev) => new Set(prev).add(groupId));
-      show("Пин добавлен в группу");
-    } catch {
-      show("Не удалось добавить пин в группу.");
-    }
-  };
 
   const savedHere = activeBoardId ? isSavedIn(activeBoardId, pin.id) : false;
 
@@ -66,37 +37,19 @@ export function SaveControls({ pin, size = "compact" }: { pin: Pin; size?: "comp
     return () => document.removeEventListener("keydown", onKey);
   }, [open]);
 
-  // Единственный путь «пин лёг в доску»: выбор из меню и быстрое сохранение
-  // должны считаться одинаково. togglePin ещё и снимает — это не сохранение.
-  const saveTo = (boardId: string) => {
-    const already = boards.find((b) => b.id === boardId)?.pins.some((p) => p.id === pin.id);
-    togglePin(boardId, pin);
-    setActiveBoardId(boardId);
-    if (!already) track.pinSave(pin.id, boardId, pin.category);
-  };
-
+  // Быстрое сохранение: в активную доску, а если её нет — заводим «Мою доску»,
+  // как было раньше. Список досок для этого не нужен: createBoard сам добавит
+  // её в состояние и вернёт готовую запись.
   const quickSave = async () => {
     try {
       let boardId = activeBoardId;
-      if (!boardId || !boards.some((b) => b.id === boardId)) {
-        boardId = (await createBoard("Моя доска")).id;
-      }
-      saveTo(boardId);
+      if (!boardId) boardId = (await createBoard("Моя доска")).id;
+      const already = isSavedIn(boardId, pin.id);
+      togglePin(boardId, pin);
+      setActiveBoardId(boardId);
+      if (!already) track.pinSave(pin.id, boardId, pin.category);
     } catch {
       // причину уже показал store — здесь только гасим неисполненное обещание
-    }
-  };
-
-  const submitNewBoard = async () => {
-    try {
-      const board = await createBoard(newTitle);
-      togglePin(board.id, pin);
-      track.pinSave(pin.id, board.id, pin.category);
-      setActiveBoardId(board.id);
-      setNewTitle("");
-      setOpen(false);
-    } catch {
-      // см. quickSave
     }
   };
 
@@ -119,10 +72,10 @@ export function SaveControls({ pin, size = "compact" }: { pin: Pin; size?: "comp
           // Название пина в метке обязательно: на странице пина таких
           // переключателей десятки (карточки «похожего»), и без него
           // скринридер не отвечает на вопрос «в доску чего я сохраняю?»
-          aria-label={`Доска для сохранения «${pin.title}»: ${activeBoard?.title ?? "выбрать"}`}
+          aria-label={`Доска для сохранения «${pin.title}»: ${activeBoardTitle ?? "выбрать"}`}
           className={triggerClass}
         >
-          <span className="truncate">{activeBoard?.title ?? "Доска"}</span>
+          <span className="truncate">{activeBoardTitle ?? "Доска"}</span>
           <IconChevronDown size={12} />
         </button>
         <button
@@ -144,102 +97,166 @@ export function SaveControls({ pin, size = "compact" }: { pin: Pin; size?: "comp
             className="fixed inset-0 z-40 cursor-default"
             onClick={() => setOpen(false)}
           />
-          <div
-            role="menu"
-            className={
-              large
-                ? "animate-pop absolute right-0 top-12 z-50 w-64 rounded-2xl bg-background p-3 shadow-overlay ring-1 ring-border-soft"
-                : "animate-pop absolute right-0 top-10 z-50 w-60 rounded-2xl bg-background p-3 shadow-overlay ring-1 ring-border-soft"
-            }
-          >
-            <p className="px-1 pb-2 text-xs font-semibold uppercase tracking-wide text-muted">
-              Сохранить на доску
-            </p>
-            <ul className="max-h-52 space-y-0.5 overflow-y-auto">
-              {boards.map((board) => {
-                const checked = board.pins.some((p) => p.id === pin.id);
-                return (
-                  <li key={board.id}>
-                    <button
-                      type="button"
-                      role="menuitemcheckbox"
-                      aria-checked={checked}
-                      onClick={() => {
-                        saveTo(board.id);
-                      }}
-                      className="flex min-h-11 w-full items-center gap-2 rounded-xl px-2 text-left text-sm hover:bg-surface-hover"
-                    >
-                      <span
-                        className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${
-                          checked ? "bg-accent-fill text-accent-on" : "bg-surface text-transparent"
-                        }`}
-                      >
-                        <IconCheck size={12} />
-                      </span>
-                      <span className="flex-1 truncate">{board.title}</span>
-                      <span className="text-xs text-muted">{boardPinCount(board)}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            <div className="mt-2 flex gap-1 border-t border-border-soft pt-2">
-              <input
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") submitNewBoard();
-                }}
-                placeholder="Новая доска…"
-                aria-label="Название новой доски"
-                className="min-w-0 flex-1 rounded-full bg-surface px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-accent/40"
-              />
+          <BoardMenu pin={pin} large={large} onClose={() => setOpen(false)} />
+        </>
+      )}
+    </div>
+  );
+}
+
+// Меню досок: единственное место, где SaveControls читает список досок.
+// Рисуется только при открытом меню, поэтому подписка на boards не держит
+// карточки ленты в дереве зависимостей.
+function BoardMenu({ pin, large, onClose }: { pin: Pin; large: boolean; onClose: () => void }) {
+  const {
+    boards,
+    setActiveBoardId,
+    createBoard,
+    togglePin,
+    isSavedIn,
+  } = useBoards();
+  const { user } = useUser();
+  const { show } = useToast();
+  const [newTitle, setNewTitle] = useState("");
+  const [groups, setGroups] = useState<{ id: string; title: string }[]>([]);
+  const [savedGroups, setSavedGroups] = useState<Set<string>>(new Set());
+
+  // Группы, куда вошедший может публиковать. Спрашиваем один раз при открытии
+  // меню: список меняется редко, а лишний запрос на каждую карточку ленты
+  // не нужен.
+  useEffect(() => {
+    if (!user) return;
+    const controller = new AbortController();
+    apiPostableGroups(controller.signal)
+      .then(setGroups)
+      .catch(() => setGroups([]));
+    return () => controller.abort();
+  }, [user]);
+
+  const saveToGroup = async (groupId: string) => {
+    try {
+      await apiAddGroupPin(groupId, pin);
+      setSavedGroups((prev) => new Set(prev).add(groupId));
+      show("Пин добавлен в группу");
+    } catch {
+      show("Не удалось добавить пин в группу.");
+    }
+  };
+
+  // Единственный путь «пин лёг в доску»: выбор из меню и быстрое сохранение
+  // должны считаться одинаково. togglePin ещё и снимает — это не сохранение.
+  const saveTo = (boardId: string) => {
+    const already = isSavedIn(boardId, pin.id);
+    togglePin(boardId, pin);
+    setActiveBoardId(boardId);
+    if (!already) track.pinSave(pin.id, boardId, pin.category);
+  };
+
+  const submitNewBoard = async () => {
+    try {
+      const board = await createBoard(newTitle);
+      togglePin(board.id, pin);
+      track.pinSave(pin.id, board.id, pin.category);
+      setActiveBoardId(board.id);
+      setNewTitle("");
+      onClose();
+    } catch {
+      // store уже показал тост
+    }
+  };
+
+  return (
+    <div
+      role="menu"
+      className={
+        large
+          ? "animate-pop absolute right-0 top-12 z-50 w-64 rounded-2xl bg-background p-3 shadow-overlay ring-1 ring-border-soft"
+          : "animate-pop absolute right-0 top-10 z-50 w-60 rounded-2xl bg-background p-3 shadow-overlay ring-1 ring-border-soft"
+      }
+    >
+      <p className="px-1 pb-2 text-xs font-semibold uppercase tracking-wide text-muted">
+        Сохранить на доску
+      </p>
+      <ul className="max-h-52 space-y-0.5 overflow-y-auto">
+        {boards.map((board) => {
+          const checked = isSavedIn(board.id, pin.id);
+          return (
+            <li key={board.id}>
               <button
                 type="button"
-                onClick={submitNewBoard}
-                disabled={!newTitle.trim()}
-                className="rounded-full bg-foreground px-3 py-2 text-sm font-semibold text-background disabled:opacity-40"
+                role="menuitemcheckbox"
+                aria-checked={checked}
+                onClick={() => saveTo(board.id)}
+                className="flex min-h-11 w-full items-center gap-2 rounded-xl px-2 text-left text-sm hover:bg-surface-hover"
               >
-                Создать
+                <span
+                  className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${
+                    checked ? "bg-accent-fill text-accent-on" : "bg-surface text-transparent"
+                  }`}
+                >
+                  <IconCheck size={12} />
+                </span>
+                <span className="flex-1 truncate">{board.title}</span>
+                <span className="text-xs text-muted">{boardPinCount(board)}</span>
               </button>
-            </div>
-            {/* Группы отдельным блоком: это не личная доска, а общая лента
-                тематики — смешивать их в одном списке значит путать «моё»
-                и «общее». Блок есть только у вошедшего, у кого есть права. */}
-            {groups.length > 0 && (
-              <div className="mt-2 border-t border-border-soft pt-2">
-                <p className="px-1 pb-2 text-xs font-semibold uppercase tracking-wide text-muted">
-                  В группу
-                </p>
-                <ul className="max-h-40 space-y-0.5 overflow-y-auto">
-                  {groups.map((group) => {
-                    const done = savedGroups.has(group.id);
-                    return (
-                      <li key={group.id}>
-                        <button
-                          type="button"
-                          role="menuitemcheckbox"
-                          aria-checked={done}
-                          onClick={() => saveToGroup(group.id)}
-                          className="flex min-h-11 w-full items-center gap-2 rounded-xl px-2 text-left text-sm hover:bg-surface-hover"
-                        >
-                          <span
-                            className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${
-                              done ? "bg-accent-fill text-accent-on" : "bg-surface text-transparent"
-                            }`}
-                          >
-                            <IconCheck size={12} />
-                          </span>
-                          <span className="flex-1 truncate">{group.title}</span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            )}
-          </div>
-        </>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="mt-2 flex gap-1 border-t border-border-soft pt-2">
+        <input
+          value={newTitle}
+          onChange={(e) => setNewTitle(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") submitNewBoard();
+          }}
+          placeholder="Новая доска…"
+          aria-label="Название новой доски"
+          className="min-w-0 flex-1 rounded-full bg-surface px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-accent/40"
+        />
+        <button
+          type="button"
+          onClick={submitNewBoard}
+          disabled={!newTitle.trim()}
+          className="rounded-full bg-foreground px-3 py-2 text-sm font-semibold text-background disabled:opacity-40"
+        >
+          Создать
+        </button>
+      </div>
+      {/* Группы отдельным блоком: это не личная доска, а общая лента
+          тематики — смешивать их в одном списке значит путать «моё»
+          и «общее». Блок есть только у вошедшего, у кого есть права. */}
+      {groups.length > 0 && (
+        <div className="mt-2 border-t border-border-soft pt-2">
+          <p className="px-1 pb-2 text-xs font-semibold uppercase tracking-wide text-muted">
+            В группу
+          </p>
+          <ul className="max-h-40 space-y-0.5 overflow-y-auto">
+            {groups.map((group) => {
+              const done = savedGroups.has(group.id);
+              return (
+                <li key={group.id}>
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={done}
+                    onClick={() => saveToGroup(group.id)}
+                    className="flex min-h-11 w-full items-center gap-2 rounded-xl px-2 text-left text-sm hover:bg-surface-hover"
+                  >
+                    <span
+                      className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${
+                        done ? "bg-accent-fill text-accent-on" : "bg-surface text-transparent"
+                      }`}
+                    >
+                      <IconCheck size={12} />
+                    </span>
+                    <span className="flex-1 truncate">{group.title}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
     </div>
   );

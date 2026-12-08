@@ -51,7 +51,26 @@ type BoardsContextValue = {
   isSavedIn: (boardId: string, pinId: string) => boolean;
 };
 
+// Действия отдельным контекстом: они стабильны (ссылки не меняются при
+// сохранении пина), поэтому карточка ленты, которой нужен только «сохранить»,
+// не подписывается на массив досок и не перерисовывается на каждое изменение.
+type BoardsActionsValue = Pick<
+  BoardsContextValue,
+  "createBoard" | "deleteBoard" | "renameBoard" | "toggleSecret" | "togglePin" | "isSavedIn" | "setActiveBoardId"
+>;
+
+// Выбранная доска — отдельным контекстом по той же причине: карточке нужны
+// только id и название в подписи кнопки, а не весь список. Объект мемоизирован
+// по примитивам, поэтому сохранение пина в другую доску его не меняет.
+type BoardsSelectionValue = {
+  ready: boolean;
+  activeBoardId: string | null;
+  activeBoardTitle: string | null;
+};
+
 const BoardsContext = createContext<BoardsContextValue | null>(null);
+const BoardsActionsContext = createContext<BoardsActionsValue | null>(null);
+const BoardsSelectionContext = createContext<BoardsSelectionValue | null>(null);
 
 export function BoardsProvider({ children }: { children: ReactNode }) {
   const { user, ready: userReady } = useUser();
@@ -257,12 +276,11 @@ export function BoardsProvider({ children }: { children: ReactNode }) {
 
   const setActiveBoardId = useCallback((id: string) => setActiveBoardIdState(id), []);
 
-  const value = useMemo<BoardsContextValue>(
+  // Действия — отдельный, стабильный объект: он не содержит массива досок и не
+  // пересоздаётся при сохранении пина. Карточка ленты берёт отсюда «сохранить»
+  // и не перерисовывается, когда меняются доски целиком.
+  const actions = useMemo<BoardsActionsValue>(
     () => ({
-      ready,
-      boards,
-      activeBoardId,
-      activeBoard: boards.find((b) => b.id === activeBoardId) ?? null,
       setActiveBoardId,
       createBoard,
       deleteBoard,
@@ -272,9 +290,6 @@ export function BoardsProvider({ children }: { children: ReactNode }) {
       isSavedIn,
     }),
     [
-      ready,
-      boards,
-      activeBoardId,
       setActiveBoardId,
       createBoard,
       deleteBoard,
@@ -285,11 +300,57 @@ export function BoardsProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <BoardsContext.Provider value={value}>{children}</BoardsContext.Provider>;
+  const value = useMemo<BoardsContextValue>(
+    () => ({
+      ready,
+      boards,
+      activeBoardId,
+      activeBoard: boards.find((b) => b.id === activeBoardId) ?? null,
+      ...actions,
+    }),
+    [ready, boards, activeBoardId, actions],
+  );
+
+  // Выбор зависит только от id и названия: сохранение пина в другую доску
+  // меняет массив boards, но не этот объект.
+  const activeBoardTitle = useMemo(
+    () => boards.find((b) => b.id === activeBoardId)?.title ?? null,
+    [boards, activeBoardId],
+  );
+  const selection = useMemo<BoardsSelectionValue>(
+    () => ({ ready, activeBoardId, activeBoardTitle }),
+    [ready, activeBoardId, activeBoardTitle],
+  );
+
+  return (
+    <BoardsActionsContext.Provider value={actions}>
+      <BoardsSelectionContext.Provider value={selection}>
+        <BoardsContext.Provider value={value}>{children}</BoardsContext.Provider>
+      </BoardsSelectionContext.Provider>
+    </BoardsActionsContext.Provider>
+  );
 }
 
 export function useBoards(): BoardsContextValue {
   const ctx = useContext(BoardsContext);
   if (!ctx) throw new Error("useBoards must be used inside BoardsProvider");
+  return ctx;
+}
+
+/**
+ * Только действия, без данных. Для компонентов, которым нужно «сохранить» и
+ * «проверить, сохранено ли», но не нужен список досок: подписка на такой
+ * контекст не вызывает перерисовку при каждом изменении любой доски.
+ */
+export function useBoardsActions(): BoardsActionsValue {
+  const ctx = useContext(BoardsActionsContext);
+  if (!ctx) throw new Error("useBoardsActions must be used inside BoardsProvider");
+  return ctx;
+}
+
+/** Выбранная доска для подписи кнопки: id, название и готовность. */
+export function useBoardsSelection(): BoardsSelectionValue {
+  const ctx = useContext(BoardsSelectionContext);
+  if (!ctx) throw new Error("useBoardsSelection must be used inside BoardsProvider");
   return ctx;
 }

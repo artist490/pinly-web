@@ -80,6 +80,12 @@ def reactions_delete(
     return Response(status_code=204)
 
 
+# Сколько последних лайков/сохранений уходит в вектор вкуса. Тысячи id
+# не нужны: вектор — сумма, и старые лайки весят столько же, сколько новые,
+# а ответ идёт на каждый запрос ленты.
+TASTE_SAMPLE = 500
+
+
 @router.get("/api/taste/pins")
 def taste_pins(request: Request) -> dict:
     """Лайки и сохранения пользователя: по этим id Node-лента строит
@@ -90,6 +96,6 @@ def taste_pins(request: Request) -> dict:
     user_id = payload["sub"]
     return {
         "userId": user_id,
-        "likeIds": likes.list_pin_ids(user_id),
-        "saveIds": boards.saved_pin_ids(user_id),
+        "likeIds": likes.list_pin_ids(user_id, TASTE_SAMPLE),
+        "saveIds": boards.saved_pin_ids(user_id, TASTE_SAMPLE),
     }

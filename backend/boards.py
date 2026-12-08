@@ -169,14 +169,23 @@ def toggle_secret(user_id: str, board_id: str) -> bool:
         return bool(new_val)
 
 
-def saved_pin_ids(user_id: str) -> list[str]:
-    """Id пинов, сохранённых в доски пользователя (вектор вкуса)."""
+def saved_pin_ids(user_id: str, limit: int | None = None) -> list[str]:
+    """Id пинов, сохранённых в доски пользователя (вектор вкуса).
+
+    `limit` — тот же потолок, что у лайков: вектору вкуса не нужны тысячи id,
+    а ответ идёт на каждый запрос ленты.
+    """
     with connection() as conn:
-        rows = conn.execute(
+        query = (
             "select distinct bp.pin_id from board_pins bp "
-            "join boards b on b.id = bp.board_id where b.user_id = ?",
-            (user_id,),
-        ).fetchall()
+            "join boards b on b.id = bp.board_id where b.user_id = ? "
+            "order by bp.added_at desc"
+        )
+        args: list = [user_id]
+        if limit is not None:
+            query += " limit ?"
+            args.append(limit)
+        rows = conn.execute(query, args).fetchall()
         return [r["pin_id"] for r in rows]
 
 

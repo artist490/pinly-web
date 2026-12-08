@@ -58,6 +58,10 @@ export function cosine(a: number[], b: number[]): number {
 // Ближайшие пины к вектору запроса, исключая excludeId. Один пин может стоять
 // в индексе дважды (вектор по тексту и по картинке), поэтому берём лучший
 // score на пин: иначе в выдаче появляются одинаковые карточки.
+//
+// Сортировка только по top-K, а не по всему списку: на индексе в тысячи
+// векторов полный sort — лишние O(n·log n) на каждый запрос ленты, а нужны
+// лишь первые k. Держим мини-кучу на k элементов (простой массив, k мал).
 export async function searchVectors(
   queryVector: number[],
   topK: number,
@@ -71,5 +75,47 @@ export async function searchVectors(
     const current = best.get(it.pin.id);
     if (!current || score > current.score) best.set(it.pin.id, { pin: it.pin, score });
   }
-  return [...best.values()].sort((a, b) => b.score - a.score).slice(0, topK);
+  const all = [...best.values()];
+  if (all.length <= topK) return all.sort((a, b) => b.score - a.score);
+  return partialTopK(all, topK).sort((a, b) => b.score - a.score);
+}
+
+// Мини-куча на topK: O(n·log k) вместо O(n·log n). Куча хранит k лучших,
+// её корень — худший из них; при обходе кандидат сравнивается только с ним.
+function partialTopK(
+  items: Array<{ pin: Pin; score: number }>,
+  k: number,
+): Array<{ pin: Pin; score: number }> {
+  const heap: Array<{ pin: Pin; score: number }> = [];
+
+  const siftDown = (i: number) => {
+    for (;;) {
+      const l = 2 * i + 1;
+      const r = l + 1;
+      let worst = i;
+      if (l < heap.length && heap[l].score < heap[worst].score) worst = l;
+      if (r < heap.length && heap[r].score < heap[worst].score) worst = r;
+      if (worst === i) return;
+      [heap[i], heap[worst]] = [heap[worst], heap[i]];
+      i = worst;
+    }
+  };
+
+  for (const item of items) {
+    if (heap.length < k) {
+      heap.push(item);
+      // всплытие вверх: родитель должен быть не лучше ребёнка
+      let i = heap.length - 1;
+      while (i > 0) {
+        const parent = (i - 1) >> 1;
+        if (heap[parent].score <= heap[i].score) break;
+        [heap[parent], heap[i]] = [heap[i], heap[parent]];
+        i = parent;
+      }
+    } else if (item.score > heap[0].score) {
+      heap[0] = item;
+      siftDown(0);
+    }
+  }
+  return heap;
 }

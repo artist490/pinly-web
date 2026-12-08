@@ -27,21 +27,33 @@ def require_user(conn: sqlite3.Connection, user_id: str) -> sqlite3.Row:
 
 
 def profile_json(conn: sqlite3.Connection, row: sqlite3.Row, viewer_id: str | None) -> dict:
-    """Публичная карточка профиля: цифры и имя, никаких персональных полей."""
+    """Публичная карточка профиля: цифры и имя, никаких персональных полей.
+
+    Пять счётчиков снимаются одним запросом: профиль открывают часто, а
+    каждый отдельный count — лишний round-trip к SQLite.
+    """
+    uid = row["id"]
+    stats = conn.execute(
+        "select "
+        "(select count(*) from pins where user_id = ?) as pins_count, "
+        "(select count(*) from boards where user_id = ? and (is_secret = 0 or is_secret is null)) as boards_count, "
+        "(select count(*) from follows where followee_id = ?) as followers, "
+        "(select count(*) from follows where follower_id = ?) as following, "
+        "(select count(*) from follows where follower_id = ? and followee_id = ?) as is_following",
+        (uid, uid, uid, uid, viewer_id or "", uid),
+    ).fetchone()
     return {
-        "id": row["id"],
+        "id": uid,
         # e-mail наружу не отдаём никогда — только имя, которое человек
         # ввёл сам (или «Пользователь», если имени нет)
         "displayName": row["display_name"] or "Пользователь",
         "avatarUrl": row["avatar_url"] if "avatar_url" in row.keys() else None,
-        "pinsCount": conn.execute(
-            "select count(*) as c from pins where user_id = ?", (row["id"],)
-        ).fetchone()["c"],
-        "boardsCount": boards.count_public(conn, row["id"]),
-        "followers": followers_count(conn, row["id"]),
-        "following": following_count(conn, row["id"]),
-        "isFollowing": is_following(conn, viewer_id, row["id"]),
-        "isSelf": viewer_id == row["id"],
+        "pinsCount": stats["pins_count"],
+        "boardsCount": stats["boards_count"],
+        "followers": stats["followers"],
+        "following": stats["following"],
+        "isFollowing": bool(stats["is_following"]) if viewer_id else False,
+        "isSelf": viewer_id == uid,
         "createdAt": int(row["created_at"] * 1000),
     }
 
@@ -64,30 +76,9 @@ def user_boards(user_id: str) -> list[dict]:
 
 
 # --- подписки ---
-
-
-def followers_count(conn: sqlite3.Connection, user_id: str) -> int:
-    return conn.execute(
-        "select count(*) as c from follows where followee_id = ?", (user_id,)
-    ).fetchone()["c"]
-
-
-def following_count(conn: sqlite3.Connection, user_id: str) -> int:
-    return conn.execute(
-        "select count(*) as c from follows where follower_id = ?", (user_id,)
-    ).fetchone()["c"]
-
-
-def is_following(conn: sqlite3.Connection, viewer_id: str | None, user_id: str) -> bool:
-    if not viewer_id:
-        return False
-    return (
-        conn.execute(
-            "select 1 from follows where follower_id = ? and followee_id = ?",
-            (viewer_id, user_id),
-        ).fetchone()
-        is not None
-    )
+# Счётчики подписчиков/подписок и признак «подписан ли зритель» считаются
+# одним запросом в profile_json: отдельные хелперы на каждый count были
+# лишними round-trip'ами к SQLite на каждый показ профиля.
 
 
 def follow(me_id: str, user_id: str) -> None:

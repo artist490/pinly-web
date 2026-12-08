@@ -12,6 +12,10 @@ const TTL_MS = 24 * 60 * 60 * 1000; // сутки
 const FAIL_TTL_BASE_MS = 30 * 1000; // неудачу помним и удваиваем паузу
 const FAIL_TTL_MAX_MS = 15 * 60 * 1000;
 const SWEEP_TTL_MS = 30 * 24 * 60 * 60 * 1000; // файлы старше месяца убираем
+// Потолок памяти: без него Map рос всю жизнь процесса — каждый уникальный
+// запрос к внешнему API оставался в ней навсегда. Диск остаётся полным
+// кэшем, а память — только горячим окном последних ответов.
+const MEMORY_MAX = 500;
 const memory = new Map<string, Entry<unknown>>();
 const failedUntil = new Map<string, number>();
 const failedTimes = new Map<string, number>();
@@ -52,7 +56,13 @@ function maybeSweep(): void {
 
 export async function cached<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
   const hitMem = memory.get(key) as Entry<T> | undefined;
-  if (hitMem && Date.now() - hitMem.at < TTL_MS) return hitMem.data;
+  if (hitMem && Date.now() - hitMem.at < TTL_MS) {
+    // Попадание двигает ключ в конец: он не должен вытесниться раньше
+    // того, что запрашивали давно и больше не просят.
+    memory.delete(key);
+    memory.set(key, hitMem);
+    return hitMem.data;
+  }
 
   const retryAfter = failedUntil.get(key) ?? 0;
   if (retryAfter > Date.now()) throw new Error(`cached: backoff for ${key}`);
@@ -85,7 +95,16 @@ export async function cached<T>(key: string, fetcher: () => Promise<T>): Promise
   failedTimes.delete(key);
 
   const entry: Entry<T> = { at: Date.now(), data };
+  // LRU: перезапись двигает ключ в конец (самый свежий), а при переполнении
+  // выбрасываем самый старый. Map сохраняет порядок вставки, поэтому
+  // keys().next() — это именно давний ключ.
+  memory.delete(key);
   memory.set(key, entry);
+  while (memory.size > MEMORY_MAX) {
+    const oldest = memory.keys().next().value;
+    if (oldest === undefined) break;
+    memory.delete(oldest);
+  }
   try {
     await mkdir(CACHE_DIR, { recursive: true });
     await writeFile(diskPath(key), JSON.stringify(entry));
