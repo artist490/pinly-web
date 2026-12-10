@@ -66,6 +66,9 @@ def build_cards(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[dict]
                 "id": row["id"],
                 "title": row["title"],
                 "description": row["description"],
+                # alt-описание картинки от ИИ (миграция 0003); клиенты
+                # подставляют его в alt/accessibilityLabel, при пустом — название
+                "alt": (row["alt"] if "alt" in row.keys() else "") or "",
                 "category": row["category"],
                 "tags": json.loads(row["tags"]),
                 "author": author,
@@ -141,19 +144,28 @@ def recent_user_pins(category: str | None = None, limit: int = 6) -> list[dict]:
 
 
 def search_user_pins(q: str, limit: int = 4) -> list[dict]:
-    query = (q or "").strip()
+    """Поиск по подстроке в названии, описании, тегах и категории.
+
+    Регистр сравнивает Python, а не SQL: lower() в SQLite понимает только
+    ASCII, и запрос «уютная спальня» не находил «Уютная спальня» (для тегов
+    эта же причина описана в pins_by_tag). LIKE '%…%' всё равно полный скан,
+    так что Python-фильтр не дороже."""
+    query = (q or "").strip().lower()
     if not query:
         return []
-    like = f"%{query.lower()}%"
     with connection() as conn:
         rows = conn.execute(
-            f"select * from pins where {visible_clause()} and "
-            "(lower(title) like ? or lower(description) like ? "
-            "or lower(tags) like ? or lower(category) like ?) "
-            "order by created_at desc limit ?",
-            (like, like, like, like, limit),
+            f"select * from pins where {visible_clause()} order by created_at desc"
         ).fetchall()
-        return cards(conn, rows)
+        found = [
+            row
+            for row in rows
+            if query in row["title"].lower()
+            or query in row["description"].lower()
+            or query in row["tags"].lower()
+            or query in row["category"].lower()
+        ]
+        return cards(conn, found[:limit])
 
 
 def pins_by_tag(tag: str, limit: int = 60) -> list[dict]:
@@ -296,7 +308,13 @@ def create_from_url(user_id: str, body: PinFromUrlBody) -> dict:
     url = body.source_url.strip()
     if not url.startswith("https://"):
         raise HTTPException(400, "url must be https")
-    if not is_allowed_img_host(urllib.parse.urlsplit(url).hostname):
+    # гнилые скобки («https://[1.2.3.4]/x») — urlsplit бросает ValueError:
+    # ловим раньше, чем он станет 500
+    try:
+        host = urllib.parse.urlsplit(url).hostname or ""
+    except ValueError:
+        raise HTTPException(400, "bad url")
+    if not is_allowed_img_host(host):
         raise HTTPException(400, "host not allowed")
 
     pin_id = f"up-{uuid.uuid4().hex}"
@@ -406,3 +424,96 @@ async def vectorize(pin: dict) -> None:
             vector_store.save()
     except Exception:
         log.exception("embedding failed for pin %s", pin.get("id"))  # поиск не критичен для загрузки
+
+
+# порог косинуса: без него «похожие» выдали бы мусор с хвоста распределения
+# (тот же порог, что у фото-поиска в src/lib/server/photo-search.ts)
+SIMILAR_MIN_SCORE = 0.2
+
+
+async def semantic_search(q: str, limit: int = 12, exclude_ids: list[str] | None = None) -> list[dict]:
+    """Поиск по смыслу: запрос «уютная спальня» находит пины, где этих слов
+    нет, но смысл тот же. Запрос векторизуется тем же эмбеддером, что и пины
+    (кэш по тексту — повторные запросы бесплатны), выдача — только видимые
+    пины из базы. Без ключа провайдера — пусто, поиск продолжает работать
+    по подстроке.
+
+    Не критично для ответа: любой сбой — пустой список, точные совпадения
+    уже отданы."""
+    query = (q or "").strip()
+    if not query or limit <= 0 or not embeddings_enabled():
+        return []
+    try:
+        embs = await embed_texts([query])
+        if not embs or not embs[0]:
+            return []
+        hits = vector_store.top_k(embs[0], max(limit, len(exclude_ids or [])) * 3)
+        skip = set(exclude_ids or [])
+        candidates = [pid for pid, score in hits if score >= SIMILAR_MIN_SCORE and pid not in skip]
+        if not candidates:
+            return []
+        with connection() as conn:
+            marks = ",".join("?" for _ in candidates)
+            rows = conn.execute(
+                f"select * from pins where id in ({marks}) and {visible_clause()}",
+                candidates,
+            ).fetchall()
+            order = {pid: i for i, pid in enumerate(candidates)}
+            rows = sorted(rows, key=lambda r: order.get(r["id"], len(order)))
+            return cards(conn, rows[:limit])
+    except Exception:
+        log.exception("semantic search failed for %r", query[:100])
+        return []
+
+
+def similar_pins(pin_id: str, limit: int = 12) -> list[dict]:
+    """Похожие пины: по вектору из хранилища, при его отсутствии — фолбэк
+    по категории и пересечению тегов.
+
+    Идентификаторы и оценки берём из индекса, а карточки собираем из базы:
+    индекс может устареть (пин скрыт модерацией или удалён), а живая строка
+    даёт и свежие счётчики, и фильтр видимости."""
+    if not pin_id:
+        return []
+    vector = vector_store.vector_of(pin_id)
+    if vector:
+        hits = vector_store.top_k(vector, limit * 2, exclude_id=pin_id)
+        candidates = [pid for pid, score in hits if score >= SIMILAR_MIN_SCORE]
+    else:
+        # фолбэк: внешние пины (ov-…, wc-…) вектора не имеют, а у свежих
+        # пользовательских вектор появляется после фоновой задачи vectorize
+        candidates = _similar_by_meta(pin_id, limit * 2)
+    if not candidates:
+        return []
+    with connection() as conn:
+        marks = ",".join("?" for _ in candidates)
+        rows = conn.execute(
+            f"select * from pins where id in ({marks}) and {visible_clause()}",
+            candidates,
+        ).fetchall()
+        # порядок — по убыванию похожести из индекса
+        order = {pid: i for i, pid in enumerate(candidates)}
+        rows = sorted(rows, key=lambda r: order.get(r["id"], len(order)))
+        return cards(conn, rows[:limit])
+
+
+def _similar_by_meta(pin_id: str, limit: int) -> list[str]:
+    """Фолбэк без вектора: та же категория, при тегах — пересечение хотя бы
+    по одному. Схожесть не ранжируем, порядок — свежие сверху."""
+    with connection() as conn:
+        row = row_by_id(conn, pin_id)
+        if row is None:
+            return []
+        if row["category"]:
+            rows = conn.execute(
+                f"select id from pins where category = ? and id != ? and {visible_clause()} "
+                "order by created_at desc limit ?",
+                (row["category"], pin_id, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                f"select id from pins where id != ? and {visible_clause()} "
+                "order by created_at desc limit ?",
+                (pin_id, limit),
+            ).fetchall()
+        return [r["id"] for r in rows]

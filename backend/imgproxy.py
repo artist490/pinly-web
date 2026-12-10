@@ -35,7 +35,10 @@ def check_url(u: str) -> str:
     """
     if not u.startswith("https://"):
         raise HTTPException(400, "bad url")
-    host = urllib.parse.urlsplit(u).hostname or ""
+    try:
+        host = urllib.parse.urlsplit(u).hostname or ""
+    except ValueError:
+        raise HTTPException(400, "bad url")
     if not is_allowed_img_host(host):
         raise HTTPException(403, "host not allowed")
     return host

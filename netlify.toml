@@ -8,3 +8,10 @@
 
 [[plugins]]
   package = "@netlify/plugin-nextjs"
+
+# HSTS у приложения ставить нельзя: он залипает в браузере и http-стенд
+# становится недоступным. Зато здесь — прод, Netlify всегда на HTTPS.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains"

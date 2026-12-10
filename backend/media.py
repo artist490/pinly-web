@@ -83,7 +83,10 @@ def resolve(url: str) -> tuple[str, str, str]:
     и виртуальный хост остаются прежними, но DNS между проверкой и запросом
     больше не участвует (иначе rebinding: первый ответ 1.2.3.4, второй 127.0.0.1).
     """
-    parts = urllib.parse.urlsplit(url)
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        raise HTTPException(400, "bad url")
     if parts.scheme != "https":
         raise HTTPException(400, "url must be https")
     host = parts.hostname or ""
