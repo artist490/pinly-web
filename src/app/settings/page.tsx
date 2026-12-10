@@ -20,6 +20,8 @@ import { useUser } from "@/lib/state/session";
 import { useToast } from "@/components/ui/Toast";
 import { PasswordForm } from "@/components/profile/PasswordForm";
 import { DeleteAccountDialog } from "@/components/profile/DeleteAccountDialog";
+import { Section } from "@/components/settings/Section";
+import { SnowSettings } from "@/components/settings/SnowSettings";
 import { SignInGate } from "@/components/ui/SignInGate";
 
 // Подписи для типов уведомлений. Порядок — от частых к редким; сервер
@@ -35,25 +37,8 @@ const TYPE_LABELS: Array<{ type: string; label: string; hint: string }> = [
   { type: "useful", label: "Реакция «Полезно»", hint: "ваш пин отметили полезным" },
   { type: "group_pin", label: "Пины в ваших группах", hint: "в вашу группу добавили пин" },
   { type: "group_poster", label: "Права в группах", hint: "выдали право публиковать" },
+  { type: "digest", label: "Дайджест на почту", hint: "раз в неделю: новое у ваших подписок" },
 ];
-
-function Section({
-  title,
-  description,
-  children,
-}: {
-  title: string;
-  description?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="rounded-2xl border border-border-soft bg-surface-card p-5">
-      <h2 className="text-lg font-bold">{title}</h2>
-      {description && <p className="mt-1 text-sm text-muted">{description}</p>}
-      <div className="mt-4">{children}</div>
-    </section>
-  );
-}
 
 function NotificationSettings() {
   const { show } = useToast();
@@ -238,6 +223,10 @@ export default function SettingsPage() {
         >
           <PasswordForm email={user.email} />
         </Section>
+
+        {/* Секция «Оформление» скрывается сама вне новогоднего окна: в
+            остальное время страница выглядит как прежде. */}
+        <SnowSettings />
 
         <Section title="Мои данные">
           <ExportData />

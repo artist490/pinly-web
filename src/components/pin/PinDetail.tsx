@@ -98,7 +98,7 @@ export function PinDetail({ pin, related }: { pin: Pin; related: Pin[] }) {
         <div className="m-auto w-full">
           <MediaCarousel
             slides={pinSlides(pin)}
-            alt={pin.title}
+            alt={pin.alt || pin.title}
             cover={pinImageSize(pin)}
             variant="detail"
             preload

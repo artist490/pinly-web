@@ -38,7 +38,25 @@ async function TagContent({ params }: Props) {
   const tag = tagFromSlug(slug);
   if (!tag) notFound();
   const pins = await tagFeed(tag);
-  if (!pins || pins.length === 0) notFound();
+  if (!pins || pins.length === 0) {
+    // Пустой тег — не 404 (F3): страница приходит по ссылкам из пинов и
+    // «Такой страницы нет» выглядит как поломка сайта. Показываем честное
+    // пустое состояние; noindex задаёт generateMetadata.
+    return (
+      <section className="mx-auto w-full max-w-shell-wide px-4 pt-4">
+        <h1 className="text-2xl font-extrabold sm:text-3xl">#{tag}</h1>
+        <p className="mt-2 text-sm text-muted">Пинов с этим тегом пока нет.</p>
+        <p className="py-8 text-center text-sm text-muted">
+          <a
+            href={`/search?q=${encodeURIComponent(tag)}`}
+            className="font-semibold text-accent-strong hover:underline"
+          >
+            Искать шире
+          </a>
+        </p>
+      </section>
+    );
+  }
   return (
     <section className="mx-auto w-full max-w-shell-wide px-4 pt-4">
       <h1 className="text-2xl font-extrabold sm:text-3xl">#{tag}</h1>
@@ -68,6 +86,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const tag = tagFromSlug(slug);
   if (!tag) notFound();
   const pins = (await tagFeed(tag)) ?? [];
+  // пустой тег в индекс не даём: страницам без контента в поиске делать нечего
+  if (pins.length === 0) return { robots: { index: false, follow: true } };
   return pageMetadata({
     title: `#${tag} — идеи и примеры`,
     description: `Пины пользователей Pinly с тегом «${tag}».`,

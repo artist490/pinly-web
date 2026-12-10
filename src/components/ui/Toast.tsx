@@ -60,7 +60,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             type="button"
             onClick={() => retire(item.id)}
             aria-label="Закрыть сообщение"
-            className={`glass-strong relative pointer-events-auto max-w-md rounded-full px-4 py-2.5 text-center text-sm font-medium text-foreground ${
+            className={`glass-panel relative pointer-events-auto max-w-md rounded-full px-4 py-2.5 text-center text-sm font-medium text-foreground ${
               item.leaving ? "animate-sink" : "animate-rise"
             }`}
           >

@@ -66,14 +66,18 @@ async function fetchUserPins(opts: {
 }
 
 // Свои пины — наверх страницы, добор из основного источника.
-function mergeGroups(groups: Pin[][], limit = PAGE_SIZE): Pin[] {
+// Группа с подписью: почему пин показан. Подпись едет в карточку — доверие
+// к ленте (план расширения, A5): подборка по вектору вкуса молчала о причине.
+type FeedGroup = { pins: Pin[]; reason: string };
+
+function mergeGroups(groups: FeedGroup[], limit = PAGE_SIZE): Pin[] {
   const seen = new Set<string>();
   const out: Pin[] = [];
   for (const group of groups) {
-    for (const pin of group) {
+    for (const pin of group.pins) {
       if (seen.has(pin.id)) continue;
       seen.add(pin.id);
-      out.push(pin);
+      out.push(pin.reason ? { ...pin, reason: group.reason } : pin);
       if (out.length === limit) return out;
     }
   }
@@ -271,7 +275,14 @@ async function searchedPins(
     ? { pins: organic.pins, nextCursor: cursor + 1 < organic.pageCount ? cursor + 1 : null }
     : localMockSearch(query, cursor);
 
-  return { pins: mergeGroups([userHits, commonsHits, rest.pins]), nextCursor: rest.nextCursor };
+  return {
+    pins: mergeGroups([
+      { pins: userHits, reason: "на Pinly" },
+      { pins: commonsHits, reason: "из Wikimedia Commons" },
+      { pins: rest.pins, reason: "из открытых источников" },
+    ]),
+    nextCursor: rest.nextCursor,
+  };
 }
 
 /** Страница ленты. Курсор = номер страницы.
@@ -374,13 +385,23 @@ async function buildFeedPage(opts: {
   if (organic && organic.pins.length > 0) {
     const last = openversePage >= organic.pageCount && personal.length === 0;
     return {
-      pins: mergeGroups([uploads, extras, personal, organic.pins]),
+      pins: mergeGroups([
+        { pins: uploads, reason: "новое на Pinly" },
+        { pins: extras, reason: category ? `к категории «${category}»` : "подборка музеев" },
+        { pins: personal, reason: "похоже на ваши сохранения" },
+        { pins: organic.pins, reason: category ? `к категории «${category}»` : "из открытых источников" },
+      ]),
       nextCursor: last ? null : cursor + 1,
     };
   }
   const mock = mockPage(category, cursor);
   return {
-    pins: mergeGroups([uploads, extras, personal, mock.pins]),
+    pins: mergeGroups([
+      { pins: uploads, reason: "новое на Pinly" },
+      { pins: extras, reason: category ? `к категории «${category}»` : "подборка музеев" },
+      { pins: personal, reason: "похоже на ваши сохранения" },
+      { pins: mock.pins, reason: "подборка Pinly" },
+    ]),
     nextCursor: mock.nextCursor,
   };
 }

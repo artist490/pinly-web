@@ -103,6 +103,8 @@ create table if not exists pins (
   user_id     text not null references users(id) on delete cascade,
   title       text not null default 'Без названия',
   description text not null default '',
+  -- alt-описание картинки от ИИ (миграция 0003): доступность и SEO
+  alt         text not null default '',
   category    text not null default '',
   tags        text not null default '[]',
   width       integer not null default 800,
@@ -274,42 +276,10 @@ create table if not exists notification_prefs (
 );
 """
 
-# Колонки, появившиеся после первой версии базы. Порядок = порядок применения:
-# старый файл .data обновляется шаг за шагом, а «колонка уже есть» — норма.
-MIGRATIONS = (
-    "alter table users add column avatar_url text",
-    "alter table boards add column is_secret integer not null default 0",
-    "alter table pins add column source_url text",
-    "alter table media add column external_url text",
-    "alter table events add column source text",
-    "alter table comments add column parent_id text",
-    "alter table pins add column is_hidden integer not null default 0",
-    "alter table users add column is_blocked integer not null default 0",
-    # номер поколения сессий: растёт при выходе и бане, старые токены перестают
-    # совпадать с ним и больше не открывают ничего (deps.session_revoked)
-    "alter table users add column session_version integer not null default 0",
-    # авто-модерация пинов: жалоба от системы (reporter_id=NULL) помечается
-    # флагом auto_review, пояснение вердикта уходит в detail
-    "alter table reports add column auto_review integer not null default 0",
-    "alter table reports add column detail text",
-    # адрес подтверждения хранится в самой заявке: картинку QR отдаёт отдельный
-    # GET без тела запроса, и восстановить из него origin браузера неоткуда
-    "alter table qr_logins add column approve_url text",
-    # подтверждение почты: у старых аккаунтов default=1, новый register()
-    # вставляет 0 явно и выдаёт сессию только после verify-email
-    "alter table users add column email_verified integer not null default 1",
-    # контекст QR-запроса: телефон показывает, чей браузер просит вход, —
-    # это и есть защита от подмены QR на фишинговой странице
-    "alter table qr_logins add column user_agent text",
-    "alter table qr_logins add column ip text",
-)
-
-# Индексы по свежедобавленным колонкам: в SCHEMA их ставить нельзя — на старой
-# базе таблица уже существует, «create table if not exists» её пропустит, и
-# индекс по отсутствующей колонке уронит запуск до применения миграций.
-POST_MIGRATIONS = (
-    "create index if not exists comments_parent_idx on comments (parent_id)",
-)
+# История колонок переехала в migrations.py: версии применяются один раз и
+# записываются в schema_migrations. Новый шаг — новая Migration в конец
+# списка, менять применённые нельзя.
+from .migrations import apply_migrations  # noqa: E402
 
 
 @contextmanager
@@ -344,13 +314,4 @@ def init_db() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     with connection() as conn:
         conn.executescript(SCHEMA)
-        for ddl in MIGRATIONS:
-            try:
-                conn.execute(ddl)
-            except sqlite3.OperationalError:
-                pass  # колонка уже есть
-        for ddl in POST_MIGRATIONS:
-            try:
-                conn.execute(ddl)
-            except sqlite3.OperationalError:
-                pass  # индекс уже есть
+        apply_migrations(conn)

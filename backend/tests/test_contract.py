@@ -108,6 +108,13 @@ ROUTES = (
     ("GET", "/api/mealdb/lookup"),
     ("GET", "/api/media"),
     ("GET", "/api/media/external"),
+    ("POST", "/api/admin/digest"),
+    ("POST", "/api/appeals"),
+    ("GET", "/api/admin/appeals"),
+    ("POST", "/api/admin/appeals/{appeal_id}/resolve"),
+    ("POST", "/api/boards/ai"),
+    ("POST", "/api/devices"),
+    ("POST", "/api/devices/remove"),
     ("GET", "/api/notifications"),
     ("GET", "/api/notifications/count"),
     # настройки уведомлений: какие типы включены (отсутствие строки = включён)
@@ -116,6 +123,7 @@ ROUTES = (
     # выгрузка своих данных (152-ФЗ): файл-вложение, не JSON-ответ
     ("GET", "/api/auth/export"),
     ("GET", "/api/pin/{pin_id}"),
+    ("GET", "/api/pin/{pin_id}/similar"),
     ("GET", "/api/pin/{pin_id}/comments"),
     ("GET", "/api/saves-count"),
     ("GET", "/api/seo/urls"),

@@ -79,8 +79,12 @@ def auth_verify_email(
     # отвергнет, но пусть отказ будет здесь, а не на каждом следующем запросе
     if row["is_blocked"]:
         raise HTTPException(403, "blocked")
-    session.set_session_cookie(request, response, row["id"], row["email"], row["session_version"])
-    return {"user": accounts.user_json(row)}
+    token = session.set_session_cookie(
+        request, response, row["id"], row["email"], row["session_version"]
+    )
+    # token — для нативного приложения: у него нет cookie-хранилища, и он несёт
+    # его в Authorization. Сайт поле игнорирует, сессия у него по-прежнему кука.
+    return {"user": accounts.user_json(row), "token": token}
 
 
 @router.post("/api/auth/resend-code")
@@ -134,8 +138,10 @@ def auth_login(
         # не уходило, хотя старый код уже был погашен.
         _send_code(background, row["email"], verification.issue(row))
         return JSONResponse(status_code=403, content={"detail": "email_not_verified"})
-    session.set_session_cookie(request, response, row["id"], row["email"], row["session_version"])
-    return {"user": accounts.user_json(row)}
+    token = session.set_session_cookie(
+        request, response, row["id"], row["email"], row["session_version"]
+    )
+    return {"user": accounts.user_json(row), "token": token}
 
 
 @router.post("/api/auth/logout")
@@ -239,6 +245,8 @@ def auth_qr_claim(token: str, request: Request, response: Response) -> dict:
     # между подтверждением QR и выдачей сессии
     if row is None or row["is_blocked"] or not row["email_verified"]:
         raise HTTPException(401, "no session")
+    # token в тело не кладём: claim — шаг настольного браузера, которому хватает
+    # куки. Токен в JSON был бы доступен любому скрипту страницы, а выигрыша нет.
     session.set_session_cookie(request, response, row["id"], row["email"], row["session_version"])
     return {"user": accounts.user_json(row)}
 

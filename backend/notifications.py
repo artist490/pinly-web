@@ -14,7 +14,7 @@ import sqlite3
 import time
 import uuid
 
-from . import pins
+from . import pins, push
 from .db import connection
 from .schemas import MAX_PIN_ID_LEN
 
@@ -34,6 +34,9 @@ PREF_TYPES = (
     "comment_like",
     "group_pin",
     "group_poster",
+    # еженедельное письмо «новое у ваших подписок» (backend/digest.py):
+    # единственный тип, который уходит на почту, а не в приложение
+    "digest",
 )
 
 
@@ -96,6 +99,9 @@ def _notify(conn: sqlite3.Connection, recipient_id: str, actor_id: str, ntype: s
         "(select id from notifications where user_id = ? order by created_at desc limit ?)",
         (recipient_id, recipient_id, MAX_KEEP),
     )
+    # пуш на телефон — вслед за уведомлением, задачей очереди (push.py):
+    # сеть и retry не в запросе, выключенный тип сюда не доходит
+    push.notify_user(recipient_id, actor_id, ntype, pin_id)
 
 
 def _notify_pin_owner(actor_id: str, pin_id: str, ntype: str) -> None:

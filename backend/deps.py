@@ -23,10 +23,31 @@ from .accounts import user_by_id
 from .session import SESSION_COOKIE, jwt_decode
 
 
+def bearer_token(request: Request) -> str:
+    """Токен из заголовка Authorization, если он там есть и он Bearer.
+
+    Схема регистронезависима (RFC 7235: Bearer, bearer, BEARER — одно и то же),
+    значение после первого пробела — уже сам токен. Пустая строка вместо None:
+    вызывающему нужен только «есть или нет», и он складывается с кукой через or.
+    """
+    header = request.headers.get("authorization", "")
+    if not header:
+        return ""
+    scheme, _, value = header.partition(" ")
+    return value.strip() if scheme.lower() == "bearer" else ""
+
+
 def session_payload(request: Request) -> dict | None:
-    """Разобрать куку сессии: подпись и срок действия проверены, пользователя
-    в базе может уже и не быть."""
-    token = request.cookies.get(SESSION_COOKIE, "")
+    """Разобрать токен сессии: подпись и срок действия проверены, пользователя
+    в базе может уже и не быть.
+
+    Два транспорта, один токен: cookie для сайта (httpOnly, SameSite=lax) и
+    Authorization: Bearer для нативного приложения, у которого cookie-хранилища
+    нет. Порядок — сначала заголовок: приложение не должно зависеть от того,
+    не прилипла ли к запросу чужая кука (у RN её просто нет, но запрос мог
+    пройти через прокси с чужой сессией).
+    """
+    token = bearer_token(request) or request.cookies.get(SESSION_COOKIE, "")
     return jwt_decode(token) if token else None
 
 

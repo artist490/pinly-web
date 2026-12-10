@@ -89,7 +89,10 @@ def test_hide_pin_removes_it_from_everywhere(client, user, register):
     assert client.get(f"/api/pin/{pin['id']}").status_code == 404
     listed = client.get("/api/user-pins?limit=20").json()["pins"]
     assert pin["id"] not in [p["id"] for p in listed]
-    assert client.get("/api/user-pins", params={"q": "Подозрительный"}).json()["pins"] == []
+    # скрытого в поиске нет; чужие пины по тому же слову искать можно —
+    # semantic-добивка на общей базе это честно находит
+    searched = client.get("/api/user-pins", params={"q": "Подозрительный"}).json()["pins"]
+    assert pin["id"] not in [p["id"] for p in searched]
     assert client.get("/api/tags/рамки/pins").json()["pins"] == []
     rows = db("select is_hidden from pins where id = ?", (pin["id"],))
     assert rows[0]["is_hidden"] == 1

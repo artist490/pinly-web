@@ -1,0 +1,9 @@
+- insert:
+    - id: forma
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: forma
+        transport: stdio
+        command: npx
+        args: ["-y", "-p", "forma-3d", "forma-3d-mcp"]
+        failOnStartupError: true

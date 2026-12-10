@@ -10,6 +10,7 @@ import { Header } from "@/components/layout/Header";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { Footer } from "@/components/layout/Footer";
 import { Splash } from "@/components/layout/Splash";
+import { SeasonSnow } from "@/components/layout/SeasonSnow";
 import { Onboarding } from "@/components/onboarding/Onboarding";
 import { SITE_URL } from "@/lib/site";
 import "./globals.css";
@@ -81,6 +82,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="min-h-screen bg-background text-foreground">
         <Splash />
+        <SeasonSnow />
         <Onboarding />
         <ToastProvider>
           <UserProvider>

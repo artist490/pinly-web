@@ -52,3 +52,31 @@ export async function apiResolveReport(reportId: string, action: ResolveAction):
     body: JSON.stringify({ action }),
   });
 }
+
+// --- апелляции (план расширения, A6) ---
+
+export type AdminAppeal = {
+  id: string;
+  pinId: string;
+  pinTitle: string;
+  author: string;
+  text: string;
+  status: string;
+  createdAt: number;
+};
+
+export type AppealAction = "restore" | "keep";
+
+/** Очередь апелляций для панели. */
+export async function apiAdminAppeals(signal?: AbortSignal): Promise<AdminAppeal[]> {
+  const data = await requestJson<{ appeals: AdminAppeal[] }>("/api/admin/appeals", { signal });
+  return data.appeals;
+}
+
+/** Вердикт по апелляции: restore — пин возвращается, keep — скрытие остаётся. */
+export async function apiResolveAppeal(appealId: string, action: AppealAction): Promise<void> {
+  await requestJson(`/api/admin/appeals/${encodeURIComponent(appealId)}/resolve`, {
+    method: "POST",
+    body: JSON.stringify({ action }),
+  });
+}

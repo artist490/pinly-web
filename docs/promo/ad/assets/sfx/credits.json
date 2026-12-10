@@ -1,0 +1,47 @@
+{
+  "license": "CC0 1.0 (Public Domain Dedication) — все звуки свободны для любого использования, атрибуция не требуется",
+  "source": "Freesound (найдено через Openverse API, лицензия cc0)",
+  "downloaded": "2026-12-05",
+  "files": [
+    {
+      "file": "sfx-whoosh.mp3",
+      "title": "Swosh swoosh whoosh air sound, free, high quality",
+      "author": "qubodup",
+      "url": "https://freesound.org/people/qubodup/sounds/60026",
+      "license": "CC0 1.0",
+      "duration_ms": 490
+    },
+    {
+      "file": "sfx-whoosh-deep.mp3",
+      "title": "Deep Whoosh #1",
+      "author": "Kinoton",
+      "url": "https://freesound.org/people/Kinoton/sounds/351256",
+      "license": "CC0 1.0",
+      "duration_ms": 3156
+    },
+    {
+      "file": "sfx-click.mp3",
+      "title": "SFX UI Button Click",
+      "author": "suntemple",
+      "url": "https://freesound.org/people/suntemple/sounds/253168",
+      "license": "CC0 1.0",
+      "duration_ms": 159
+    },
+    {
+      "file": "sfx-pop.mp3",
+      "title": "Menu FX 01",
+      "author": "Nightflame",
+      "url": "https://freesound.org/people/Nightflame/sounds/397604",
+      "license": "CC0 1.0",
+      "duration_ms": 305
+    },
+    {
+      "file": "sfx-sparkle.mp3",
+      "title": "Sparkling Star 01.wav",
+      "author": "MATRIXXX_",
+      "url": "https://freesound.org/people/MATRIXXX_/sounds/462095",
+      "license": "CC0 1.0",
+      "duration_ms": 2800
+    }
+  ]
+}

@@ -6,9 +6,9 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
-from .. import boards, notifications, ratelimit
+from .. import boards, notifications, pins, ratelimit
 from ..deps import current_user
-from ..schemas import MAX_PIN_DATA_BYTES, BoardTitleBody, pin_card_json
+from ..schemas import AIBoardBody, MAX_PIN_DATA_BYTES, BoardTitleBody, pin_card_json
 
 router = APIRouter()
 
@@ -26,6 +26,22 @@ def boards_create(
     return {
         "board": boards.create(user["id"], body.title, body.is_secret, body.if_missing)
     }
+
+
+@router.post("/api/boards/ai")
+async def boards_ai(
+    body: AIBoardBody, request: Request, user: sqlite3.Row = Depends(current_user)
+) -> dict:
+    """Собрать доску по теме: semantic-поиск по описанию словами, доска
+    создаётся пустой, пины отдаются на предпросмотр — сохранит клиент
+    существующим PUT /api/boards/{id}/pins/{pin_id}.
+
+    Статичный путь объявлен раньше параметрических (см. server.py)."""
+    ratelimit.rate_limit(request, "board", limit=20, window_s=3600.0)
+    prompt = (body.prompt or "").strip()
+    board = boards.create(user["id"], body.title, body.is_secret, if_missing=True)
+    found = await pins.semantic_search(prompt, limit=min(max(body.limit, 1), 40)) if prompt else []
+    return {"board": board, "pins": found}
 
 
 @router.patch("/api/boards/{board_id}")

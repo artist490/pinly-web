@@ -1,0 +1,32 @@
+name: Weekly digest
+
+# Еженедельное письмо «новое у ваших подписок» (backend/digest.py).
+# Запрос идёт НА сайт с секретом PINLY_DIGEST_TOKEN: бэкенд за прокси,
+# планировщик не имеет cookie владельца. Без секрета задача завершается
+# успешно и ничего не делает — тот же принцип, что у warm.yml.
+
+on:
+  schedule:
+    # понедельник 09:17 UTC — утро понедельника в большинстве часовых поясов РФ
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Запросить рассылку
+        env:
+          SITE: ${{ secrets.PINLY_DIGEST_SITE }}
+          TOKEN: ${{ secrets.PINLY_DIGEST_TOKEN }}
+        run: |
+          if [ -z "$SITE" ] || [ -z "$TOKEN" ]; then
+            echo "Секреты PINLY_DIGEST_SITE / PINLY_DIGEST_TOKEN не заданы — рассылка пропущена"
+            exit 0
+          fi
+          code=$(curl -s -o /tmp/digest-response.json -w "%{http_code}" \
+            -X POST "$SITE/api/admin/digest" \
+            -H "Authorization: Bearer $TOKEN")
+          echo "HTTP $code"
+          cat /tmp/digest-response.json
+          [ "$code" = 200 ]

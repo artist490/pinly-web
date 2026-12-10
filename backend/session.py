@@ -104,7 +104,7 @@ def is_https(request: Request) -> bool:
 
 def set_session_cookie(
     request: Request, response: Response, user_id: str, email: str, session_version: int = 0
-) -> None:
+) -> str:
     """30 дней, httpOnly, SameSite=lax: кросс-пост запросы её не несут, а
     переход по ссылке из чата — несут, вход с сохранённой ссылки остаётся входом.
 
@@ -112,6 +112,10 @@ def set_session_cookie(
     все ранее выпущенные токены перестают совпадать (deps.session_revoked):
     без этого скопированная кука жила бы все 30 дней, сколько бы раз
     пользователь ни «выходил».
+
+    Возвращает сам токен: маршруты входа кладут его в тело ответа для
+    нативного приложения, у которого cookie-хранилища нет. Сайт это поле
+    игнорирует — кука ставится ровно как раньше.
     """
     now = time.time()
     token = jwt_encode(
@@ -132,6 +136,7 @@ def set_session_cookie(
         path="/",
         secure=is_https(request),
     )
+    return token
 
 
 def clear_session_cookie(response: Response) -> None:

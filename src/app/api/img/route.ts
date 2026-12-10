@@ -11,6 +11,7 @@ import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { MAX_IMG_BYTES, imageHash, isAllowedImgHost, sniffImageType } from "@/lib/server/img-proxy";
+import { corsHeaders } from "@/lib/server/cors";
 
 const CACHE_DIR = join(process.cwd(), ".cache", "img");
 const TIMEOUT_MS = 20000;
@@ -120,6 +121,9 @@ export async function GET(req: NextRequest) {
   // а врать про image/jpeg для PNG — путь к странным решениям браузера.
   const contentType = sniffImageType(image.data) ?? "image/jpeg";
   return new NextResponse(new Uint8Array(image.data), {
-    headers: { "Content-Type": contentType, ...HEADERS },
+    // CORS — для веб-версии Expo и отладчика: картинки грузятся кросс-доменно
+    // с origin Metro. Сессии этот роут не требует, поэтому credentials не
+    // выдаём (см. src/lib/server/cors.ts).
+    headers: { "Content-Type": contentType, ...HEADERS, ...corsHeaders(req.headers.get("origin")) },
   });
 }

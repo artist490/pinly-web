@@ -1,0 +1,8 @@
+- insert:
+    - id: dsh-continue-on-max-tokens
+      name: '@local/continue-on-max-tokens'
+      config: {}
+      meta:
+        title: "Continue on max tokens"
+        description: "When an AI finishes due to output token limit, automatically tells it to continue."
+        detail: "This plugin monitors session events. When the AI stops generating because the output token limit was reached, the plugin triggers a follow-up turn to continue generation without user intervention."

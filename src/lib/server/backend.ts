@@ -8,6 +8,23 @@ export const BACKEND_URL = process.env.ACCOUNTS_BACKEND_URL ?? "http://127.0.0.1
 // Имя cookie сессии совпадает с SESSION_COOKIE в backend/accounts.py.
 export const SESSION_COOKIE = "pinly_session";
 
+/**
+ * Токен из `Authorization: Bearer …` или null.
+ *
+ * Нативное приложение cookie-хранилища не имеет и несёт токен заголовком.
+ * Значение — тот же JWT, что лежит в куке, поэтому дальше по коду разницы
+ * между транспортами нет: `bearerFrom(...) ?? cookie` даёт один токен.
+ * Схема регистронезависима (RFC 7235), как и в backend/deps.py.
+ */
+export function bearerFrom(header: string | null | undefined): string | null {
+  if (!header) return null;
+  const space = header.indexOf(" ");
+  if (space < 0) return null;
+  if (header.slice(0, space).toLowerCase() !== "bearer") return null;
+  const value = header.slice(space + 1).trim();
+  return value || null;
+}
+
 type BackendRequest = {
   timeoutMs?: number;
   signal?: AbortSignal;

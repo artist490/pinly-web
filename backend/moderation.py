@@ -22,6 +22,8 @@ from .db import connection
 TARGET_TYPES = ("pin", "board", "user", "group")
 REASONS = ("spam", "copyright", "offensive")
 REPORTS_PAGE = 100
+# жалоб от разных людей, после которых пин скрывается до решения модератора
+HIDE_THRESHOLD = 3
 
 
 def create_report(me_id: str, target_type: str, target_id: str, reason: str) -> str:
@@ -47,6 +49,30 @@ def create_report(me_id: str, target_type: str, target_id: str, reason: str) -> 
             "values (?, ?, ?, ?, ?, ?)",
             (report_id, me_id, target_type, target_id, reason, time.time()),
         )
+        # порог жалоб: несколько человек из разных аккаунтов — сильный сигнал,
+        # один жалобщик (даже нечестный) пин не скрывает. Скрытие мягкое и
+        # обратимое: апелляцией или вердиктом «Отклонить» возвращается.
+        if target_type == "pin":
+            distinct = conn.execute(
+                "select count(distinct reporter_id) as c from reports "
+                "where target_type = 'pin' and target_id = ? and status = 'open' "
+                "and reporter_id is not null",
+                (target_id,),
+            ).fetchone()["c"]
+            if distinct >= HIDE_THRESHOLD:
+                visible = conn.execute(
+                    "select 1 from pins where id = ? and is_hidden = 0", (target_id,)
+                ).fetchone()
+                if visible is not None:
+                    conn.execute("update pins set is_hidden = 1 where id = ?", (target_id,))
+                    # строка в очереди с auto_review: админ видит причину скрытия
+                    conn.execute(
+                        "insert into reports (id, reporter_id, target_type, target_id, reason, "
+                        "status, created_at, auto_review, detail) "
+                        "values (?, null, 'pin', ?, 'offensive', 'open', ?, 1, ?)",
+                        (str(uuid.uuid4()), target_id, time.time(),
+                         f"скрыт автоматически: {HIDE_THRESHOLD} жалоб от разных пользователей"),
+                    )
     return report_id
 
 
@@ -172,3 +198,85 @@ def remove_user_rows(conn: sqlite3.Connection, user_id: str) -> None:
     """Свои жалобы уходят с аккаунтом; жалобы на стёртые цели остаются —
     по ним видно, что цель удалили сами."""
     conn.execute("delete from reports where reporter_id = ?", (user_id,))
+
+
+# --- апелляции ---
+#
+# Автор скрытого пина оспаривает решение. Апелляция одна на пин: повторная —
+# та же просьба, а не новый кейс. «Восстановить» снимает скрытие и закрывает
+# открытые жалобы на пин (иначе порог снова скроет его сразу после возврата).
+
+
+def file_appeal(me_id: str, pin_id: str, text: str) -> dict:
+    if not pin_id or len(pin_id) > 128:
+        raise HTTPException(400, "invalid pin_id")
+    text = (text or "").strip()[:1000]
+    with connection() as conn:
+        pin = conn.execute("select user_id, is_hidden from pins where id = ?", (pin_id,)).fetchone()
+        if pin is None:
+            raise HTTPException(404, "pin not found")
+        if pin["user_id"] != me_id:
+            # чужой пин оспаривать нельзя: апелляция — право автора
+            raise HTTPException(403, "not your pin")
+        if not pin["is_hidden"]:
+            raise HTTPException(400, "pin is not hidden")
+        existing = conn.execute("select id from appeals where pin_id = ?", (pin_id,)).fetchone()
+        if existing is not None:
+            raise HTTPException(409, "already appealed")
+        appeal_id = str(uuid.uuid4())
+        conn.execute(
+            "insert into appeals (id, pin_id, user_id, text, created_at) values (?, ?, ?, ?, ?)",
+            (appeal_id, pin_id, me_id, text, time.time()),
+        )
+        return {"id": appeal_id, "pinId": pin_id, "status": "open"}
+
+
+def open_appeals(limit: int = 100) -> list[dict]:
+    """Очередь апелляций для панели: кто, что и почему считает ошибкой."""
+    with connection() as conn:
+        rows = conn.execute(
+            "select * from appeals where status = 'open' order by created_at desc limit ?",
+            (limit,),
+        ).fetchall()
+        return [appeal_json(conn, r) for r in rows]
+
+
+def appeal_json(conn: sqlite3.Connection, r: sqlite3.Row) -> dict:
+    user = conn.execute("select display_name from users where id = ?", (r["user_id"],)).fetchone()
+    pin = conn.execute("select title, is_hidden from pins where id = ?", (r["pin_id"],)).fetchone()
+    return {
+        "id": r["id"],
+        "pinId": r["pin_id"],
+        "pinTitle": (pin["title"] if pin else "") or "",
+        "author": (user["display_name"] if user else "") or "Пользователь",
+        "text": r["text"],
+        "status": r["status"],
+        "createdAt": r["created_at"],
+    }
+
+
+def resolve_appeal(me_id: str, appeal_id: str, action: str) -> dict:
+    """Вердикт по апелляции: restore — пин возвращается и жалобы на него
+    гаснут; keep — скрытие остаётся. Решение одно: повтор — гонка админов."""
+    if action not in ("restore", "keep"):
+        raise HTTPException(400, "unknown action")
+    with connection() as conn:
+        appeal = conn.execute("select * from appeals where id = ?", (appeal_id,)).fetchone()
+        if appeal is None:
+            raise HTTPException(404, "appeal not found")
+        if appeal["status"] != "open":
+            raise HTTPException(409, "already resolved")
+        if action == "restore":
+            conn.execute("update pins set is_hidden = 0 where id = ?", (appeal["pin_id"],))
+            # жалобы, по которым пин скрыт, больше не открыты: иначе порог
+            # и очередь показывали бы нерелевантный сигнал
+            conn.execute(
+                "update reports set status = 'resolved' where target_type = 'pin' "
+                "and target_id = ? and status = 'open'",
+                (appeal["pin_id"],),
+            )
+        conn.execute(
+            "update appeals set status = ?, resolved_at = ? where id = ?",
+            ("restored" if action == "restore" else "kept", time.time(), appeal_id),
+        )
+        return {"ok": True}

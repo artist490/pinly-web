@@ -93,6 +93,16 @@ class QrStartBody(BaseModel):
     origin: str = ""
 
 
+class AIBoardBody(BaseModel):
+    """Сборка доски по теме: название доски и описание темы словами.
+    limit — сколько пинов подобрать (клиент покажет предпросмотр)."""
+
+    title: str
+    prompt: str
+    limit: int = 12
+    is_secret: bool = False
+
+
 class BoardTitleBody(BaseModel):
     title: str
     is_secret: bool = False
@@ -111,6 +121,15 @@ class ReportBody(BaseModel):
     target_type: str
     target_id: str
     reason: str
+
+
+class AppealBody(BaseModel):
+    pin_id: str
+    text: str = ""
+
+
+class AppealResolveBody(BaseModel):
+    action: str
 
 
 class ResolveBody(BaseModel):

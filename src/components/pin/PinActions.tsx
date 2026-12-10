@@ -9,7 +9,14 @@ import { countLabel } from "@/lib/plural";
 import { copyToClipboard, currentPageUrl, nativeShare } from "@/lib/share";
 import { useUser } from "@/lib/state/session";
 import { SendPinDialog } from "@/components/chat/SendPinDialog";
-import { IconCheck, IconDownload, IconMessage, IconShare } from "@/components/ui/Icons";
+import { IconCheck, IconCode, IconDownload, IconMessage, IconShare } from "@/components/ui/Icons";
+
+// Код для встраивания на чужой сайт (план расширения, C1): iframe лёгкой
+// карточки /embed/pin/<id>. Размер под пин-карточку: узкая колонка.
+function embedCode(): string {
+  const id = currentPageUrl().split("/pin/")[1]?.split(/[?#]/)[0] ?? "";
+  return `<iframe src="${window.location.origin}/embed/pin/${id}" width="480" height="640" frameborder="0" scrolling="no" allowfullscreen></iframe>`;
+}
 
 // Deeplinks соцсетей: у каждого свой параметр текста, поэтому карта одна.
 const SHARE_NETWORKS = {
@@ -94,6 +101,22 @@ export function PinActions({ pin }: { pin: Pin }) {
         >
           {copied ? <IconCheck size={15} /> : <IconShare size={15} />}
           {copied ? "Скопировано" : "Копировать ссылку"}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (copyToClipboard(embedCode())) {
+              setCopied(true);
+              setTimeout(() => setCopied(false), 2000);
+            }
+          }}
+          aria-label="Скопировать код для встраивания"
+          className={`flex min-h-11 items-center gap-2 rounded-full px-3 hover:bg-surface ${
+            copied ? "text-accent-strong" : "text-muted"
+          }`}
+        >
+          <IconCode size={15} />
+          Встроить
         </button>
         {(
           [

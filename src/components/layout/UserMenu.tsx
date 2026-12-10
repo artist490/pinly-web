@@ -7,7 +7,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { IconUser } from "@/components/ui/Icons";
-import { LiquidGlass } from "@/components/ui/LiquidGlass";
 import { useUser } from "@/lib/state/session";
 
 export function UserMenu() {
@@ -75,11 +74,9 @@ export function UserMenu() {
         <IconUser size={18} />
       </button>
       {open && (
-        <LiquidGlass
+        <div
           role="menu"
-          strength={22}
-          band={14}
-          className="glass-strong animate-pop absolute right-0 top-11 z-50 w-52 rounded-2xl p-2"
+          className="glass-panel animate-pop absolute right-0 top-11 z-50 w-52 rounded-2xl p-2"
         >
           <div className="border-b border-border-soft px-3 py-2">
             <p className="truncate text-sm font-semibold">{user.displayName}</p>
@@ -100,7 +97,7 @@ export function UserMenu() {
           >
             Выйти
           </button>
-        </LiquidGlass>
+        </div>
       )}
     </div>
   );

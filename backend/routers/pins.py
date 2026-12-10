@@ -8,7 +8,7 @@ from anyio import to_thread
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 
-from .. import autoreview, boards, erasure, nemotron, pins, ratelimit, uploads
+from .. import boards, erasure, jobs, nemotron, pins, ratelimit, uploads
 from ..deps import current_user
 from ..schemas import PinFromUrlBody, PinUpdateBody
 
@@ -91,11 +91,13 @@ async def pins_create(
         for name in names:
             uploads.discard(name)
         raise
-    await pins.vectorize(pin)
-    # авто-модерация: та же не-критичная позиция, что у векторизации —
-    # публикация не падает из-за внешнего сервиса. Пин с отрицательным
-    # вердиктом скрывается и уходит в очередь жалоб с пометкой авто.
-    await autoreview.review_pin(pin)
+    # векторизация и авто-модерация ушли из запроса в очередь (jobs.py):
+    # публикация больше не ждёт внешних API. Пин с отрицательным вердиктом
+    # скрывается воркером и уходит в очередь жалоб с пометкой авто.
+    await jobs.enqueue("vectorize", {"pinId": pin["id"]})
+    await jobs.enqueue("autoreview", {"pinId": pin["id"]}, delay_s=1.0)
+    # alt-описание картинки — после авто-модерации: скрытый пин в описании не нуждается
+    await jobs.enqueue("alt", {"pinId": pin["id"]}, delay_s=5.0)
 
     # nemotron: предложить заголовок и теги (черновик, пользователь правит перед публикацией)
     if nemotron.nemotron_enabled() and not pin.get("source_url"):
@@ -128,8 +130,9 @@ async def pins_create_from_url(
 ) -> dict:
     ratelimit.rate_limit(request, "pin", limit=30, window_s=3600.0)
     pin = pins.create_from_url(user["id"], body)
-    await pins.vectorize(pin)
-    await autoreview.review_pin(pin)
+    await jobs.enqueue("vectorize", {"pinId": pin["id"]})
+    await jobs.enqueue("autoreview", {"pinId": pin["id"]}, delay_s=1.0)
+    await jobs.enqueue("alt", {"pinId": pin["id"]}, delay_s=5.0)
     return {"pin": pin}
 
 
@@ -152,10 +155,24 @@ def uploads_get(name: str) -> FileResponse:
 
 
 @router.get("/api/user-pins")
-def user_pins_list(category: str | None = None, q: str | None = None, limit: int = 6) -> dict:
+async def user_pins_list(
+    request: Request, category: str | None = None, q: str | None = None, limit: int = 6
+) -> dict:
     page = min(max(limit, 1), 20)
     if q:
-        return {"pins": pins.search_user_pins(q, page)}
+        base = pins.search_user_pins(q, page)
+        remaining = page - len(base)
+        if remaining <= 0:
+            # точных совпадений уже страница: провайдера не зовём вовсе
+            return {"pins": base}
+        # дальше — смысловые добивкой. Каждый смысловой запрос — платный
+        # вызов эмбеддера, поэтому лимит частоты; результаты кэшируются
+        # по тексту, повторный поиск бесплатен
+        ratelimit.rate_limit(request, "semsearch", limit=60, window_s=60.0)
+        extra = await pins.semantic_search(
+            q, limit=remaining, exclude_ids=[p["id"] for p in base]
+        )
+        return {"pins": base + extra}
     return {"pins": pins.recent_user_pins(category, page)}
 
 
@@ -172,10 +189,10 @@ async def pins_update(
     pin_id: str, body: PinUpdateBody, user: sqlite3.Row = Depends(current_user)
 ) -> dict:
     pin = pins.update(user["id"], pin_id, body)
-    await pins.vectorize(pin)  # текст мог измениться
+    await jobs.enqueue("vectorize", {"pinId": pin["id"]})  # текст мог измениться
     # …и мог стать нарушением: правка текста проходит ту же проверку,
     # что и публикация (обход через «создать чисто, потом дописать»)
-    await autoreview.review_pin(pin)
+    await jobs.enqueue("autoreview", {"pinId": pin["id"]}, delay_s=1.0)
     return {"pin": pin}
 
 

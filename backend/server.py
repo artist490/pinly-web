@@ -14,6 +14,7 @@
 # (/api/feed, /api/pin/{id}) подключается последней, чтобы не перекрывать
 # /api/feed/subscriptions и /api/pin/{id}/comments.
 
+import asyncio
 import logging
 import os
 import re
@@ -25,13 +26,40 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from .db import DATA_DIR, WEB_ROOT, connection, init_db
-from . import mail, ratelimit
+from . import jobs, mail, ratelimit
 from .embeddings import store
 from .routers import auth, boards, chats, events, feed as feed_routes
-from .routers import groups, img, likes, media, mealdb, notifications, pins as pins_routes
+from .routers import (
+    devices,
+    groups,
+    img,
+    likes,
+    media,
+    mealdb,
+    notifications,
+    pins as pins_routes,
+)
 from .routers import moderation, seo, social, tags
 
 log = logging.getLogger("pinly")
+
+
+def init_sentry() -> None:
+    """Ошибки в Sentry. DSN публичный, но задаётся окружением: без него SDK
+    не инициализируется и импорт ничего не тянет. В приложении (Expo) Sentry
+    уже подключён тем же способом — здесь только бэкенд."""
+    dsn = os.environ.get("PINLY_SENTRY_DSN", "").strip()
+    if not dsn:
+        return
+    try:
+        import sentry_sdk
+
+        # ошибки без трейсинга: дешевле и для старта достаточно
+        sentry_sdk.init(dsn=dsn, send_default_pii=False, traces_sample_rate=0.0)
+        log.info("sentry подключён")
+    except Exception:
+        # мониторинг не должен ронять запуск
+        log.exception("sentry не инициализирован")
 
 
 def configure_logging() -> None:
@@ -71,11 +99,16 @@ def load_dotenv(path) -> None:
 
 # Разрешённые источники запросов: по умолчанию локальный сайт, в проде
 # задаётся через PINLY_CORS_ORIGINS (через запятую).
+#
+# localhost:8081 — dev-сервер Metro/Expo: веб-версия Expo и отладчик шлют
+# запросы из его origin. Нативные сборки Origin не присылают вовсе, поэтому
+# боевой домен здесь не нужен.
 CORS_ORIGINS = [
     o.strip()
-    for o in os.environ.get("PINLY_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(
-        ","
-    )
+    for o in os.environ.get(
+        "PINLY_CORS_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000,http://localhost:8081",
+    ).split(",")
     if o.strip()
 ]
 
@@ -83,10 +116,21 @@ CORS_ORIGINS = [
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     configure_logging()
+    init_sentry()
     mail.startup_check()
     store.load()
+    worker = None
+    if jobs.enabled() and not jobs.inline():
+        worker = asyncio.create_task(jobs.worker_loop())
     log.info("pinly backend ready (data dir %s)", DATA_DIR)
     yield
+    if worker is not None:
+        worker.cancel()
+        # даём воркеру корректно выйти: отмена всплывает в нём как CancelledError
+        try:
+            await worker
+        except asyncio.CancelledError:
+            pass
 
 
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -169,7 +213,13 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=CORS_ORIGINS,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "X-Request-Id"],
+        # Authorization — транспорт нативного приложения. Без него префлайт
+        # отклоняет любой запрос с Bearer, и приложение не авторизуется вовсе.
+        # X-Request-Id остаётся: его шлёт клиент, чтобы связать лог с жалобой.
+        allow_headers=["Content-Type", "X-Request-Id", "Authorization"],
+        # allow_credentials нужен веб-версии Expo (она может нести куку);
+        # список origin'ов при этом явный — звёздочки нет и быть не может.
+        allow_credentials=True,
     )
     app.middleware("http")(access_log)
     app.middleware("http")(security_headers)
@@ -179,10 +229,17 @@ def create_app() -> FastAPI:
 
     @app.get("/healthz")
     def healthz():
-        """Healthcheck для контейнера и мониторинга: жив ли процесс и доступна ли БД."""
+        """Healthcheck для контейнера и мониторинга: жив ли процесс, доступна
+        ли БД и не копится ли очередь фоновых задач."""
         with connection() as conn:
             conn.execute("select 1").fetchone()
-        return {"ok": True}
+            queued = conn.execute(
+                "select count(*) as c from jobs where status = 'queued'"
+            ).fetchone()["c"]
+            failed = conn.execute(
+                "select count(*) as c from jobs where status = 'failed'"
+            ).fetchone()["c"]
+        return {"ok": True, "jobs": {"queued": queued, "failed": failed}}
 
     # Фронтенд попадает сюда через rewrites в next.config.ts.
     app.include_router(auth.router)  # /api/auth/*
@@ -195,6 +252,7 @@ def create_app() -> FastAPI:
     app.include_router(chats.router)  # /api/chats*, /api/messages/*
     app.include_router(mealdb.router)  # /api/mealdb/* — прокси TheMealDB
     app.include_router(notifications.router)  # /api/notifications*
+    app.include_router(devices.router)  # /api/devices* — токены push-устройств
     app.include_router(tags.router)  # /api/tags/* — тренды и страницы тегов
     app.include_router(moderation.router)  # /api/reports, /api/admin/reports*
     app.include_router(events.router)  # /api/ev* — события продукта (см. events.py)

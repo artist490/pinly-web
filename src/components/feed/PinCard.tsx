@@ -68,7 +68,7 @@ export function PinImage({
     >
       <Image
         src={src}
-        alt={pin.title}
+        alt={pin.alt || pin.title}
         width={w}
         height={h}
         sizes={sizes}
@@ -117,7 +117,7 @@ export const PinCard = memo(function PinCard({
                 листаются свайпом, точками и стрелками, видео играет тихо. */}
             <MediaCarousel
               slides={pinSlides(pin)}
-              alt={pin.title}
+              alt={pin.alt || pin.title}
               cover={pinImageSize(pin)}
               sizes={CARD_SIZES}
               priority={priority}
@@ -134,6 +134,14 @@ export const PinCard = memo(function PinCard({
           на мобильном висели кнопка «Сохранить» и серая плашка названия —
           первый вылезал за карточку, вторая выглядела как заглушка. */}
       <div className="pointer-events-none absolute inset-0 rounded-2xl bg-gradient-to-t from-black/70 via-black/20 to-transparent opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100" />
+
+      {/* Причина показа: подпись в углу карточки. Видна всегда — на таче
+          ховера нет, а объяснение в ленте нужно тем более там. */}
+      {pin.reason ? (
+        <span className="pointer-events-none absolute left-2 top-2 rounded-full bg-background/85 px-2 py-0.5 text-[11px] font-medium text-foreground">
+          {pin.reason}
+        </span>
+      ) : null}
 
       {/* Действия: только по ховеру или фокусу клавиатурой (иначе
           «Сохранить» недостижим). Кликабельна сама кнопка, а не слой целиком:

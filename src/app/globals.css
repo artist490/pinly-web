@@ -30,6 +30,10 @@
      стекло едва заметно, в тёмной теме — заметнее. */
   --glass-bg: color-mix(in srgb, var(--background) 72%, transparent);
   --glass-bg-strong: color-mix(in srgb, var(--background) 86%, transparent);
+  /* Панель над контентом (меню, поповеры, тосты): у неё нет права на
+     «просвечивание» — под пунктами читается чужой текст и фото. Плотная
+     заливка, как у остальных поповеров приложения. */
+  --glass-bg-panel: var(--background);
   --glass-border: color-mix(in srgb, var(--foreground) 10%, transparent);
   --glass-highlight: color-mix(in srgb, white 45%, transparent);
   --glass-blur: 18px;
@@ -51,6 +55,7 @@
   --elev-overlay: 0 16px 40px rgba(0, 0, 0, 0.7);
   --glass-bg: color-mix(in srgb, var(--background) 62%, transparent);
   --glass-bg-strong: color-mix(in srgb, var(--background) 82%, transparent);
+  --glass-bg-panel: var(--background);
   --glass-border: color-mix(in srgb, white 14%, transparent);
   --glass-highlight: color-mix(in srgb, white 12%, transparent);
 }
@@ -117,7 +122,8 @@ body::before {
 
 /* Плоскость стекла: размытие + насыщенность фона под ней, полупрозрачная
    заливка, волосяная рамка и блик на верхней кромке (имитация кривизны).
-   .glass-strong — для всплывающих меню и диалогов над лентой. */
+   .glass-strong — для шапки и нижней панели, которые лежат на своём слое;
+   .glass-panel — для всплывающих меню и тостов прямо над лентой. */
 /* Внимание: position здесь не задавать — unlayered CSS перебьёт Tailwind
    sticky/fixed. Позиционирование — через утилиты на самом элементе. */
 .glass {
@@ -142,31 +148,55 @@ body::before {
     var(--elev-overlay);
 }
 
+/* Панель поверх контента: меню, поповеры, тосты. В отличие от шапки и нижней
+   панели, у неё нет своего «слоя» — она висит прямо над текстом и фото ленты,
+   и любой просвет означает чужой текст под пунктами.
+
+   Размытия здесь нет намеренно, и не только из-за плотной заливки: меню
+   пользователя лежит внутри <header>, а у шапки стоит backdrop-filter. По
+   спецификации такой предок становится backdrop root, и вложенный
+   backdrop-filter перестаёт видеть страницу — Chromium молча показывает
+   под панелью резкий, неразмытый фон. Полупрозрачность в этом месте не
+   лечится blur'ом, поэтому панель просто плотная. */
+.glass-panel {
+  background: var(--glass-bg-panel);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    inset 0 -1px 0 color-mix(in srgb, white 15%, transparent),
+    var(--elev-overlay);
+}
+
 /* Линза активна (Chromium с url(#id) в backdrop-filter): заливку режем —
-   преломление должно быть видно, а не прятаться за 86% непрозрачности. */
+   преломление должно быть видно, а не прятаться за 86% непрозрачности.
+   Но не до 48%: на светлой теме под шапкой тогда читаются резкие фото, и
+   иконки тонут в чужом контрасте. 84% оставляет преломление на кромке
+   видимым, а текстуру снимка гасит до «фона»: над лентой из фото это
+   единственный способ сохранить читаемость подписей. */
 .glass-lens {
-  background: color-mix(in srgb, var(--background) 48%, transparent);
+  background: color-mix(in srgb, var(--background) 84%, transparent);
 }
 
 [data-theme="dark"] .glass-lens {
-  background: color-mix(in srgb, var(--background) 38%, transparent);
+  background: color-mix(in srgb, var(--background) 80%, transparent);
 }
 
 /* На узких экранах под шапкой всегда прокручиваются фото — прозрачность
    режем сильнее, иначе иконки тонут в текстуре снимка. */
 @media (max-width: 639.98px) {
   .glass-lens {
-    background: color-mix(in srgb, var(--background) 74%, transparent);
+    background: color-mix(in srgb, var(--background) 90%, transparent);
   }
   [data-theme="dark"] .glass-lens {
-    background: color-mix(in srgb, var(--background) 70%, transparent);
+    background: color-mix(in srgb, var(--background) 88%, transparent);
   }
 }
 
 /* Спекуляр: свет падает сверху слева, мягкое пятно на передней поверхности.
    Легче вспышки в фильтре линзы — работает и там, где линзы нет. */
 .glass::before,
-.glass-strong::before {
+.glass-strong::before,
+.glass-panel::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -184,13 +214,15 @@ body::before {
    без размытия и без живого фона. */
 @media (prefers-reduced-transparency: reduce) {
   .glass,
-  .glass-strong {
+  .glass-strong,
+  .glass-panel {
     background: var(--background);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
   .glass::before,
-  .glass-strong::before {
+  .glass-strong::before,
+  .glass-panel::before {
     display: none;
   }
   body::before {
@@ -234,10 +266,19 @@ body {
 
 /* Видимый фокус у клавиатуры: без него вкладка в интерфейсе невидима.
    Радиус здесь не трогаем — outline сам огибает скругление элемента, а
-   принудительный 999px превращал сфокусированную карточку в таблетку. */
-:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: 2px;
+   принудительный 999px превращал сфокусированную карточку в таблетку.
+
+   Правило лежит в @layer base, а не вне слоёв, как остальной файл: это
+   значение по умолчанию, и утилита должна иметь право его отменить. Пока
+   оно было unlayered, `outline-none` на <input> не работал — в составных
+   полях (поиск в шапке, поле на /search) фокус-кольцо рисует контейнер
+   через focus-within, а внутри пилюли появлялся ещё и прямоугольный
+   outline самого инпута. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--accent-strong);
+    outline-offset: 2px;
+  }
 }
 
 /* Браузерный курсор у <button> — стрелка, поэтому кликабельность не читается. */
@@ -316,6 +357,218 @@ html[data-splash="burst"] .splash {
   transition: opacity 0.35s ease;
 }
 
+/* Новогодняя заставка: тот же красный в светлой и тёмной теме. Отдельный
+   класс, а не перекраска --background: холст сайта остаётся прежним, и
+   контраст текста в ленте не меняется. Белый текст на глубоком красном даёт
+   больше 7:1 (AAA), поэтому подпись «Pinly» читается без правок.
+
+   Плоская заливка выглядела как «красный прямоугольник»: у экрана не было
+   ни глубины, ни света. Здесь три слоя — вертикальный градиент, тёплое
+   свечение за логотипом и холодное по краям. Это тот же приём, что у
+   body::before: свет должен падать, иначе поверхность мертва. */
+.splash-ny {
+  background:
+    radial-gradient(
+      120% 90% at 50% 42%,
+      rgba(255, 122, 106, 0.28) 0%,
+      rgba(190, 30, 34, 0) 58%
+    ),
+    radial-gradient(
+      70% 60% at 50% 108%,
+      rgba(84, 8, 16, 0.55) 0%,
+      rgba(84, 8, 16, 0) 70%
+    ),
+    linear-gradient(180deg, #cf2027 0%, #b91c1c 46%, #8f1218 100%);
+  color: #ffffff;
+}
+
+/* Световое пятно за знаком: держит центр композиции и отделяет логотип от
+   фона, не добавляя рамок и обводок. */
+.splash-ny .splash-badge {
+  position: relative;
+}
+
+.splash-ny .splash-badge::before {
+  content: "";
+  position: absolute;
+  inset: -70%;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.3) 0%,
+    rgba(255, 255, 255, 0) 68%
+  );
+  pointer-events: none;
+}
+
+/* Знак — растр, перекрасить его через color нельзя. На красном мятный
+   #2fbf9b даёт 2.79:1: контраст ниже порога для нетекстовой графики (3:1),
+   и знак «проваливается». brightness(0) invert(1) превращает его в белый
+   силуэт — 6.47:1 на этом фоне. Мятная идентичность на заставке уступает
+   читаемости: это единственный крупный элемент экрана. */
+.splash-ny .splash-logo {
+  filter: brightness(0) invert(1) drop-shadow(0 4px 14px rgba(0, 0, 0, 0.28));
+}
+
+/* Подпись на красном: чуть разрежённее, чем в обычной заставке — на цветном
+   фоне плотный трекинг читается как логотип, а не как подпись под ним. */
+.splash-ny .splash-word {
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  font-size: 0.8125rem;
+  opacity: 0.92;
+}
+
+/* --- Сезонная анимация заставки ---
+   Снег идёт тремя слоями с параллаксом: дальние мельче, прозрачнее и
+   медленнее, ближние крупнее и быстрее. Так у плоского экрана появляется
+   глубина — без этого снег читается как наклейка поверх цвета.
+   Слой живёт над заставкой и переживает её: он проявляется, пока экран
+   непрозрачен, и растворяется вместе с ним. */
+
+.splash-snow {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  pointer-events: none;
+  overflow: hidden;
+  /* Снег уходит вместе с заставкой, а не обрывается: в фазе hidden экран
+     тает 0.35 с, и слой должен гаснуть в том же темпе. */
+  transition: opacity 0.35s ease;
+}
+
+html[data-splash="hidden"] .splash-snow {
+  opacity: 0;
+}
+
+.splash-flake {
+  position: absolute;
+  top: -8vh;
+  left: var(--left, 50%);
+  display: block;
+  opacity: 0;
+  /* Только transform и opacity — оба считает композитор, layout не
+     пересчитывается, и заставка не дёргает главный поток.
+     Отрицательная задержка (из makeSnow) ставит снежинку в середину цикла,
+     поэтому к первому кадру снег уже распределён по экрану. */
+  animation: splash-snow-fall var(--duration, 18s) linear var(--delay, 0s) infinite;
+  /* Пока анимация не началась (до применения задержки) снежинка не должна
+     висеть у верхней кромки: opacity: 0 у .splash-flake это закрывает. */
+}
+
+/* Дальний слой медленнее и глуше, ближний быстрее и контрастнее. Разница
+   именно в скорости: если менять только размер, глаз читает это как
+   «разные картинки», а не как глубину. */
+.splash-flake-l0 {
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.splash-flake-l1 {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.splash-flake-l2 {
+  color: #ffffff;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.25));
+}
+
+@keyframes splash-snow-fall {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+    opacity: 0;
+  }
+  /* Проявление занимает первые 8% пути — снежинка «въезжает», а не
+     включается на глазах. */
+  8% {
+    opacity: var(--opacity, 0.4);
+  }
+  88% {
+    opacity: var(--opacity, 0.4);
+  }
+  100% {
+    transform: translate3d(var(--drift, 0px), 116vh, 0) rotate(220deg);
+    opacity: 0;
+  }
+}
+
+/* Логотип материализуется: подъём с масштабом плюс расфокус. Расфокус —
+   ключ: без него это обычный «fade + scale», который видно как механику. */
+.splash-ny .splash-badge {
+  animation:
+    splash-breathe 3.2s ease-in-out 0.8s infinite,
+    splash-arrive 1.1s var(--motion-ease) both;
+}
+
+.splash-ny .splash-logo {
+  animation: splash-sharpen 1.2s var(--motion-ease) both;
+}
+
+@keyframes splash-arrive {
+  from {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes splash-sharpen {
+  0% {
+    filter: brightness(0) invert(1) blur(10px) drop-shadow(0 4px 14px rgba(0, 0, 0, 0));
+  }
+  100% {
+    filter: brightness(0) invert(1) blur(0) drop-shadow(0 4px 14px rgba(0, 0, 0, 0.28));
+  }
+}
+
+/* Подпись по буквам: каждая въезжает снизу со своей задержкой. Шаг 60 мс
+   достаточно различим, но не превращает слово в тир. */
+.splash-word-split {
+  display: inline-flex;
+  /* inline-flex перенимает выравнивание у родителя-флекса, но не даёт
+     лишнего отступа снизу от строчных выносных элементов */
+  line-height: 1;
+}
+
+.splash-letter {
+  display: inline-block;
+  animation: splash-letter-in 0.7s var(--motion-ease) both;
+  animation-delay: calc(0.45s + var(--i, 0) * 60ms);
+}
+
+@keyframes splash-letter-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5em);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+/* «Меньше движения»: заставка остаётся, но без полётов и расфокуса —
+   статичный кадр. Снег на заставке убираем целиком: статичные снежинки
+   в случайных точках читаются как мусор на экране, а не как снег. */
+@media (prefers-reduced-motion: reduce) {
+  .splash-snow {
+    display: none;
+  }
+  .splash-ny .splash-badge,
+  .splash-ny .splash-logo,
+  .splash-letter {
+    animation: none;
+    opacity: 1;
+  }
+  .splash-ny .splash-logo {
+    filter: brightness(0) invert(1) drop-shadow(0 4px 14px rgba(0, 0, 0, 0.28));
+  }
+}
+
 /* Прокручиваем страницу уже в фазе роя: под разлетающимися мышами она видна,
    а запирать скролл имеет смысл только пока экран непрозрачен */
 html[data-splash="on"] body {
@@ -352,6 +605,75 @@ html[data-splash="on"] body {
   }
 }
 
+/* --- Сезонное оформление: Новый год (1 декабря — 12 января) ---
+   Логика окна и ручного отключения — в src/lib/season.ts; здесь только
+   визуальная часть. Слой лежит под интерфейсом по смыслу (это фон), но
+   над ним по z-index, чтобы снежинки шли поверх фото: pointer-events: none
+   делает его прозрачным для кликов, поэтому карточки под снегом работают. */
+
+.snowfall {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.snow-flake {
+  position: absolute;
+  top: -24px;
+  left: var(--left, 50%);
+  display: block;
+  opacity: 0;
+  /* Только transform и opacity: и то и другое считает композитор, layout
+     не пересчитывается, и снег не дёргает скролл ленты. */
+  animation: snow-fall var(--duration, 12s) linear var(--delay, 0s) infinite;
+}
+
+/* Сама снежинка. На светлом фоне белая снежинка невидима, а серая читается
+   как грязь — поэтому в светлой теме контур окрашен в холодный тон
+   accent-strong: он уже проверен на контраст в этой теме и не выглядит
+   случайным пятном. В тёмной — почти белый, как снег и должен выглядеть.
+   Тень мягче, чем в первой версии: резкая давала каждой снежинке вес,
+   и они спорили с фотографиями в ленте. */
+.snow-icon {
+  display: block;
+  color: color-mix(in srgb, var(--accent-strong) 70%, white);
+  stroke-width: 1.5;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.12));
+}
+
+[data-theme="dark"] .snow-icon {
+  color: color-mix(in srgb, white 70%, var(--accent));
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.35));
+}
+
+@keyframes snow-fall {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: var(--opacity, 0.5);
+  }
+  85% {
+    opacity: var(--opacity, 0.5);
+  }
+  100% {
+    transform: translate3d(var(--drift, 0px), 105vh, 0) rotate(var(--spin, 180deg));
+    opacity: 0;
+  }
+}
+
+/* «Меньше движения»: снег не ускоряем и не уменьшаем, а убираем совсем.
+   Медленное движение на периферии зрения — как раз то, что мешает людям
+   с вестибулярными расстройствами и отвлекает при чтении. */
+@media (prefers-reduced-motion: reduce) {
+  .snowfall {
+    display: none;
+  }
+}
+
 /* Рой летучих мышей (IconBat в Splash.tsx): вылетает из центра заставки в
    фазе burst. Слой живёт вне .splash и стоит над ней, поэтому мышей видно
    поверх непрозрачной заставки, а сама она тает только после полёта. */
@@ -382,6 +704,32 @@ html[data-splash="on"] body {
   width: var(--size, 24px);
   height: auto;
   animation: bat-flap 0.32s ease-in-out infinite alternate;
+}
+
+/* В сезон вместо мыши летит снежинка. Отдельный класс, а не .bat-icon:
+   у мыши анимация bat-flap с translateY(-50%) — снежинку она выносит за
+   пределы видимой области, и на заставке остаётся пустой красный экран.
+   Снежинке нужно только медленное вращение вокруг своей оси. */
+.snow-fly-icon {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--size, 24px);
+  height: auto;
+  animation: snow-spin 2.4s linear infinite;
+}
+
+@keyframes snow-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* На новогодней заставке снег белый: мятный контур на #b91c1c выглядит
+   грязно, а белый читается как снег и даёт 5.9:1. */
+.bats-burst .snow-fly-icon {
+  color: #ffffff;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
 }
 
 @keyframes bats-fly {

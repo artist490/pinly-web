@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Pinly — рекламные ролики</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px 24px 56px;
+    background: #efe7da;
+    color: #241b14;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  h1 { margin: 0 0 6px; font-size: 30px; letter-spacing: -0.02em; }
+  p.sub { margin: 0 0 28px; color: #6b5b49; font-size: 16px; max-width: 820px; }
+  h2 { font-size: 20px; margin: 40px 0 6px; letter-spacing: -0.01em; }
+  p.hint { margin: 0 0 18px; color: #6b5b49; font-size: 15px; max-width: 820px; }
+  .grid { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+  figure { margin: 0; }
+  video {
+    display: block;
+    background: #000;
+    border-radius: 16px;
+    box-shadow: 0 18px 44px rgba(50, 34, 20, 0.22);
+  }
+  figcaption { margin-top: 12px; font-size: 15px; color: #6b5b49; }
+  figcaption b { color: #241b14; }
+  .wide video { width: 860px; }
+  .narrow video { width: 320px; }
+  .old { opacity: .72; }
+</style>
+</head>
+<body>
+  <h1>Pinly — рекламные ролики</h1>
+  <p class="sub">
+    Версия 4 — премиальная подача: редакционная композиция, живой интерфейс приложения
+    в макете телефона, кинетические карточки, мягкий наезд камеры, ваша музыка и
+    звуковые эффекты CC0. Запись велась с продакшен-сборки (без dev-бейджа).
+  </p>
+
+  <h2>Версия 4 — премиальная подача</h2>
+  <p class="hint">
+    Один живой интерфейс: лента → сохранение в один тап → доски → «Поделиться».
+    Слева кинетические карточки, справа телефон в 3D. 31 с, звук включён.
+  </p>
+  <div class="grid">
+    <figure class="wide">
+      <video src="pinly-ad-premium-master-v4.mp4?v=5" controls autoplay loop playsinline preload="auto"></video>
+      <figcaption><b>Основной</b> · 31 с · 1920×1080 · pinly-ad-premium-master-v4.mp4</figcaption>
+    </figure>
+    <figure class="narrow">
+      <video src="pinly-ad-premium-vertical-v4.mp4?v=5" controls loop playsinline preload="auto"></video>
+      <figcaption><b>Вертикальный</b> · 31 с · 1080×1920</figcaption>
+    </figure>
+    <figure class="narrow">
+      <video src="pinly-ad-premium-square-v4.mp4?v=5" controls loop playsinline preload="auto"></video>
+      <figcaption><b>Квадрат</b> · 31 с · 1080×1080</figcaption>
+    </figure>
+  </div>
+
+  <h2>Версия 3 — с музыкой и звуковыми эффектами</h2>
+  <p class="hint">
+    Динамичный монтаж: наезд с дрейфом камеры, телефон с настоящим интерфейсом,
+    ваша музыка + звуковые эффекты CC0. 30 с.
+  </p>
+  <div class="grid">
+    <figure class="wide">
+      <video src="pinly-ad-master-v3.mp4" controls autoplay muted loop playsinline preload="auto"></video>
+      <figcaption><b>Основной</b> · 30 с · 1920×1080 · pinly-ad-master-v3.mp4</figcaption>
+    </figure>
+    <figure class="narrow">
+      <video src="pinly-ad-vertical-v3.mp4" controls loop muted playsinline preload="auto"></video>
+      <figcaption><b>Вертикальный</b> · 16 с · 1080×1920</figcaption>
+    </figure>
+    <figure class="narrow">
+      <video src="pinly-ad-square-v3.mp4" controls loop muted playsinline preload="auto"></video>
+      <figcaption><b>Квадрат</b> · 16 с · 1080×1080</figcaption>
+    </figure>
+  </div>
+
+  <h2>Версия 2 — с реальным интерфейсом в телефоне</h2>
+  <p class="hint">Тот же монтаж без музыки пользователя и без звуковых эффектов.</p>
+  <div class="grid old">
+    <figure class="wide">
+      <video src="pinly-ad-master-v2.mp4" controls loop muted playsinline preload="auto"></video>
+      <figcaption><b>Основной</b> · 31 с · 1920×1080</figcaption>
+    </figure>
+    <figure class="narrow">
+      <video src="pinly-ad-vertical-v2.mp4" controls loop muted playsinline preload="auto"></video>
+      <figcaption><b>Вертикальный</b> · 16 с · 1080×1920</figcaption>
+    </figure>
+    <figure class="narrow">
+      <video src="pinly-ad-square-v2.mp4" controls loop muted playsinline preload="auto"></video>
+      <figcaption><b>Квадрат</b> · 16 с · 1080×1080</figcaption>
+    </figure>
+  </div>
+
+  <h2>Запись реального интерфейса целиком</h2>
+  <p class="hint">Скринкаст приложения без монтажа: интро → лента → категория → пин → сохранение → доски → финал. 58 с.</p>
+  <div class="grid">
+    <figure class="wide">
+      <video src="pinly-ui-master.mp4" controls loop playsinline preload="auto"></video>
+      <figcaption><b>Скринкаст</b> · 58 с · 1920×1080 · pinly-ui-master.mp4</figcaption>
+    </figure>
+    <figure class="narrow">
+      <video src="pinly-ui-vertical.mp4" controls loop playsinline preload="auto"></video>
+      <figcaption><b>Скринкаст, вертикальный</b> · 59 с · 1080×1920</figcaption>
+    </figure>
+    <figure class="narrow">
+      <video src="pinly-ui-square.mp4" controls loop playsinline preload="auto"></video>
+      <figcaption><b>Скринкаст, квадрат</b> · 72 с · 1080×1080</figcaption>
+    </figure>
+  </div>
+
+  <h2 class="old">Первая версия (анимация, без телефона)</h2>
+  <div class="grid old">
+    <figure class="wide">
+      <video src="pinly-ad-master-30s.mp4" controls loop muted playsinline preload="auto"></video>
+      <figcaption><b>Основной</b> · 30 с · 1920×1080</figcaption>
+    </figure>
+    <figure class="narrow">
+      <video src="pinly-ad-vertical-15s.mp4" controls loop muted playsinline preload="auto"></video>
+      <figcaption><b>Вертикальный</b> · 15 с · 1080×1920</figcaption>
+    </figure>
+    <figure class="narrow">
+      <video src="pinly-ad-square-15s.mp4" controls loop muted playsinline preload="auto"></video>
+      <figcaption><b>Квадрат</b> · 15 с · 1080×1080</figcaption>
+    </figure>
+  </div>
+</body>
+</html>

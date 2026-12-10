@@ -115,6 +115,20 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        // Встраивание пина на чужих сайтах (C1): iframe разрешён всем.
+        // X-Frame-Options не отправляем вовсе — он не умеет «только разрешённым»;
+        // CSP frame-ancestors * заменяет его на этом пути.
+        source: "/embed/:path*",
+        headers: [
+          {
+            key: "Content-Security-Policy",
+            value: `default-src 'self'; img-src 'self' data: blob: https://images.weserv.nl; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-ancestors *`,
+          },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        ],
+      },
+      {
         // Service worker обязан обновляться: браузер проверяет скрипт на
         // каждый заход, и кэш здесь ломал бы обновления бэкенда логики.
         source: "/sw.js",

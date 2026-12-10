@@ -31,6 +31,10 @@ os.environ["PINLY_ALLOW_LOCAL_ADMIN"] = "1"
 # Письма не отправляются: код складывается в память процесса (backend/mail.py),
 # и фикстура register забирает его оттуда. Сеть в тестах не трогаем.
 os.environ["PINLY_MAIL_TRANSPORT"] = "capture"
+# Фоновые задачи (эмбеддинг, авто-модерация) выполняются прямо в запросе, как
+# до появления очереди: тесты асертят эффект сразу после POST, а воркер сделал
+# бы это асинхронно и непредсказуемо поздно.
+os.environ["PINLY_JOBS_INLINE"] = "1"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

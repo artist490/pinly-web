@@ -9,6 +9,9 @@ export type Pin = {
   id: string;
   title: string;
   description: string;
+  // Alt-описание картинки от ИИ (backend: pins.alt). У старых пинов и внешних
+  // источников пусто — клиенты падают на title.
+  alt?: string;
   category: string;
   tags: string[];
   author: string;
@@ -29,6 +32,9 @@ export type Pin = {
   // источников и у всего, что создано до этой функции, — тогда карточка
   // живёт на sourceUrl (см. pinSlides).
   slides?: PinSlide[];
+  // Почему пин показан в ленте («новое на Pinly», «похоже на ваши
+  // сохранения»). Ставит лента при сборке страницы; вне ленты поля нет.
+  reason?: string;
 };
 
 export type PinSlide = {

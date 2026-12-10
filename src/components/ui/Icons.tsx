@@ -258,6 +258,15 @@ export function IconMessage({ size = 20, className }: IconProps) {
   );
 }
 
+// Код: скобки вставки фрагмента кода (кнопка «Встроить»).
+export function IconCode({ size = 20, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="M8.5 7 4 12l4.5 5M15.5 7 20 12l-4.5 5" />
+    </svg>
+  );
+}
+
 export function IconSend({ size = 18, className }: IconProps) {
   return (
     <svg {...base(size, className)}>
@@ -337,6 +346,20 @@ export function IconPause({ size = 16, className }: IconProps) {
     <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden>
       <rect x="6" y="5" width="4.2" height="14" rx="1.4" />
       <rect x="13.8" y="5" width="4.2" height="14" rx="1.4" />
+    </svg>
+  );
+}
+
+// Снежинка: шесть лучей с короткими боковыми ветками. Обводка, а не заливка —
+// в отличие от мыши, снежинка симметрична, и тонкий контур на мелком размере
+// читается лучше силуэта (силуэт слипается в точку).
+export function IconSnowflake({ size = 16, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="M12 2v20M12 12 3.5 7M12 12l8.5-5M12 12 3.5 17M12 12l8.5 5" />
+      <path d="M12 5.5 9.5 3M12 5.5 14.5 3M12 18.5 9.5 21M12 18.5l2.5 2.5" />
+      <path d="M5.4 9.2 4 6M5.4 9.2 2 9.6M18.6 14.8 20 18M18.6 14.8 22 14.4" />
+      <path d="M5.4 14.8 4 18M5.4 14.8 2 14.4M18.6 9.2 20 6M18.6 9.2 22 9.6" />
     </svg>
   );
 }

@@ -7,9 +7,13 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import {
+  apiAdminAppeals,
   apiAdminReports,
+  apiResolveAppeal,
   apiResolveReport,
+  type AdminAppeal,
   type AdminReport,
+  type AppealAction,
   type ResolveAction,
 } from "@/lib/api/moderation";
 import { useUser } from "@/lib/state/session";
@@ -111,6 +115,7 @@ function ReportRow({
 export default function AdminPage() {
   const { user, ready, enabled } = useUser();
   const [reports, setReports] = useState<AdminReport[]>([]);
+  const [appeals, setAppeals] = useState<AdminAppeal[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [denied, setDenied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -126,6 +131,9 @@ export default function AdminPage() {
       })
       .catch(() => setDenied(true))
       .finally(() => setLoaded(true));
+    apiAdminAppeals(controller.signal)
+      .then(setAppeals)
+      .catch(() => {}); // апелляции — второй блок, его сбой не рушит панель
     return () => controller.abort();
   }, [user]);
 
@@ -188,6 +196,81 @@ export default function AdminPage() {
           ))}
         </ul>
       )}
+
+      {/* Апелляции авторов: пин скрыт, автор считает это ошибкой.
+          «Восстановить» возвращает пин и гасит жалобы на нём. */}
+      <h2 className="mt-10 text-lg font-bold">Апелляции</h2>
+      {appeals.length === 0 ? (
+        <p className="mt-4 text-sm text-muted">Апелляций нет.</p>
+      ) : (
+        <ul className="mt-4 space-y-3">
+          {appeals.map((appeal) => (
+            <AppealRow
+              key={appeal.id}
+              appeal={appeal}
+              busy={busy}
+              onResolve={async (id, action) => {
+                if (busy) return;
+                setBusy(true);
+                setError(null);
+                try {
+                  await apiResolveAppeal(id, action);
+                  setAppeals((prev) => prev.filter((a) => a.id !== id));
+                  // восстановленный пин уходит и из очереди жалоб
+                  if (action === "restore") {
+                    setReports((prev) => prev.filter((r) => r.targetId !== appeal.pinId));
+                  }
+                } catch {
+                  setError("Не удалось применить решение — обновите страницу и попробуйте ещё раз.");
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
+          ))}
+        </ul>
+      )}
     </main>
+  );
+}
+
+function AppealRow({
+  appeal,
+  busy,
+  onResolve,
+}: {
+  appeal: AdminAppeal;
+  busy: boolean;
+  onResolve: (id: string, action: AppealAction) => void;
+}) {
+  return (
+    <li className="rounded-2xl bg-surface-card px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Link href={`/pin/${appeal.pinId}`} className="text-sm font-semibold hover:underline">
+          {appeal.pinTitle || appeal.pinId}
+        </Link>
+        <span className="text-xs text-muted">автор: {appeal.author}</span>
+      </div>
+      {appeal.text ? <p className="mt-1 text-sm">{appeal.text}</p> : null}
+      <p className="mt-1 text-xs text-muted">{timeAgo(appeal.createdAt)}</p>
+      <div className="mt-3 flex gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onResolve(appeal.id, "restore")}
+          className="min-h-11 rounded-full bg-accent-strong px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-40"
+        >
+          Восстановить пин
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onResolve(appeal.id, "keep")}
+          className="min-h-11 rounded-full px-4 py-2 text-sm font-semibold hover:bg-surface-hover disabled:opacity-40"
+        >
+          Оставить скрытие
+        </button>
+      </div>
+    </li>
   );
 }

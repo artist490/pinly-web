@@ -114,7 +114,7 @@ export function PinPickerDialog({
                     >
                       <Image
                         src={pinImageUrl(pin)}
-                        alt={pin.title}
+                        alt={pin.alt || pin.title}
                         width={pinImageSize(pin)[0]}
                         height={pinImageSize(pin)[1]}
                         sizes="160px"

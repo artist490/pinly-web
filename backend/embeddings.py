@@ -92,6 +92,50 @@ class VectorStore:
     def remove(self, pin_id: str) -> None:
         self.items = [it for it in self.items if it["pin"].get("id") != pin_id]
 
+    def vector_of(self, pin_id: str) -> list[float] | None:
+        """Вектор пина из индекса. Текстовый и картинный могут быть оба —
+        для «похожих» годится любой."""
+        for it in self.items:
+            if it["pin"].get("id") == pin_id:
+                return it.get("vector")
+        return None
+
+    def top_k(
+        self, vector: list[float], k: int, exclude_id: str | None = None
+    ) -> list[tuple[str, float]]:
+        """k ближайших пинов по косинусу: [(pin_id, score)] по убыванию.
+
+        Полная сортировка не нужна — хватает k лучших, как в Node-версии
+        (src/lib/server/vector-store.ts, partialTopK).
+        """
+        scored: list[tuple[float, str]] = []
+        for it in self.items:
+            pin_id = it["pin"].get("id")
+            if not pin_id or pin_id == exclude_id:
+                continue
+            other = it.get("vector")
+            if not other:
+                continue
+            scored.append((_cosine(vector, other), pin_id))
+        scored.sort(key=lambda pair: -pair[0])
+        # один пин может быть и текстом, и картинкой — оставляем лучшую оценку
+        best: dict[str, float] = {}
+        for score, pin_id in scored:
+            if pin_id not in best or score > best[pin_id]:
+                best[pin_id] = score
+        top = sorted(best.items(), key=lambda kv: -kv[1])[:k]
+        return [(pin_id, score) for pin_id, score in top]
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    """Косинус двух векторов. Нулевой знаменатель — сходства нет (0.0)."""
+    dot = sum(x * y for x, y in zip(a, b))
+    na = sum(x * x for x in a) ** 0.5
+    nb = sum(x * x for x in b) ** 0.5
+    if not na or not nb:
+        return 0.0
+    return dot / (na * nb)
+
 
 store = VectorStore()
 
