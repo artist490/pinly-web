@@ -133,6 +133,26 @@ MIGRATIONS: list[Migration] = [
             "create index if not exists appeals_status_idx on appeals (status, created_at)",
         ),
     ),
+    Migration(
+        "0006-admin-audit",
+        "журнал действий администратора: кто, что и над чем сделал в панели",
+        (
+            # Админка необратимо удаляет аккаунты и пины — без следа нельзя:
+            # по журналу видно, кто и когда применил действие. Строки не
+            # чистятся сами: это след для разбора жалоб, а не метрика.
+            "create table if not exists admin_audit ("
+            "  id          integer primary key autoincrement,"
+            "  actor_id    text not null default '',"
+            "  actor_email text not null default '',"
+            "  action      text not null,"
+            "  target_type text not null default '',"
+            "  target_id   text not null default '',"
+            "  detail      text not null default '',"
+            "  created_at  real not null"
+            ")",
+            "create index if not exists admin_audit_created_idx on admin_audit (created_at desc)",
+        ),
+    ),
 ]
 
 

@@ -40,6 +40,7 @@ from .routers import (
     pins as pins_routes,
 )
 from .routers import moderation, seo, social, tags
+from .routers import admin as admin_routes
 
 log = logging.getLogger("pinly")
 
@@ -255,6 +256,7 @@ def create_app() -> FastAPI:
     app.include_router(devices.router)  # /api/devices* — токены push-устройств
     app.include_router(tags.router)  # /api/tags/* — тренды и страницы тегов
     app.include_router(moderation.router)  # /api/reports, /api/admin/reports*
+    app.include_router(admin_routes.router)  # /api/admin/* — панель владельца
     app.include_router(events.router)  # /api/ev* — события продукта (см. events.py)
     app.include_router(seo.router)  # /api/seo/urls — адреса для sitemap.ts
     app.include_router(feed_routes.router)  # /api/pin/{id} — деталь пина-загрузки для Node-ленты

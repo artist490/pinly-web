@@ -1,276 +1,154 @@
 "use client";
 
-// Панель модерации: очередь жалоб и вердикты. Доступ определяет бэкенд
-// (PINLY_OWNER_EMAIL): не владелец получит 403 уже на запросе, поэтому
-// фронтовский гейт — только экономия клика, а не защита.
+// Обзор админки: счётчики по доменам, лента событий за 14 дней, топ пинов
+// и авторов, свежие регистрации. Очередь модерации — отдельный раздел.
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import {
-  apiAdminAppeals,
-  apiAdminReports,
-  apiResolveAppeal,
-  apiResolveReport,
-  type AdminAppeal,
-  type AdminReport,
-  type AppealAction,
-  type ResolveAction,
-} from "@/lib/api/moderation";
-import { useUser } from "@/lib/state/session";
-import { timeAgo } from "@/lib/time";
-import { SignInGate } from "@/components/ui/SignInGate";
+import { apiAdminOverview, type AdminOverview } from "@/lib/api/admin";
+import { AdminShell } from "@/components/admin/AdminShell";
+import { Badge, EmptyState, ErrorBanner, StatCard, fmtDate, fmtNum } from "@/components/admin/ui";
+import { countLabel } from "@/lib/plural";
 
-const REASON_LABELS: Record<string, string> = {
-  spam: "спам или реклама",
-  copyright: "авторские права",
-  offensive: "неуместный контент",
-};
-
-const TARGET_HREFS: Record<AdminReport["targetType"], (id: string) => string> = {
-  pin: (id) => `/pin/${id}`,
-  board: (id) => `/board/${id}`,
-  user: (id) => `/profile/${id}`,
-};
-
-// Основное действие по типу цели: пин скрываем, живого человека — баним.
-// Для внешнего пина (ov-…) ban_user всё равно не сработает — бэкенд вернёт
-// 404, поэтому для внешних целей остаётся только скрытие/отклонение.
-function primaryAction(report: AdminReport): ResolveAction | null {
-  if (report.targetType === "pin") return "hide_pin";
-  if (report.targetType === "board" || report.targetType === "user") return "ban_user";
-  return null;
-}
-
-const PRIMARY_LABELS: Record<ResolveAction, string> = {
-  hide_pin: "Скрыть пин",
-  ban_user: "Заблокировать аккаунт",
-  dismiss: "Отклонить",
-};
-
-function ReportRow({
-  report,
-  onResolve,
-  busy,
-}: {
-  report: AdminReport;
-  onResolve: (id: string, action: ResolveAction) => void;
-  busy: boolean;
-}) {
-  const href = TARGET_HREFS[report.targetType](report.targetId);
-  const primary = primaryAction(report);
-  const targetLabel =
-    report.targetType === "pin" ? "Пин" : report.targetType === "board" ? "Доска" : "Профиль";
-  return (
-    <li className="flex flex-wrap items-center gap-3 rounded-2xl bg-surface-card px-4 py-3">
-      <div className="min-w-0 flex-1">
-        <p className="text-sm">
-          <span className="font-semibold">{targetLabel}: </span>
-          {report.target.exists ? (
-            <Link href={href} className="hover:text-accent-strong hover:underline">
-              {report.target.title ?? report.targetId}
-            </Link>
-          ) : (
-            <span className="text-muted">{report.targetId} (цель уже удалена)</span>
-          )}
-          {report.autoReview && (
-            <span className="ml-2 rounded-full bg-surface-hover px-2 py-0.5 text-xs font-semibold text-muted">
-              авто
-            </span>
-          )}
-        </p>
-        <p className="mt-0.5 text-xs text-muted">
-          Причина: {REASON_LABELS[report.reason] ?? report.reason} · {timeAgo(report.createdAt)}
-          {report.target.hidden && " · цель уже скрыта или заблокирована"}
-          {report.autoReview &&
-            " · пин скрыт автоматически, «Отклонить» вернёт его в ленту"}
-        </p>
-        {report.autoReview && report.detail && (
-          <p className="mt-0.5 text-xs text-muted">{report.detail}</p>
-        )}
-      </div>
-      <div className="flex shrink-0 gap-2">
-        {primary && report.target.exists && (
-          <button
-            type="button"
-            onClick={() => onResolve(report.id, primary)}
-            disabled={busy}
-            className="min-h-11 rounded-full bg-danger px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-40"
-          >
-            {PRIMARY_LABELS[primary]}
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => onResolve(report.id, "dismiss")}
-          disabled={busy}
-          className="min-h-11 rounded-full px-4 py-2 text-sm font-semibold hover:bg-surface-hover disabled:opacity-40"
-        >
-          Отклонить
-        </button>
-      </div>
-    </li>
-  );
-}
-
-export default function AdminPage() {
-  const { user, ready, enabled } = useUser();
-  const [reports, setReports] = useState<AdminReport[]>([]);
-  const [appeals, setAppeals] = useState<AdminAppeal[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [denied, setDenied] = useState(false);
-  const [busy, setBusy] = useState(false);
+export default function AdminOverviewPage() {
+  const [data, setData] = useState<AdminOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!user) return;
     const controller = new AbortController();
-    apiAdminReports(controller.signal)
-      .then((list) => {
-        setReports(list);
-        setDenied(false);
-      })
-      .catch(() => setDenied(true))
-      .finally(() => setLoaded(true));
-    apiAdminAppeals(controller.signal)
-      .then(setAppeals)
-      .catch(() => {}); // апелляции — второй блок, его сбой не рушит панель
+    apiAdminOverview(controller.signal)
+      .then(setData)
+      .catch(() => setError("Не удалось загрузить обзор — бэкенд недоступен или нет прав владельца."));
     return () => controller.abort();
-  }, [user]);
-
-  if (!ready || !enabled) return null;
-  if (!user)
-    return (
-      <SignInGate
-        title="Модерация"
-        hint="Панель жалоб доступна владельцу сайта после входа."
-      />
-    );
-  if (denied && loaded)
-    return (
-      <main className="mx-auto w-full max-w-shell-text px-4 py-10 text-center">
-        <h1 className="text-2xl font-extrabold">Модерация</h1>
-        <p className="mt-2 text-sm text-muted">
-          Панель доступна только владельцу сайта (email из PINLY_OWNER_EMAIL).
-        </p>
-        <Link href="/" className="mt-4 inline-block text-sm font-semibold text-accent-strong hover:underline">
-          Вернуться в ленту
-        </Link>
-      </main>
-    );
-  if (!loaded) return null;
-
-  const resolve = async (id: string, action: ResolveAction) => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await apiResolveReport(id, action);
-      setReports((prev) => prev.filter((r) => r.id !== id));
-    } catch {
-      setError("Не удалось применить решение — обновите очередь и попробуйте ещё раз.");
-    } finally {
-      setBusy(false);
-    }
-  };
+  }, []);
 
   return (
-    <main className="mx-auto w-full max-w-shell px-4 py-8">
-      <h1 className="text-2xl font-extrabold">Модерация</h1>
-      <p className="mt-1 text-sm text-muted">
-        Открытые жалобы пользователей. Скрытие пина и блокировка аккаунта обратимы:
-        данные остаются в базе.
-      </p>
+    <AdminShell section="overview">
+      <ErrorBanner text={error} />
+      {!data && !error && <p className="text-sm text-muted">Загрузка…</p>}
+      {data && (
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            <StatCard label="Пользователи" value={data.users.total} hint={`+${data.users.new7d} за 7 дней`} />
+            <StatCard label="Пины" value={data.pins.total} hint={`+${data.pins.new7d} за 7 дней`} />
+            <StatCard label="Доски" value={data.boards.total} />
+            <StatCard label="Группы" value={data.groups.total} hint={data.groups.hidden ? `${data.groups.hidden} скрыто` : undefined} />
+            <StatCard label="Комментарии" value={data.comments.total} hint={`+${data.comments.new7d} за 7 дней`} />
+            <StatCard label="Лайки" value={data.likes} />
+            <StatCard label="Сообщения" value={data.messages} hint={`${fmtNum(data.chats)} чатов`} />
+            <StatCard label="События за 7 дней" value={data.events7d} hint={`${fmtNum(data.visitors7d)} уникальных посетителей`} />
+          </div>
 
-      {error && (
-        <p role="alert" className="mt-3 text-sm text-danger">
-          {error}
-        </p>
+          {(data.reportsOpen > 0 || data.appealsOpen > 0 || data.users.blocked > 0 || data.pins.hidden > 0 || data.jobs.failed > 0) && (
+            <div className="mt-6 flex flex-wrap gap-2">
+              {data.reportsOpen > 0 && (
+                <Link href="/admin/moderation" className="inline-flex min-h-11 items-center gap-2 rounded-full bg-danger px-4 text-sm font-semibold text-white hover:opacity-90">
+                  Открытых жалоб: {data.reportsOpen}
+                </Link>
+              )}
+              {data.appealsOpen > 0 && (
+                <Link href="/admin/moderation" className="inline-flex min-h-11 items-center gap-2 rounded-full bg-danger px-4 text-sm font-semibold text-white hover:opacity-90">
+                  Апелляций: {data.appealsOpen}
+                </Link>
+              )}
+              {data.users.blocked > 0 && (
+                <Link href="/admin/users?status=blocked" className="inline-flex min-h-11 items-center gap-2 rounded-full bg-surface-card px-4 text-sm font-semibold hover:bg-surface-hover">
+                  Заблокировано аккаунтов: {data.users.blocked}
+                </Link>
+              )}
+              {data.pins.hidden > 0 && (
+                <Link href="/admin/pins?status=hidden" className="inline-flex min-h-11 items-center gap-2 rounded-full bg-surface-card px-4 text-sm font-semibold hover:bg-surface-hover">
+                  Скрытых пинов: {data.pins.hidden}
+                </Link>
+              )}
+              {data.jobs.failed > 0 && (
+                <Link href="/admin/jobs?status=failed" className="inline-flex min-h-11 items-center gap-2 rounded-full bg-surface-card px-4 text-sm font-semibold hover:bg-surface-hover">
+                  Упавших задач: {data.jobs.failed}
+                </Link>
+              )}
+            </div>
+          )}
+
+          <div className="mt-10 grid gap-8 lg:grid-cols-2">
+            <section aria-label="Активность за 14 дней">
+              <h2 className="text-lg font-bold">Активность за 14 дней</h2>
+              {data.daily.length === 0 ? (
+                <EmptyState text="Событий пока нет." />
+              ) : (
+                <ul className="mt-4 space-y-2">
+                  {data.daily.map((d) => {
+                    const max = Math.max(...data.daily.map((x) => x.visit), 1);
+                    return (
+                      <li key={d.day} className="flex items-center gap-3 text-sm">
+                        <span className="w-24 shrink-0 text-muted">{d.day}</span>
+                        <span className="h-3 rounded-full bg-accent-fill" style={{ width: `${Math.max(2, (d.visit / max) * 100)}%` }} aria-hidden />
+                        <span className="shrink-0">
+                          {countLabel(d.visit, "визит", "визита", "визитов")} · {countLabel(d.pinView, "показ пина", "показа пина", "показов пина")}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
+            <section aria-label="Топ пинов">
+              <h2 className="text-lg font-bold">Топ пинов по лайкам</h2>
+              {data.topPins.length === 0 ? (
+                <EmptyState text="Пинов пока нет." />
+              ) : (
+                <ul className="mt-4 space-y-2">
+                  {data.topPins.map((pin) => (
+                    <li key={pin.id} className="flex items-center gap-3 rounded-2xl bg-surface-card px-4 py-3 text-sm">
+                      <Link href={`/pin/${pin.id}`} className="min-w-0 flex-1 truncate font-semibold hover:text-accent-strong hover:underline">
+                        {pin.title || pin.id}
+                      </Link>
+                      <Badge>{countLabel(pin.likes, "лайк", "лайка", "лайков")}</Badge>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section aria-label="Топ авторов">
+              <h2 className="text-lg font-bold">Топ авторов</h2>
+              {data.topAuthors.length === 0 ? (
+                <EmptyState text="Авторов пока нет." />
+              ) : (
+                <ul className="mt-4 space-y-2">
+                  {data.topAuthors.map((author) => (
+                    <li key={author.id} className="flex items-center gap-3 rounded-2xl bg-surface-card px-4 py-3 text-sm">
+                      <Link href={`/profile/${author.id}`} className="min-w-0 flex-1 truncate font-semibold hover:text-accent-strong hover:underline">
+                        {author.name}
+                      </Link>
+                      <Badge>{countLabel(author.pins, "пин", "пина", "пинов")}</Badge>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section aria-label="Свежие регистрации">
+              <h2 className="text-lg font-bold">Свежие регистрации</h2>
+              {data.recentUsers.length === 0 ? (
+                <EmptyState text="Пользователей пока нет." />
+              ) : (
+                <ul className="mt-4 space-y-2">
+                  {data.recentUsers.map((u) => (
+                    <li key={u.id} className="flex flex-wrap items-center gap-3 rounded-2xl bg-surface-card px-4 py-3 text-sm">
+                      <Link href={`/admin/users/${u.id}`} className="min-w-0 flex-1 truncate font-semibold hover:text-accent-strong hover:underline">
+                        {u.name}
+                      </Link>
+                      <span className="truncate text-muted">{u.email}</span>
+                      <span className="text-xs text-muted">{fmtDate(u.createdAt)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        </>
       )}
-
-      {reports.length === 0 ? (
-        <p className="mt-8 text-sm text-muted">Открытых жалоб нет — очередь пуста.</p>
-      ) : (
-        <ul className="mt-6 space-y-3">
-          {reports.map((report) => (
-            <ReportRow key={report.id} report={report} onResolve={resolve} busy={busy} />
-          ))}
-        </ul>
-      )}
-
-      {/* Апелляции авторов: пин скрыт, автор считает это ошибкой.
-          «Восстановить» возвращает пин и гасит жалобы на нём. */}
-      <h2 className="mt-10 text-lg font-bold">Апелляции</h2>
-      {appeals.length === 0 ? (
-        <p className="mt-4 text-sm text-muted">Апелляций нет.</p>
-      ) : (
-        <ul className="mt-4 space-y-3">
-          {appeals.map((appeal) => (
-            <AppealRow
-              key={appeal.id}
-              appeal={appeal}
-              busy={busy}
-              onResolve={async (id, action) => {
-                if (busy) return;
-                setBusy(true);
-                setError(null);
-                try {
-                  await apiResolveAppeal(id, action);
-                  setAppeals((prev) => prev.filter((a) => a.id !== id));
-                  // восстановленный пин уходит и из очереди жалоб
-                  if (action === "restore") {
-                    setReports((prev) => prev.filter((r) => r.targetId !== appeal.pinId));
-                  }
-                } catch {
-                  setError("Не удалось применить решение — обновите страницу и попробуйте ещё раз.");
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            />
-          ))}
-        </ul>
-      )}
-    </main>
-  );
-}
-
-function AppealRow({
-  appeal,
-  busy,
-  onResolve,
-}: {
-  appeal: AdminAppeal;
-  busy: boolean;
-  onResolve: (id: string, action: AppealAction) => void;
-}) {
-  return (
-    <li className="rounded-2xl bg-surface-card px-4 py-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Link href={`/pin/${appeal.pinId}`} className="text-sm font-semibold hover:underline">
-          {appeal.pinTitle || appeal.pinId}
-        </Link>
-        <span className="text-xs text-muted">автор: {appeal.author}</span>
-      </div>
-      {appeal.text ? <p className="mt-1 text-sm">{appeal.text}</p> : null}
-      <p className="mt-1 text-xs text-muted">{timeAgo(appeal.createdAt)}</p>
-      <div className="mt-3 flex gap-2">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => onResolve(appeal.id, "restore")}
-          className="min-h-11 rounded-full bg-accent-strong px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-40"
-        >
-          Восстановить пин
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => onResolve(appeal.id, "keep")}
-          className="min-h-11 rounded-full px-4 py-2 text-sm font-semibold hover:bg-surface-hover disabled:opacity-40"
-        >
-          Оставить скрытие
-        </button>
-      </div>
-    </li>
+    </AdminShell>
   );
 }

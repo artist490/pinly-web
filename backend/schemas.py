@@ -136,6 +136,28 @@ class ResolveBody(BaseModel):
     action: str
 
 
+# Действия админки (backend/admin.py): одно поле action, допустимые значения
+# проверяет сервис — у каждого свой HTTP-код ошибки, как у модерации.
+class AdminUserActionBody(BaseModel):
+    action: str  # block | unblock | verify | unverify | delete
+
+
+class AdminPinActionBody(BaseModel):
+    action: str  # hide | unhide | delete
+
+
+class AdminGroupActionBody(BaseModel):
+    action: str  # hide | unhide | delete
+
+
+class AdminCommentActionBody(BaseModel):
+    action: str = "delete"
+
+
+class AdminJobActionBody(BaseModel):
+    action: str  # retry | cancel | delete
+
+
 class GroupCreateBody(BaseModel):
     title: str
     description: str = ""
