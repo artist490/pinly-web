@@ -227,15 +227,28 @@ def test_owner_rights_require_verified_email(client, monkeypatch):
     client.cookies.clear()
 
 
-def test_registration_fails_closed_when_mail_is_not_configured(client, monkeypatch):
+def test_registration_skips_verification_when_brevo_key_is_missing(client, monkeypatch):
+    # Ключ почтового сервиса не задан: код некому отправить, поэтому
+    # подтверждение пропускается даже в production — регистрация сразу
+    # выдаёт сессию, а не отвечает 503.
     monkeypatch.setenv("PINLY_ENV", "production")
     monkeypatch.delenv("PINLY_BREVO_API_KEY", raising=False)
     monkeypatch.delenv("PINLY_MAIL_FROM", raising=False)
+    monkeypatch.delenv("PINLY_MAIL_TRANSPORT", raising=False)
     email = _email()
     response = _register(client, email)
-    assert response.status_code == 503
-    assert response.json()["detail"] == "email_unavailable"
-    assert accounts.user_by_email(email) is None
+    assert response.status_code == 200, response.text
+    assert response.json()["verificationRequired"] is False
+    assert response.json()["user"]["email"] == email
+    assert "pinly_session" in response.cookies
+    assert client.get("/api/auth/me").status_code == 200
+    row = accounts.user_by_email(email)
+    assert row is not None and row["email_verified"]
+    client.cookies.clear()
+    # вход по паролю тоже не требует кода
+    login = client.post("/api/auth/login", json={"email": email, "password": "secret12345"})
+    assert login.status_code == 200, login.text
+    client.cookies.clear()
 
 
 def test_dev_code_endpoint_is_closed_outside_dev_transport(client):

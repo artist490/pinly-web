@@ -59,17 +59,15 @@ def auth_register(
     """
     ratelimit.rate_limit(request, "auth")
     verify = accounts.email_verification_required()
-    if verify and not mail.available():
-        # не создаём аккаунт, который заведомо нечем подтвердить
-        raise HTTPException(503, "email_unavailable")
     row = accounts.register(
         body.email, body.password, body.display_name, body.consent, request.headers.get("user-agent")
     )
     if verify:
         _send_code(background, row["email"], verification.issue(row))
         return {"verificationRequired": True, "email": row["email"]}
-    # PINLY_EMAIL_VERIFICATION=0: адрес считается подтверждённым сразу,
-    # сессию выдаём здесь же — вводить код нечего.
+    # Подтверждение отключено (PINLY_EMAIL_VERIFICATION=0 или не задан ключ
+    # Brevo): адрес считается подтверждённым сразу, сессию выдаём здесь же —
+    # вводить код нечего.
     token = session.set_session_cookie(
         request, response, row["id"], row["email"], row["session_version"]
     )

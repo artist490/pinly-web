@@ -133,9 +133,18 @@ def email_verification_required() -> bool:
     """Нужен ли код из письма при регистрации и входе.
 
     PINLY_EMAIL_VERIFICATION=0 отключает его — для стенда без настроенной
-    почты. Как и остальные локальные обходы, флаг не действует в production:
-    там чужой адрес нельзя занять без доступа к почте.
+    почты. Как и остальные локальные обходы, флаг не действует в production.
+
+    Но если ключ почтового сервиса (Brevo) не задан, подтверждение
+    пропускается и в production: код некому отправить, и требовать его
+    бессмысленно — регистрация сразу выдаёт сессию, а адрес считается
+    подтверждённым. Явные локальные транспорты (log/dev/capture) ключом
+    не считаются: стенд и тесты продолжают ходить по коду.
     """
+    from . import mail
+
+    if not mail.configured():
+        return False
     if os.environ.get("PINLY_ENV", "").strip().lower() == "production":
         return True
     return os.environ.get("PINLY_EMAIL_VERIFICATION", "1").strip() != "0"
