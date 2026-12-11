@@ -56,6 +56,12 @@ export default function SignupPage() {
         displayName: displayName.trim(),
         consent,
       });
+      // Подтверждение почты отключено на сервере: сессия уже выдана —
+      // шага с кодом нет, сразу идём дальше как после ввода кода.
+      if (!result.verificationRequired) {
+        await complete();
+        return;
+      }
       stop();
       setPendingEmail(result.email);
     } catch (err) {

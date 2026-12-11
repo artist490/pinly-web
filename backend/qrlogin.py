@@ -51,16 +51,29 @@ def origin_allowed(origin: str) -> bool:
     не allowlist, а экран подтверждения, где человек видит настоящий адрес.
     Задан — принимаем только его: страница на постороннем домене не сможет
     даже получить валидный QR со своим адресом.
+
+    Исключение — тот же сайт по адресу в локальной сети: когда задан localhost,
+    public_base_url и так зашивает в QR сетевой IP этой машины, и страница,
+    открытая сразу по нему, — это тот же сайт на стенде, а не посторонний.
     """
     allowed = (os.environ.get("PINLY_PUBLIC_URL") or os.environ.get("NEXT_PUBLIC_SITE_URL") or "").strip().rstrip("/")
     if not allowed:
         return True
     try:
-        allowed_host = urlsplit(allowed).netloc.lower()
+        allowed_url = urlsplit(allowed)
+        allowed_host = allowed_url.netloc.lower()
         got_host = urlsplit(origin.strip()).netloc.lower()
     except ValueError:
         return False
-    return bool(got_host) and got_host == allowed_host
+    if not got_host:
+        return False
+    if got_host == allowed_host:
+        return True
+    ip = lan_ip() if allowed_url.hostname in LOCAL_NAMES else None
+    if not ip:
+        return False
+    lan_host = f"{ip}:{allowed_url.port}" if allowed_url.port else ip
+    return got_host == lan_host
 
 
 def start(base_url: str, user_agent: str = "", ip: str = "") -> dict:

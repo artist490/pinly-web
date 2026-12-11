@@ -49,21 +49,36 @@ def _send_code(background: BackgroundTasks, email: str, code: str | None) -> Non
 
 
 @router.post("/api/auth/register")
-def auth_register(body: RegisterBody, request: Request, background: BackgroundTasks) -> dict:
+def auth_register(
+    body: RegisterBody, request: Request, response: Response, background: BackgroundTasks
+) -> dict:
     """Аккаунт без сессии: сначала код на почту, затем /verify-email.
 
     Сессию здесь не выдаём намеренно: иначе чужой адрес можно занять, не
     имея к нему доступа, и получить права владельца по PINLY_OWNER_EMAIL.
     """
     ratelimit.rate_limit(request, "auth")
-    if not mail.available():
+    verify = accounts.email_verification_required()
+    if verify and not mail.available():
         # не создаём аккаунт, который заведомо нечем подтвердить
         raise HTTPException(503, "email_unavailable")
     row = accounts.register(
         body.email, body.password, body.display_name, body.consent, request.headers.get("user-agent")
     )
-    _send_code(background, row["email"], verification.issue(row))
-    return {"verificationRequired": True, "email": row["email"]}
+    if verify:
+        _send_code(background, row["email"], verification.issue(row))
+        return {"verificationRequired": True, "email": row["email"]}
+    # PINLY_EMAIL_VERIFICATION=0: адрес считается подтверждённым сразу,
+    # сессию выдаём здесь же — вводить код нечего.
+    token = session.set_session_cookie(
+        request, response, row["id"], row["email"], row["session_version"]
+    )
+    return {
+        "verificationRequired": False,
+        "email": row["email"],
+        "user": accounts.user_json(row),
+        "token": token,
+    }
 
 
 @router.post("/api/auth/verify-email")
@@ -131,6 +146,10 @@ def auth_login(
     # общий бакет превращал перебор в блокировку входа для всех сразу
     ratelimit.rate_limit_key(f"auth-email:{body.email.strip().lower()}", 20, 300.0)
     row = accounts.login(body.email, body.password)
+    if not accounts.email_verification_required():
+        # проверка отключена: аккаунт, оставшийся неподтверждённым раньше, доверием пользуется сразу
+        accounts.mark_verified(row["id"])
+        row = accounts.user_by_id(row["id"]) or row
     if not row["email_verified"]:
         # Пароль верный, но почта не подтверждена: шлём код и просим его
         # ввести, сессию не выдаём. Именно возвращаем 403, а не raise:

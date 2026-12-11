@@ -1,4 +1,14 @@
+import os from "node:os";
 import type { NextConfig } from "next";
+
+// IPv4-адреса этой машины в локальной сети. Dev-сервер отдаёт HMR и служебные
+// скрипты только перечисленным origin'ам, а адрес выдаёт DHCP и он меняется:
+// хардкод одного IP ломал гидратацию после каждого переезда на другую сеть.
+const lanOrigins = Object.values(os.networkInterfaces())
+  .flat()
+  .filter((info): info is os.NetworkInterfaceInfo => Boolean(info))
+  .filter((info) => !info.internal && info.family === "IPv4")
+  .map((info) => info.address);
 
 // canonical, og:url и sitemap строятся из NEXT_PUBLIC_SITE_URL; при пустом
 // значении site.ts подставляет localhost:3000. Сайт при этом собирается и
@@ -110,7 +120,7 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   // Dev-ресурсы (HMR, служебные скрипты) по умолчанию отдаются только localhost;
   // без этого страница с телефона по LAN-адресу не гидратируется.
-  allowedDevOrigins: ["192.168.0.162"],
+  allowedDevOrigins: ["192.168.0.162", ...lanOrigins],
   partialPrefetching: true,
   async headers() {
     return [

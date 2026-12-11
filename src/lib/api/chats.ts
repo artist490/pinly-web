@@ -1,7 +1,8 @@
 // Личные сообщения: чаты один на один, текст и пины-карточки (backend/chats.py).
 // Обновление — опросом на клиенте: открытый чат спрашивает ?after=,
-// шапка — счётчик раз в минуту.
+// шапка — счётчик каждые 15 секунд и сразу после отметки прочитанным.
 
+import { announce } from "@/lib/live";
 import type { Pin } from "@/lib/pin";
 import { queryString, requestJson } from "@/lib/api/http";
 
@@ -85,6 +86,8 @@ export async function apiSendChatMessage(
 
 export async function apiChatRead(chatId: string): Promise<void> {
   await requestJson(`/api/chats/${chatId}/read`, { method: "POST" });
+  // конверт в шапке и список чатов в других вкладках обновляются сразу
+  announce("chats");
 }
 
 export async function apiChatsUnread(signal?: AbortSignal): Promise<number> {

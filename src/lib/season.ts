@@ -24,6 +24,12 @@ const ON_KEY = "pinly:season:on";
  */
 export const SEASON_CHANGED_EVENT = "pinly:season:changed";
 
+/**
+ * Как часто открытая страница перепроверяет окно сезона: снег и карточка
+ * настроек должны появиться 1 декабря и исчезнуть 12 января сами.
+ */
+export const SEASON_CHECK_MS = 60_000;
+
 /** Месяц (1–12) и день, когда сезон включается и когда заканчивается. */
 const START = { month: 12, day: 1 };
 const END = { month: 1, day: 12 };

@@ -3,6 +3,7 @@
 // Список и счётчик отдаёт бэкенд строго по своей сессии.
 
 import { requestJson } from "@/lib/api/http";
+import { announce } from "@/lib/live";
 
 export type NotificationType =
   | "like"
@@ -38,6 +39,8 @@ export async function apiNotificationsCount(signal?: AbortSignal): Promise<numbe
 
 export async function apiNotificationsReadAll(): Promise<void> {
   await requestJson("/api/notifications/read-all", { method: "POST" });
+  // колокольчик в шапке и в других вкладках гаснет сразу
+  announce("notifications");
 }
 
 /** Типы уведомлений, которыми управляет /settings. */

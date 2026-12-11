@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
+// Пароль тестовых аккаунтов — фикстура, а не секрет; одна константа,
+// чтобы строка не дублировалась в дюжине мест.
+const TEST_PASSWORD = "secret12345";
+
 // Три сценария, которые дороже всего ломать: лента, новый аккаунт с
 // секретной доской и комментарий под пином. Всё — через интерфейс, как
 // это делает человек; бэкенд при этом настоящий.
@@ -161,7 +165,7 @@ test("регистрация, секретная доска и коммента�
   await open(page, "/signup");
   await page.getByLabel("Имя", { exact: true }).fill("Тестовый Смоук");
   await page.getByLabel("Email", { exact: true }).fill(`smoke${stamp}@example.test`);
-  await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
+  await page.getByLabel("Пароль", { exact: true }).fill(TEST_PASSWORD);
   await page.getByRole("checkbox").check();
   await signUpAndConfirm(page);
   await expect(page).toHaveURL("/boards?welcome=1");
@@ -211,7 +215,7 @@ test("доска, созданная во время загрузки списк
   await open(page, "/signup");
   await page.getByLabel("Имя", { exact: true }).fill("Гонка Смоук");
   await page.getByLabel("Email", { exact: true }).fill(`race${stamp}@example.test`);
-  await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
+  await page.getByLabel("Пароль", { exact: true }).fill(TEST_PASSWORD);
   await page.getByRole("checkbox").check();
   await signUpAndConfirm(page);
   await expect(page).toHaveURL("/boards?welcome=1");
@@ -309,7 +313,7 @@ test("доска отдаёт превью для мессенджера и кн
   await open(page, "/signup");
   await page.getByLabel("Имя", { exact: true }).fill("Мастер Смоук");
   await page.getByLabel("Email", { exact: true }).fill(`share${stamp}@example.test`);
-  await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
+  await page.getByLabel("Пароль", { exact: true }).fill(TEST_PASSWORD);
   await page.getByRole("checkbox").check();
   await signUpAndConfirm(page);
   // пока сессия не поднята, доски уходят в localStorage
@@ -397,7 +401,7 @@ test("профиль мастера приезжает витриной, а не
   await open(page, "/signup");
   await page.getByLabel("Имя", { exact: true }).fill(name);
   await page.getByLabel("Email", { exact: true }).fill(`profile${stamp}@example.test`);
-  await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
+  await page.getByLabel("Пароль", { exact: true }).fill(TEST_PASSWORD);
   await page.getByRole("checkbox").check();
   await signUpAndConfirm(page);
   await expect(page).toHaveURL("/boards?welcome=1");
@@ -445,7 +449,7 @@ test("браузер считает визит и приход на доску �
   await open(page, "/signup");
   await page.getByLabel("Имя", { exact: true }).fill("Счётчик Смоук");
   await page.getByLabel("Email", { exact: true }).fill(`track${stamp}@example.test`);
-  await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
+  await page.getByLabel("Пароль", { exact: true }).fill(TEST_PASSWORD);
   await page.getByRole("checkbox").check();
   await signUpAndConfirm(page);
   await expect(page).toHaveURL("/boards?welcome=1");
@@ -523,7 +527,7 @@ test("мастер видит цифры своей доски", async ({ page, 
   await open(page, "/signup");
   await page.getByLabel("Имя", { exact: true }).fill("Мастер Цифр");
   await page.getByLabel("Email", { exact: true }).fill(`stats${stamp}@example.test`);
-  await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
+  await page.getByLabel("Пароль", { exact: true }).fill(TEST_PASSWORD);
   await page.getByRole("checkbox").check();
   await signUpAndConfirm(page);
   await expect(page).toHaveURL("/boards?welcome=1");
@@ -566,7 +570,7 @@ test("заголовок пина не разрывает блок структ�
   await open(page, "/signup");
   await page.getByLabel("Имя", { exact: true }).fill("Тихон Эксплоит");
   await page.getByLabel("Email", { exact: true }).fill(`xss${Date.now()}@example.test`);
-  await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
+  await page.getByLabel("Пароль", { exact: true }).fill(TEST_PASSWORD);
   await page.getByRole("checkbox").check();
   await signUpAndConfirm(page);
   await expect(page).toHaveURL("/boards?welcome=1");
@@ -656,7 +660,7 @@ test("после регистрации видно, что делать со с�
   await open(page, "/signup");
   await page.getByLabel("Имя", { exact: true }).fill("Новый Мастер");
   await page.getByLabel("Email", { exact: true }).fill(`welcome${stamp}@example.test`);
-  await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
+  await page.getByLabel("Пароль", { exact: true }).fill(TEST_PASSWORD);
   await page.getByRole("checkbox").check();
   await signUpAndConfirm(page);
 
@@ -716,7 +720,7 @@ test("жалоба с чужой страницы доходит до сводк
   await open(page, "/signup");
   await page.getByLabel("Имя", { exact: true }).fill("Владелец Смоук");
   await page.getByLabel("Email", { exact: true }).fill(`owner${stamp}@example.test`);
-  await page.getByLabel("Пароль", { exact: true }).fill("secret12345");
+  await page.getByLabel("Пароль", { exact: true }).fill(TEST_PASSWORD);
   await page.getByRole("checkbox").check();
   await signUpAndConfirm(page);
   await expect(page).toHaveURL("/boards?welcome=1");
@@ -834,7 +838,7 @@ test("пин с видео и слайдами листается и не лом
   // браузера.
   const email = `slides-${stamp}@example.test`;
   const registered = await page.request.post("/api/auth/register", {
-    data: { email, password: "secret12345", consent: true, display_name: "Мастер слайдов" },
+    data: { email, password: TEST_PASSWORD, consent: true, display_name: "Мастер слайдов" },
   });
   expect(registered.ok()).toBe(true);
   const verified = await page.request.post("/api/auth/verify-email", {
@@ -974,7 +978,7 @@ test("запрос сброса пароля не раскрывает, есть
 test("удаление аккаунта требует пароль и не срабатывает без него", async ({ page }) => {
   const email = `delete-${stamp}@example.test`;
   const registered = await page.request.post("/api/auth/register", {
-    data: { email, password: "secret12345", consent: true, display_name: "Удаляемый" },
+    data: { email, password: TEST_PASSWORD, consent: true, display_name: "Удаляемый" },
   });
   expect(registered.ok()).toBe(true);
   // регистрация больше не выдаёт сессию: пользователь появляется в ответе
@@ -996,7 +1000,7 @@ test("удаление аккаунта требует пароль и не ср
   // аккаунт на месте: угнанная кука не может стереть данные без пароля
   expect((await page.request.get("/api/auth/me")).status()).toBe(200);
 
-  await dialog.locator('input[type="password"]').fill("secret12345");
+  await dialog.locator('input[type="password"]').fill(TEST_PASSWORD);
   await dialog.getByRole("button", { name: "Удалить аккаунт" }).click();
   await expect(page).toHaveURL("/");
   expect((await page.request.get("/api/auth/me")).status()).toBe(401);

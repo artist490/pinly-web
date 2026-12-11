@@ -16,6 +16,7 @@ import { Section } from "@/components/settings/Section";
 import { IconSnowflake } from "@/components/ui/Icons";
 import {
   SEASON_CHANGED_EVENT,
+  SEASON_CHECK_MS,
   SEASON_OFF_KEY,
   inSeasonWindow,
   seasonMuted,
@@ -32,32 +33,46 @@ export function SnowSettings() {
   // Снег выключен на уровне ОС: анимация скрыта в CSS (см. .snowfall в
   // globals.css), и переключатель, который «включает» невидимый снег, врёт.
   const [reduced, setReduced] = useState(false);
+  // Окно сезона — состояние, а не проверка в рендере: карточка должна
+  // появиться 1 декабря и исчезнуть 12 января на открытой странице.
+  const [inWindow, setInWindow] = useState(false);
 
   useEffect(() => {
+    const motion = window.matchMedia(REDUCED_MOTION);
+    const readMotion = () => setReduced(motion.matches);
     // Отдельным кадром: setState синхронно в эффекте даёт лишний каскадный
     // рендер (и запрещён линтером проекта).
     const id = window.setTimeout(() => {
       setMounted(true);
-      setEnabled(!seasonMuted());
-      setReduced(window.matchMedia(REDUCED_MOTION).matches);
+      sync();
+      readMotion();
     }, 0);
 
-    const sync = () => setEnabled(!seasonMuted());
+    function sync() {
+      setEnabled(!seasonMuted());
+      setInWindow(inSeasonWindow());
+    }
+    // Начало и конец сезона — по минутной проверке, без перезагрузки.
+    const tick = window.setInterval(sync, SEASON_CHECK_MS);
     // Другая вкладка выключила снег — подхватываем без перезагрузки.
     const onStorage = (e: StorageEvent) => {
       if (e.key === SEASON_OFF_KEY) sync();
     };
+    // Настройка «уменьшить движение» меняется в ОС при открытой вкладке.
+    motion.addEventListener("change", readMotion);
     window.addEventListener("storage", onStorage);
     window.addEventListener(SEASON_CHANGED_EVENT, sync);
     return () => {
       window.clearTimeout(id);
+      window.clearInterval(tick);
+      motion.removeEventListener("change", readMotion);
       window.removeEventListener("storage", onStorage);
       window.removeEventListener(SEASON_CHANGED_EVENT, sync);
     };
   }, []);
 
   // Вне сезонного окна настраивать нечего.
-  if (!mounted || !inSeasonWindow()) return null;
+  if (!mounted || !inWindow) return null;
 
   return (
     <Section

@@ -2,17 +2,18 @@
 
 // Опрос счётчика непрочитанного для шапки: у колокольчика уведомлений и у
 // конверта сообщений механика одна, разные только эндпоинты.
-// Счётчик обновляется раз в 45 секунд и при смене страницы — непрочитанных
-// всегда видно ровно столько, сколько их есть, но без отдельного запроса на
-// каждый переход.
+// Счётчик обновляется раз в 15 секунд, при смене страницы и сразу после
+// announce() — когда чат прочитан или уведомления открыты, плачка исчезает
+// не на следующем опросе, а в тот же момент.
 
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { apiChatsUnread } from "@/lib/api/chats";
 import { apiNotificationsCount } from "@/lib/api/notifications";
+import { onLive } from "@/lib/live";
 import { useUser } from "@/lib/state/session";
 
-const POLL_MS = 45_000;
+const POLL_MS = 15_000;
 
 // Эндпоинты выбираются по ключу из модульной таблицы, а не приходят
 // параметром-функцией: параметр менялся бы по ссылке на каждом рендере и
@@ -31,10 +32,12 @@ export function useUnreadCount(endpoint: keyof typeof ENDPOINTS) {
     if (!ready || !enabled || !user) return;
     let alive = true;
 
-    const load = () => {
-      // Скрытая вкладка не опрашивает сервер: человек не смотрит на счётчик,
-      // а запросы продолжают идти. При возврате на вкладку — сразу обновляем.
-      if (document.hidden) return;
+    // Загрузка идёт всегда, кроме регулярных опросов скрытой вкладки
+    // (ifVisible): человек не смотрит на счётчик, а запросы продолжали бы
+    // идти. Первая загрузка и обновление по событию — независимо от
+    // видимости: шапка не должна показывать устаревшее число.
+    const load = ({ ifVisible = false }: { ifVisible?: boolean } = {}) => {
+      if (ifVisible && document.hidden) return;
       ENDPOINTS[endpoint]()
         .then((n) => {
           if (alive) setUnread(n);
@@ -43,7 +46,7 @@ export function useUnreadCount(endpoint: keyof typeof ENDPOINTS) {
     };
 
     load();
-    const timer = setInterval(load, POLL_MS);
+    const timer = setInterval(() => load({ ifVisible: true }), POLL_MS);
 
     // Возврат на вкладку и смена страницы: счётчик должен быть свежим, но
     // интервал при этом не перезапускается.
@@ -51,10 +54,14 @@ export function useUnreadCount(endpoint: keyof typeof ENDPOINTS) {
       if (!document.hidden) load();
     };
     document.addEventListener("visibilitychange", onVisible);
+    // Данные изменились здесь или в другой вкладке (прочитан чат, открыты
+    // уведомления) — не ждём тика, перечитываем сразу.
+    const offLive = onLive(endpoint, () => load());
 
     return () => {
       alive = false;
       clearInterval(timer);
+      offLive();
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [ready, enabled, user, endpoint]);

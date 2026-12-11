@@ -88,12 +88,13 @@ def register(
     now = time.time()
     password_hash = hash_password(password)
     name = display_name.strip()[:60]
+    verified = 0 if email_verification_required() else 1
     try:
         with connection() as conn:
             existing = conn.execute(
                 "select id, email_verified from users where email = ?", (address,)
             ).fetchone()
-            if existing is not None and existing["email_verified"]:
+            if existing is not None and (existing["email_verified"] or verified):
                 raise HTTPException(409, "email_taken")
             if existing is not None:
                 # Неподтверждённый аккаунт — ещё не аккаунт: адрес мог занять
@@ -107,17 +108,17 @@ def register(
                     (user_id,),
                 )
                 conn.execute(
-                    "update users set password_hash = ?, display_name = ?, email_verified = 0"
+                    "update users set password_hash = ?, display_name = ?, email_verified = ?"
                     " where id = ?",
-                    (password_hash, name, user_id),
+                    (password_hash, name, verified, user_id),
                 )
             else:
                 conn.execute(
                     # email_verified=0: сессию выдаст только подтверждение кода
                     # (routers/auth.py), иначе чужой адрес можно занять без доступа к нему
                     "insert into users (id, email, password_hash, display_name, email_verified, created_at)"
-                    " values (?, ?, ?, ?, 0, ?)",
-                    (user_id, address, password_hash, name, now),
+                    " values (?, ?, ?, ?, ?, ?)",
+                    (user_id, address, password_hash, name, verified, now),
                 )
             conn.execute(
                 "insert into consent_log (user_id, email, kind, doc_version, user_agent, created_at) values (?, ?, ?, ?, ?, ?)",
@@ -126,6 +127,24 @@ def register(
     except sqlite3.IntegrityError:
         raise HTTPException(409, "email_taken")
     return user_by_id(user_id)  # type: ignore[return-value]
+
+
+def email_verification_required() -> bool:
+    """Нужен ли код из письма при регистрации и входе.
+
+    PINLY_EMAIL_VERIFICATION=0 отключает его — для стенда без настроенной
+    почты. Как и остальные локальные обходы, флаг не действует в production:
+    там чужой адрес нельзя занять без доступа к почте.
+    """
+    if os.environ.get("PINLY_ENV", "").strip().lower() == "production":
+        return True
+    return os.environ.get("PINLY_EMAIL_VERIFICATION", "1").strip() != "0"
+
+
+def mark_verified(user_id: str) -> None:
+    """Считать адрес подтверждённым (без письма)."""
+    with connection() as conn:
+        conn.execute("update users set email_verified = 1 where id = ?", (user_id,))
 
 
 def login(email: str, password: str) -> sqlite3.Row:

@@ -2,11 +2,12 @@
 
 // Личные уведомления: лайки, сохранения в доску, подписки, комментарии.
 // Индивидуальные по построению — список отдаёт бэкенд строго по сессии.
-// Открытие страницы помечает всё прочитанным, колокольчик в шапке
-// подхватит ноль на ближайшем опросе.
+// Открытие страницы помечает всё прочитанным, а колокольчик в шапке гаснет
+// сразу (announce). Список обновляется сам: пока страница открыта, новые
+// события приходят опросом, без перезагрузки.
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiNotifications, apiNotificationsReadAll, type NotificationItem, type NotificationType } from "@/lib/api/notifications";
 import { useUser } from "@/lib/state/session";
 import { timeAgo } from "@/lib/time";
@@ -28,6 +29,9 @@ const ACTION: Record<NotificationType, string> = {
   group_pin: "добавил пин в вашу группу",
   group_poster: "дал вам право публиковать в группе",
 };
+
+// Как часто перечитывается список; шаг того же порядка, что у сообщений.
+const POLL_MS = 15_000;
 
 function TypeIcon({ type }: { type: NotificationType }) {
   const cls = "grid h-9 w-9 shrink-0 place-items-center rounded-full";
@@ -96,7 +100,7 @@ function TypeIcon({ type }: { type: NotificationType }) {
   }
 }
 
-function Row({ item }: { item: NotificationItem }) {
+function Row({ item, unread }: { item: NotificationItem; unread: boolean }) {
   const href = item.pin
     ? `/pin/${item.pin.id}`
     : `/profile/${item.actor.id}`;
@@ -106,7 +110,7 @@ function Row({ item }: { item: NotificationItem }) {
       <Link
         href={href}
         className={`flex items-start gap-3 rounded-2xl p-3 ring-1 ring-border-soft transition-colors hover:bg-surface-hover ${
-          item.read ? "bg-background" : "bg-surface"
+          unread ? "bg-surface" : "bg-background"
         }`}
       >
         <TypeIcon type={item.type} />
@@ -128,7 +132,7 @@ function Row({ item }: { item: NotificationItem }) {
           )}
           <p className="mt-1 text-xs text-muted">{timeAgo(item.createdAt)}</p>
         </div>
-        {!item.read && (
+        {unread && (
           <span
             aria-label="непрочитано"
             className="mt-2 h-2 w-2 shrink-0 rounded-full bg-accent-strong"
@@ -143,23 +147,54 @@ export default function NotificationsPage() {
   const { user, ready, enabled } = useUser();
   const [items, setItems] = useState<NotificationItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Непрочитанные помечаются точкой. Страница открыта — сервер сразу считает
+  // всё прочитанным, поэтому точка живёт на клиенте: у события, пришедшего с
+  // read=false, она остаётся, пока человек не уйдёт со страницы, а не
+  // исчезает через один опрос.
+  const [unreadIds, setUnreadIds] = useState<ReadonlySet<string>>(new Set());
+  // Успешного ответа ещё не было: пока он не пришёл, сбой — это ошибка на
+  // экране. Ref, а не состояние: эффект не должен перезапускаться из-за него
+  // и повторять первый запрос.
+  const answered = useRef(false);
 
   useEffect(() => {
-    if (!ready || !enabled || !user) return;
-    let alive = true;
+  if (!ready || !enabled || !user) return;
+  let alive = true;
+  // Список живой: пока страница открыта, новые оценки и подписки
+  // приходят сами. Фоновая вкладка опросы пропускает — при возврате догоняем.
+  // Первая загрузка идёт всегда: страница, открытая в фоновой вкладке, не
+  // должна встречать человека пустотой.
+  const load = (poll = false) => {
+    if (poll && document.hidden) return;
     apiNotifications()
       .then(async (data) => {
         if (!alive) return;
         setItems(data.items);
-        if (data.unread > 0) await apiNotificationsReadAll().catch(() => undefined);
+        answered.current = true;
+        setError(null);
+        const fresh = data.items.filter((item) => !item.read).map((item) => item.id);
+        if (fresh.length > 0) {
+          setUnreadIds((prev) => new Set([...prev, ...fresh]));
+          await apiNotificationsReadAll().catch(() => undefined);
+        }
       })
       .catch(() => {
-        if (alive) setError("Не удалось загрузить уведомления");
+        // после первого удачного ответа мигание бэкенда список не стирает
+        if (alive && !answered.current) setError("Не удалось загрузить уведомления");
       });
-    return () => {
-      alive = false;
-    };
-  }, [ready, enabled, user]);
+  };
+  load();
+  const timer = setInterval(() => load(true), POLL_MS);
+  const onVisible = () => {
+    if (!document.hidden) load();
+  };
+  document.addEventListener("visibilitychange", onVisible);
+  return () => {
+    alive = false;
+    clearInterval(timer);
+    document.removeEventListener("visibilitychange", onVisible);
+  };
+}, [ready, enabled, user]);
 
   if (!ready || !enabled) return null;
 
@@ -187,7 +222,7 @@ export default function NotificationsPage() {
       {items !== null && items.length > 0 && (
         <ul className="flex flex-col gap-2">
           {items.map((item) => (
-            <Row key={item.id} item={item} />
+            <Row key={item.id} item={item} unread={unreadIds.has(item.id)} />
           ))}
         </ul>
       )}

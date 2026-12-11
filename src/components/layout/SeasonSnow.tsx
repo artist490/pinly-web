@@ -10,7 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { Snowfall } from "@/components/layout/Snowfall";
-import { SEASON_CHANGED_EVENT, applySeasonParam, seasonActive } from "@/lib/season";
+import { SEASON_CHANGED_EVENT, SEASON_CHECK_MS, applySeasonParam, seasonActive } from "@/lib/season";
 
 export function SeasonSnow() {
   // false на сервере и в первом рендере: разметка со снегом на сервере
@@ -26,6 +26,9 @@ export function SeasonSnow() {
     const sync = () => setActive(seasonActive());
     // Отдельным кадром: setState прямо в эффекте даёт лишний каскадный рендер.
     const id = window.setTimeout(sync, 0);
+    // Сезон открывается и закрывается по дате устройства: 1 декабря в полночь
+    // и 12 января снег должен начаться или закончиться сам, без перезагрузки.
+    const tick = window.setInterval(sync, SEASON_CHECK_MS);
 
     window.addEventListener(SEASON_CHANGED_EVENT, sync);
     // Другая вкладка переключила снег — подхватываем без перезагрузки.
@@ -36,6 +39,7 @@ export function SeasonSnow() {
 
     return () => {
       window.clearTimeout(id);
+      window.clearInterval(tick);
       window.removeEventListener(SEASON_CHANGED_EVENT, sync);
       window.removeEventListener("storage", onStorage);
     };
