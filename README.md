@@ -24,7 +24,7 @@
 
 ---
 
-## Быстрый старт (3 шага)
+## Быстрый старт (2 шага)
 
 Нужны **Node 22** и **Python 3.13** — на них проект проверяется в CI. `ffmpeg` нужен только если будете загружать видео (без него пин приезжает без постера, а карточка держит первый кадр сама).
 
@@ -33,14 +33,13 @@
 git clone https://github.com/artist490/pinly-web && cd pinly-web
 npm ci && pip install -r backend/requirements.txt
 
-# 2. Запустите бэкенд (порт 8000)
-python -m uvicorn backend.app:app --port 8000
-
-# 3. Запустите фронтенд (порт 3000), в отдельном терминале
-npm run dev
+# 2. Запустите сайт: FastAPI (:8000) и Next (:3000) одной командой
+npm run dev:all
 ```
 
-Готово — открывайте [http://localhost:3000](http://localhost:3000).
+Готово — открывайте [http://localhost:3000](http://localhost:3000). Для продакшена: `npm run build && npm run start:all`.
+
+Если процессы нужны по отдельности — `python -m uvicorn backend.app:app --port 8000` и `npm run dev` в двух терминалах.
 
 > Если бэкенда нет, сайт всё равно открывается: лента из открытых источников, доски и лайки в `localStorage`. Это штатный сценарий, а не костыль. Бэкенд подключается через `ACCOUNTS_BACKEND_URL`.
 
@@ -352,7 +351,6 @@ docker run -d -p 3000:3000 -v pinly-data:/app/.data \
 | [`docs/embeddings.md`](docs/embeddings.md) | векторный вкус, поиск по фото, формат запроса к роутеру и размерность индекса |
 | [`docs/performance.md`](docs/performance.md) | метод замера и всё, что держит LCP/CLS |
 | [`docs/testing.md`](docs/testing.md) | команды, CI и четыре ловушки, на которых тесты врут |
-| [`security-audit/SECURITY-REPORT.md`](security-audit/SECURITY-REPORT.md) | аудит: что найдено, что исправлено, почему часть находок — ложные срабатывания |
 | [`DESIGN.md`](DESIGN.md) | токены, шкалы, рецепты и анти-паттерны дизайн-системы |
 
 ---
