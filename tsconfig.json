@@ -30,11 +30,5 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": [
-    "node_modules",
-    "bot tg",
-    "plugins",
-    "continue-on-max-tokens-plugin",
-    "docs"
-  ]
+  "exclude": ["node_modules", "docs"]
 }

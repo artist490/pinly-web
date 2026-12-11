@@ -1,7 +1,0 @@
-{
-  "meta": {
-    "title": "Forma 3D modeling",
-    "description": "Adds Forma — a lightweight pure-Rust 3D modeling engine with MCP server — to DSH. Agents can create watertight polyhedral models with the declarative Forma-Pipe language, render studio previews, and export GLB, STL, STEP, and more. Trigger Forma through MCP tools mcp__forma__eval, mcp__forma__inspect, mcp__forma__tx, and mcp__forma__export.",
-    "detail": "docs/DETAIL.md"
-  }
-}

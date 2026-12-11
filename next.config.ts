@@ -68,7 +68,7 @@ function toBackend(backend: string, path: string) {
 // Строгий вариант — nonce через proxy.ts — здесь недоступен: nonce требует
 // динамического рендера каждого запроса и несовместим с PPR
 // (cacheComponents), который включён ниже. Вернуться к нему можно вместе с
-// отказом от PPR; см. security-audit/SECURITY-REPORT.md.
+// отказом от PPR.
 //
 // 'unsafe-eval' и ws: нужны только dev-серверу (HMR и React Refresh). В
 // прод-сборку они не попадают — иначе CSP перестаёт что-либо значить.

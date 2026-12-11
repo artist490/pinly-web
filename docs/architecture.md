@@ -100,7 +100,7 @@ backend/
 e2e/                   — Playwright-смоук, fixtures/clip.mp4 — роликом для
                          загрузки его делает ffmpeg
 scripts/               — warm (прогрев кэша), index (эмбеддинги пинов),
-                         probe-embeddings, seo-report, ui-audit, make-logo, make-hero
+                         probe-embeddings, seo-report, ui-audit, perf-report
 Dockerfile             — образ «Next + FastAPI» (порт 3000, том /app/.data, ffmpeg)
 docker/entrypoint.sh   — два процесса в одном контейнере
 ```
@@ -160,6 +160,5 @@ docker/entrypoint.sh   — два процесса в одном контейн�
 
 ## Дальше: нативное приложение
 
-План переноса сайта в нативное приложение и список блокеров —
-[`migration-progress.md`](../migration-progress.md). Бэкенд при этом не
-переезжает: приложение становится обычным HTTP-клиентом.
+Бэкенд отдаёт обычный HTTP API, поэтому нативное приложение может стать его
+клиентом без переезда сервера.

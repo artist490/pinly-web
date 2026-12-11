@@ -1,6 +1,0 @@
-{
-  "meta": {
-    "title": "Continue on max tokens",
-    "description": "When an AI finishes due to output token limit, automatically tells it to continue."
-  }
-}

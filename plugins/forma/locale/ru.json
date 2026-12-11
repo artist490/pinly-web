@@ -1,7 +1,0 @@
-{
-  "meta": {
-    "title": "Форма 3D-моделирование",
-    "description": "Добавляет Forma — легкий чисто-Rust 3D-моделирующий движок с MCP-сервером — в DSH. Агенты могут создавать водонепроницаемые полиэдральные модели с помощью декларативного языка Forma-Pipe, рендерить студийные превью и экспортировать GLB, STL, STEP и другие форматы. Управляйте Forma через MCP-инструменты mcp__forma__eval, mcp__forma__inspect, mcp__forma__tx и mcp__forma__export.",
-    "detail": "docs/DETAIL.md"
-  }
-}
