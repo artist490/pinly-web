@@ -138,12 +138,13 @@ def email_verification_required() -> bool:
     Но если ключ почтового сервиса (Brevo) не задан, подтверждение
     пропускается и в production: код некому отправить, и требовать его
     бессмысленно — регистрация сразу выдаёт сессию, а адрес считается
-    подтверждённым. Явные локальные транспорты (log/dev/capture) ключом
-    не считаются: стенд и тесты продолжают ходить по коду.
+    подтверждённым. Исключение — явный локальный транспорт
+    (log/dev/capture): он доставляет код без ключа, поэтому стенд, e2e
+    и тесты продолжают ходить по коду, как раньше.
     """
     from . import mail
 
-    if not mail.configured():
+    if not mail.configured() and not mail.explicit_local():
         return False
     if os.environ.get("PINLY_ENV", "").strip().lower() == "production":
         return True

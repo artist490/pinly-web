@@ -251,6 +251,22 @@ def test_registration_skips_verification_when_brevo_key_is_missing(client, monke
     client.cookies.clear()
 
 
+def test_explicit_local_transport_keeps_verification_without_brevo_key(client, monkeypatch):
+    # Явный локальный транспорт (capture в тестах, dev в e2e) доставляет код
+    # без ключа Brevo: поток с кодом сохраняется, верификация не отключается.
+    monkeypatch.delenv("PINLY_BREVO_API_KEY", raising=False)
+    monkeypatch.delenv("PINLY_MAIL_FROM", raising=False)
+    monkeypatch.setenv("PINLY_MAIL_TRANSPORT", "capture")
+    monkeypatch.delenv("PINLY_ENV", raising=False)
+    email = _email()
+    response = _register(client, email)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"verificationRequired": True, "email": email}
+    assert "pinly_session" not in response.cookies
+    assert mail.last_code(email)
+    client.cookies.clear()
+
+
 def test_dev_code_endpoint_is_closed_outside_dev_transport(client):
     # в тестах транспорт capture, а не dev: ручки для e2e не существует
     assert mail.transport() == "capture"

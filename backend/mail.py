@@ -74,10 +74,23 @@ def configured() -> bool:
 
     Именно отсутствие ключа отключает подтверждение почты (см.
     accounts.email_verification_required): без него код некому отправить,
-    и требовать его бессмысленно. Явные локальные транспорты
-    (log/dev/capture) ключом не считаются — стенд и тесты продолжают
-    ходить по коду, как раньше."""
+    и требовать его бессмысленно. Само по себе это ещё не отключает
+    проверку: явные локальные транспорты (log/dev/capture) доставляют
+    код без ключа — их отдельно учитывает explicit_local()."""
     return bool(_api_key() and _sender())
+
+
+def explicit_local() -> bool:
+    """Явно выбран локальный транспорт (log/dev/capture) вне прода.
+
+    Такой контур код всё же доставляет — в журнал или в память процесса
+    для стенда/e2e/тестов, — поэтому отсутствие ключа Brevo его не
+    отключает. В production явный транспорт игнорируется (см. transport),
+    и функция возвращает False."""
+    if production():
+        return False
+    explicit = os.environ.get("PINLY_MAIL_TRANSPORT", "").strip().lower()
+    return explicit in ("log", "dev", "capture")
 
 
 def immediate() -> bool:
