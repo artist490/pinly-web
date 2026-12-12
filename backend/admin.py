@@ -11,7 +11,6 @@
 # (та же причина, что в pins.search_user_pins). Объёмы у админки небольшие,
 # полный скан здесь дешевле, чем отдельная нормализация.
 
-import json
 import logging
 import os
 import sqlite3
@@ -20,7 +19,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from . import accounts, boards, erasure, groups, jobs, mail, pins, uploads
+from . import accounts, erasure, groups, jobs, mail, pins
 from .db import DATA_DIR, DB_PATH, WEB_ROOT, connection
 from .embeddings import embed_dimensions, embed_model, embeddings_enabled, store as vector_store
 from .nemotron import nemotron_enabled

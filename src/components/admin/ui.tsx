@@ -84,7 +84,13 @@ export function SearchBar({
   placeholder: string;
 }) {
   const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  // Внешнее значение (сброс фильтра снаружи) принимаем без эффекта:
+  // сравниваем с предыдущим пропсом прямо при рендере.
+  const [prevValue, setPrevValue] = useState(value);
+  if (value !== prevValue) {
+    setPrevValue(value);
+    setDraft(value);
+  }
   useEffect(() => {
     const t = setTimeout(() => {
       if (draft !== value) onChange(draft);

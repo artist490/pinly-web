@@ -43,7 +43,7 @@ export function AdminShell({ section, children }: { section: AdminSection; child
       .catch(() => setDenied(true));
     apiAdminAppeals(controller.signal)
       .then((list) => setAppealsCount(list.length))
-      .catch(() => {});
+      .catch(() => undefined);
     return () => controller.abort();
   }, [user, pathname]);
 

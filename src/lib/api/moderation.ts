@@ -2,7 +2,7 @@
 
 import { isStatus, requestJson } from "@/lib/api/http";
 
-export type ReportTargetType = "pin" | "board" | "user";
+export type ReportTargetType = "pin" | "board" | "user" | "group";
 export type ReportReason = "spam" | "copyright" | "offensive";
 
 export type AdminReport = {

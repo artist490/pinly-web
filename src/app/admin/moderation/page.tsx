@@ -169,7 +169,7 @@ export default function AdminModerationPage() {
       .finally(() => setLoaded(true));
     apiAdminAppeals(controller.signal)
       .then(setAppeals)
-      .catch(() => {});
+      .catch(() => undefined);
     return () => controller.abort();
   }, []);
 

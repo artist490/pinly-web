@@ -251,7 +251,8 @@ def appeal_json(conn: sqlite3.Connection, r: sqlite3.Row) -> dict:
         "author": (user["display_name"] if user else "") or "Пользователь",
         "text": r["text"],
         "status": r["status"],
-        "createdAt": r["created_at"],
+        # миллисекунды, как в report_json: клиент ждёт один формат времени
+        "createdAt": int(r["created_at"] * 1000),
     }
 
 

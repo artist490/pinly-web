@@ -88,7 +88,7 @@ export function UserMenu() {
           {item("/media", "Медиатека")}
           {item("/boards", "Мои доски")}
           {item("/settings", "Настройки")}
-          {user.isAdmin && item("/admin", "Модерация")}
+          {user.isAdmin && item("/admin", "Админка")}
           <button
             type="button"
             onClick={logout}

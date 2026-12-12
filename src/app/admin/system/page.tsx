@@ -33,7 +33,7 @@ export default function AdminSystemPage() {
       .catch(() => setError("Не удалось загрузить состояние системы."));
     apiAdminAudit(controller.signal)
       .then(setAudit)
-      .catch(() => {});
+      .catch(() => undefined);
     return () => controller.abort();
   }, []);
 

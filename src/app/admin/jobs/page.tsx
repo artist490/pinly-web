@@ -3,7 +3,7 @@
 // Фоновые задачи: очередь, упавшие задачи и действия над ними
 // (повтор, отмена, удаление строки).
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { apiAdminJobAction, apiAdminJobs, type AdminJob, type AdminJobAction } from "@/lib/api/admin";
 import { AdminShell } from "@/components/admin/AdminShell";
@@ -34,6 +34,14 @@ function statusBadge(status: string) {
 }
 
 export default function AdminJobsPage() {
+  return (
+    <Suspense fallback={<p className="py-20 text-center text-sm text-muted">Загрузка…</p>}>
+      <AdminJobsInner />
+    </Suspense>
+  );
+}
+
+function AdminJobsInner() {
   const searchParams = useSearchParams();
   const initialStatus = (searchParams.get("status") as StatusFilter) || "all";
   const [jobs, setJobs] = useState<AdminJob[]>([]);

@@ -4,7 +4,7 @@
 // удалить через erasure).
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { apiAdminPinAction, apiAdminPins, type AdminPin, type AdminPinAction } from "@/lib/api/admin";
 import { AdminShell } from "@/components/admin/AdminShell";
@@ -32,6 +32,14 @@ type StatusFilter = (typeof STATUS_OPTIONS)[number]["value"];
 type SortFilter = (typeof SORT_OPTIONS)[number]["value"];
 
 export default function AdminPinsPage() {
+  return (
+    <Suspense fallback={<p className="py-20 text-center text-sm text-muted">Загрузка…</p>}>
+      <AdminPinsInner />
+    </Suspense>
+  );
+}
+
+function AdminPinsInner() {
   const searchParams = useSearchParams();
   const initialStatus = (searchParams.get("status") as StatusFilter) || "all";
   const [pins, setPins] = useState<AdminPin[]>([]);

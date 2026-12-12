@@ -4,7 +4,7 @@
 // аккаунтом (блокировка, подтверждение почты, удаление через erasure).
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { apiAdminUserAction, apiAdminUsers, type AdminUser, type AdminUserAction } from "@/lib/api/admin";
 import { AdminShell } from "@/components/admin/AdminShell";
@@ -34,6 +34,14 @@ type StatusFilter = (typeof STATUS_OPTIONS)[number]["value"];
 type SortFilter = (typeof SORT_OPTIONS)[number]["value"];
 
 export default function AdminUsersPage() {
+  return (
+    <Suspense fallback={<p className="py-20 text-center text-sm text-muted">Загрузка…</p>}>
+      <AdminUsersInner />
+    </Suspense>
+  );
+}
+
+function AdminUsersInner() {
   const searchParams = useSearchParams();
   const initialStatus = (searchParams.get("status") as StatusFilter) || "all";
   const [users, setUsers] = useState<AdminUser[]>([]);
