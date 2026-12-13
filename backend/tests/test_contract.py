@@ -132,6 +132,8 @@ ROUTES = (
     ("POST", "/api/devices/remove"),
     ("GET", "/api/notifications"),
     ("GET", "/api/notifications/count"),
+    # живой канал: SSE-поток событий одного человека (backend/live.py)
+    ("GET", "/api/live"),
     # настройки уведомлений: какие типы включены (отсутствие строки = включён)
     ("GET", "/api/notifications/prefs"),
     ("PUT", "/api/notifications/prefs"),

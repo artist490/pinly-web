@@ -14,7 +14,7 @@ import sqlite3
 import time
 import uuid
 
-from . import pins, push
+from . import live, pins, push
 from .db import connection
 from .schemas import MAX_PIN_ID_LEN
 
@@ -102,6 +102,10 @@ def _notify(conn: sqlite3.Connection, recipient_id: str, actor_id: str, ntype: s
     # пуш на телефон — вслед за уведомлением, задачей очереди (push.py):
     # сеть и retry не в запросе, выключенный тип сюда не доходит
     push.notify_user(recipient_id, actor_id, ntype, pin_id)
+    # Открытые вкладки получателя — сразу, не ждя тика опроса (см. live.py).
+    # Сигнал без данных: клиент перечитает список и счётчик обычным GET,
+    # поэтому формат уведомления здесь не дублируется.
+    live.publish(recipient_id, "notifications")
 
 
 def _notify_pin_owner(actor_id: str, pin_id: str, ntype: str) -> None:

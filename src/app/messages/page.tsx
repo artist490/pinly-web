@@ -10,6 +10,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { SignInGate } from "@/components/ui/SignInGate";
 import { IconMessage, IconPin } from "@/components/ui/Icons";
 import { apiChats, type ApiChat } from "@/lib/api/chats";
+import { onLive } from "@/lib/live";
 import { useUser } from "@/lib/state/session";
 import { timeAgo } from "@/lib/time";
 
@@ -81,10 +82,13 @@ export default function MessagesPage() {
     };
     load();
     const timer = setInterval(load, 15_000);
+    // Новое сообщение в любом чате — список перечитывается сразу (SSE).
+    const offLive = onLive("chats", load);
     return () => {
       alive = false;
       controller.abort();
       clearInterval(timer);
+      offLive();
     };
   }, [ready, enabled, user]);
 

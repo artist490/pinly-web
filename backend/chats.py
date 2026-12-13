@@ -7,8 +7,9 @@
 # строковой ссылки без FK достаточно, а карточка обязана остаться валидной
 # навсегда, даже если пин потом удалят.
 #
-# Обновление на клиенте — опросом: открытый чат спрашивает ?after= каждые
-# пару секунд, бейдж в шапке — GET /api/chats/unread раз в минуту.
+# Обновление на клиенте: открытый чат и бейдж в шапке слушают SSE-поток
+# /api/live (см. live.py), а опрос остаётся страховкой на случай, если поток
+# не поднялся (прокси без SSE, отключённый EventSource).
 
 import json
 import sqlite3
@@ -17,6 +18,7 @@ import uuid
 
 from fastapi import HTTPException
 
+from . import live
 from .db import connection
 from .schemas import chat_pin_card_json
 
@@ -267,7 +269,17 @@ def send_message(
         conn.execute("update chats set last_message_at = ? where id = ?", (created, chat_id))
         # своё сообщение само прочитано: бейдж не должен мигать
         mark_read(conn, chat_id, me_id, created)
+        # Будим всех участников, включая автора: у него сообщение уже в окне,
+        # но открытая вторая вкладка и бейдж в шапке тоже должны обновиться.
+        members = [
+            row["user_id"]
+            for row in conn.execute(
+                "select user_id from chat_members where chat_id = ?", (chat_id,)
+            )
+        ]
         row = conn.execute("select * from messages where id = ?", (message_id,)).fetchone()
+        for member_id in members:
+            live.publish(member_id, "chats", chatId=chat_id)
         return message_json(conn, row)
 
 

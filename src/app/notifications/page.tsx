@@ -9,6 +9,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { apiNotifications, apiNotificationsReadAll, type NotificationItem, type NotificationType } from "@/lib/api/notifications";
+import { onLive } from "@/lib/live";
 import { useUser } from "@/lib/state/session";
 import { timeAgo } from "@/lib/time";
 import { Avatar } from "@/components/ui/Avatar";
@@ -189,9 +190,15 @@ export default function NotificationsPage() {
     if (!document.hidden) load();
   };
   document.addEventListener("visibilitychange", onVisible);
+  // Сервер прислал событие (лайк, подписка, комментарий) — перечитываем
+  // сразу, а не на следующем тике. В отличие от опроса, событие приходит и в
+  // фоновую вкладку, поэтому видимость здесь не проверяем: список должен
+  // быть свежим к возврату человека.
+  const offLive = onLive("notifications", () => load());
   return () => {
     alive = false;
     clearInterval(timer);
+    offLive();
     document.removeEventListener("visibilitychange", onVisible);
   };
 }, [ready, enabled, user]);

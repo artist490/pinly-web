@@ -40,6 +40,9 @@ const BACKEND_PREFIXES = [
   "/api/uploads",
   "/api/users",
   "/api/notifications",
+  // SSE-поток живых событий: обязательно через прокси, иначе EventSource
+  // с 3000-го порта смотрит в Next-роут и получает 404
+  "/api/live",
   "/api/media",
   "/api/comments",
   "/api/chats",

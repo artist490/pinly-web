@@ -35,6 +35,7 @@ from .routers import (
     img,
     likes,
     media,
+    live as live_routes,
     mealdb,
     notifications,
     pins as pins_routes,
@@ -253,6 +254,7 @@ def create_app() -> FastAPI:
     app.include_router(chats.router)  # /api/chats*, /api/messages/*
     app.include_router(mealdb.router)  # /api/mealdb/* — прокси TheMealDB
     app.include_router(notifications.router)  # /api/notifications*
+    app.include_router(live_routes.router)  # /api/live — SSE-поток событий человека
     app.include_router(devices.router)  # /api/devices* — токены push-устройств
     app.include_router(tags.router)  # /api/tags/* — тренды и страницы тегов
     app.include_router(moderation.router)  # /api/reports, /api/admin/reports*

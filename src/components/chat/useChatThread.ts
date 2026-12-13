@@ -1,13 +1,15 @@
 "use client";
 
-// Состояние переписки: первичная загрузка, поллинг новых сообщений (?after=,
-// только на видимой вкладке), оптимистичная отправка и отметка прочитанного.
+// Состояние переписки: первичная загрузка, новые сообщения (?after=) по
+// событию из SSE-потока и страховочным опросом на видимой вкладке,
+// оптимистичная отправка и отметка прочитанного.
 // View-слой живёт в ChatView.tsx и его субкомпонентах.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/ui/Toast";
 import type { Pin } from "@/lib/pin";
 import { apiChat, apiChatMessages, apiChatRead, apiSendChatMessage, type ApiChat, type ApiChatMessage } from "@/lib/api/chats";
+import { onLive } from "@/lib/live";
 import { useUser } from "@/lib/state/session";
 
 const PAGE = 50;
@@ -105,7 +107,16 @@ export function useChatThread(chatId: string) {
       }
     };
     const timer = setInterval(poll, POLL_MS);
-    return () => clearInterval(timer);
+    // Собеседник написал: сервер будит вкладку, и сообщение приходит сразу,
+    // а не на тике. В фоне поллинг молчит, а событие — нет: переписка должна
+    // быть свежей к возврату на вкладку.
+    const offLive = onLive("chats", () => {
+      poll();
+    });
+    return () => {
+      clearInterval(timer);
+      offLive();
+    };
   }, [chatId, ready, enabled, user, scrollToBottom]);
 
   const sendText = async () => {
