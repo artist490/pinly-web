@@ -8,6 +8,9 @@
 # Видео меняет два правила: у него свой потолок размера (60 МБ вместо 10 МБ),
 # и его нельзя читать в память whole-file — поэтому save_upload пишет частями
 # и снимает файл, если упёрся в потолок или в сбой диска.
+#
+# Картинки, наоборот, сначала проходят imageops.normalize: поворот по EXIF,
+# ресайз и снятие метаданных до записи. Оригинал на диск не попадает.
 
 import json
 import re
@@ -17,6 +20,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from starlette.datastructures import UploadFile
 
+from . import imageops
 from .db import DATA_DIR
 from .images import detect_image_ext, detect_media_ext, is_video_ext
 
@@ -102,6 +106,8 @@ async def save_upload(upload: UploadFile) -> str:
             400,
             "unsupported file type (jpg/png/webp/mp4/webm)",
         )
+    if not is_video_ext(ext):
+        return await _save_image(upload, head, ext)
     ceiling = ceiling_for(ext)
     name = new_filename(ext)
     ensure_dir()
@@ -125,6 +131,22 @@ async def save_upload(upload: UploadFile) -> str:
     return name
 
 
+async def _save_image(upload: UploadFile, head: bytes, ext: str) -> str:
+    """Картинка целиком в память: её всё равно перекодировать, а потоковая
+    запись нужна только видео, которое в память не влезает."""
+    ceiling = ceiling_for(ext)
+    content = bytearray(head)
+    while True:
+        chunk = await upload.read(CHUNK_BYTES)
+        if not chunk:
+            break
+        content += chunk
+        if len(content) > ceiling:
+            raise HTTPException(413, f"file too large (max {ceiling_label(ext)})")
+    payload, name_ext = imageops.normalize(bytes(content), imageops.IMAGE_MAX_SIDE)
+    return write(new_filename(name_ext), payload)
+
+
 def store_image(content: bytes, source: str = "") -> str:
     """Сохранить картинку, тип которой определён по сигнатуре байтов.
 
@@ -141,7 +163,8 @@ def store_image(content: bytes, source: str = "") -> str:
             if source
             else "unsupported file type (jpg/png/webp)",
         )
-    return write(new_filename(ext), content)
+    payload, name_ext = imageops.normalize(content, imageops.IMAGE_MAX_SIDE)
+    return write(new_filename(name_ext), payload)
 
 
 def discard(name: str) -> None:

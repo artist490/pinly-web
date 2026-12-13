@@ -24,6 +24,7 @@ import uuid
 
 from fastapi import HTTPException
 
+from . import imageops
 from .db import connection
 from .images import detect_image_ext
 from .session import signing_secret
@@ -231,7 +232,8 @@ def replace_avatar(user: sqlite3.Row, content: bytes) -> sqlite3.Row:
     """Сохранить картинку аватара и забыть старый файл.
 
     Тип берётся из сигнатуры байтов, а не из имени файла: под видом .png не
-    должна пройти разметка, которую потом отдаёт наш домен.
+    должна пройти разметка, которую потом отдаёт наш домен. Дальше картинка
+    ужимается до 512 px и теряет EXIF — витрина большего не просит.
     """
     if len(content) > MAX_AVATAR_BYTES:
         raise HTTPException(413, "avatar too large (max 3 MB)")
@@ -241,6 +243,9 @@ def replace_avatar(user: sqlite3.Row, content: bytes) -> sqlite3.Row:
     # старый аватар удаляем, чтобы не копить мусор
     if user["avatar_url"]:
         discard(basename(user["avatar_url"]))
+    # 3 МБ исходника превращаются в ~30 КБ WebP без EXIF: аватар виден в
+    # каждом списке и каждом ответе API, поэтому платим ресайзом один раз
+    content, ext = imageops.normalize(content, imageops.AVATAR_MAX_SIDE)
     filename = write(new_filename(ext), content)
     with connection() as conn:
         conn.execute(

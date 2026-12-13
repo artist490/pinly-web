@@ -92,7 +92,7 @@ backend/
   accounts.py          — пароли (PBKDF2), таблица users, журнал согласий
   pins.py slides.py video.py uploads.py media.py boards.py likes.py
   chats.py social.py notifications.py events.py seo.py mealdb.py
-  imgproxy.py images.py cache.py embeddings.py
+  imgproxy.py images.py imageops.py cache.py embeddings.py
                        — сервисы доменов: запросы к БД и правила, без HTTP
   routers/             — HTTP-слой: auth, boards, likes, pins, media, social,
                          chats, notifications, events, seo, mealdb, feed, img
