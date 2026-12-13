@@ -82,17 +82,39 @@ export function MediaCarousel({
     };
   }, [multiple, sync]);
 
-  // Играет только активный слайд: иначе в ленте гремят все ролики сразу, и
-  // каждый качает байты.
+  // Играет только активный слайд, и только когда карточка на экране: иначе в
+  // ленте из двух десятков карточек все ролики стартовали при монтировании и
+  // тянули байты за пределами вьюпорта. В detail (страница пина) ролик не
+  // запускаем сами — его включает человек кнопкой play.
   useEffect(() => {
-    videos.current.forEach((video, i) => {
-      if (!video) return;
-      if (i === index) {
-        if (variant === "card") void video.play().catch(() => undefined);
-      } else {
-        video.pause();
-      }
-    });
+    const apply = (visible: boolean) => {
+      videos.current.forEach((video, i) => {
+        if (!video) return;
+        if (i === index) {
+          if (variant === "card" && visible) void video.play().catch(() => undefined);
+        } else {
+          video.pause();
+        }
+      });
+    };
+    if (variant !== "card") {
+      apply(false); // как раньше: старый активный слайд встаёт на паузу
+      return;
+    }
+    const el = trackRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      apply(true); // старый браузер: не отнимаем автоплей у видимой карточки
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        apply(Boolean(entry?.isIntersecting) && (entry?.intersectionRatio ?? 0) >= 0.5);
+      },
+      { threshold: [0, 0.5] },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [index, variant, slides.length]);
 
   const goTo = (next: number) => {
@@ -195,7 +217,9 @@ export function MediaCarousel({
             disabled={index === slides.length - 1}
             onClick={() => goTo(index + 1)}
           />
-          <p className="absolute left-1/2 top-3 -translate-x-1/2 rounded-full bg-black/60 px-2.5 py-1 text-xs font-semibold text-white">
+          {/* Счётчик — слева сверху: справа его место занимает стрелка, а в
+              центре он спорил с заголовком слайда на маленьком экране. */}
+          <p className="absolute left-3 top-3 rounded-full bg-black/55 px-2.5 py-1 text-xs font-semibold text-white backdrop-blur-sm">
             {index + 1}/{slides.length}
           </p>
         </>
@@ -207,10 +231,15 @@ export function MediaCarousel({
               интерфейса. Без них листание мышью неоткрываемо. Под точками
               лежит полупрозрачная пилюля: на светлой работе мастера белые
               точки сливались с фоном и индикатор исчезал. На странице пина
-              пилюля приподнята — ниже неё родная панель перемотки. */}
+              точки стоят у нижнего края картинки — и только когда слайд
+              видео, они поднимаются: ниже родная панель перемотки. */}
           <div
             className={`absolute inset-x-0 flex items-center justify-center ${
-              variant === "detail" ? "bottom-14" : "bottom-0"
+              variant !== "detail"
+                ? "bottom-0"
+                : slides[index]?.kind === "video"
+                  ? "bottom-14"
+                  : "bottom-1"
             }`}
           >
             <div className="flex items-center rounded-full bg-black/35 px-0.5 py-1">

@@ -22,6 +22,7 @@ import asyncio
 import json
 import logging
 import os
+import sqlite3
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -142,12 +143,19 @@ async def enqueue(kind: str, payload: dict | None = None, delay_s: float = 0.0) 
         return None
     job_id = uuid.uuid4().hex
     now = time.time()
-    with connection() as conn:
-        conn.execute(
-            "insert into jobs (id, kind, payload, status, run_at, created_at, updated_at) "
-            "values (?, ?, ?, 'queued', ?, ?, ?)",
-            (job_id, kind, job["payload"], now + delay_s, now, now),
-        )
+    try:
+        with connection() as conn:
+            conn.execute(
+                "insert into jobs (id, kind, payload, status, run_at, created_at, updated_at) "
+                "values (?, ?, ?, 'queued', ?, ?, ?)",
+                (job_id, kind, job["payload"], now + delay_s, now, now),
+            )
+    except sqlite3.Error:
+        # Очередь вспомогательная: упавшая постановка не должна превращать уже
+        # созданный пин в 500 (повтор отправки дал бы дубль). Задачу теряем —
+        # это видно в логе, модерация и векторизация не критичны для ответа.
+        log.exception("не удалось поставить задачу %s", kind)
+        return None
     return job_id
 
 
@@ -241,7 +249,14 @@ def requeue_stale() -> int:
 
 
 async def worker_loop() -> None:
-    requeue_stale()
+    try:
+        requeue_stale()
+    except Exception:
+        # База занята или ещё не готова: застрявшие running-задачи вернутся при
+        # следующем старте, а воркер обязан выжить. Раньше исключение уносило
+        # задачу целиком, и модерация, векторизация и пуши стояли молча до
+        # перезапуска — без единой строки в логе.
+        log.exception("requeue_stale упал — продолжаю без него")
     while True:
         try:
             processed = await run_pending()

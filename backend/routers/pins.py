@@ -1,5 +1,6 @@
 # Маршруты пинов: /api/pins*, /api/uploads/*, /api/user-pins, /api/saves-count.
 
+import asyncio
 import json
 import logging
 import sqlite3
@@ -20,6 +21,10 @@ IMMUTABLE_HEADERS = {
     # угадывать тип и исполнять его как HTML/SVG
     "X-Content-Type-Options": "nosniff",
 }
+
+# Бюджет подсказок нейросети в ответе на публикацию. Прокси Next рвёт запрос
+# через 30 с, поэтому подсказки ограничены: пин создан в любом случае.
+HINTS_TIMEOUT_S = 6.0
 
 
 def declared_sizes(raw: str, count: int) -> list[dict]:
@@ -99,24 +104,39 @@ async def pins_create(
     # alt-описание картинки — после авто-модерации: скрытый пин в описании не нуждается
     await jobs.enqueue("alt", {"pinId": pin["id"]}, delay_s=5.0)
 
-    # nemotron: предложить заголовок и теги (черновик, пользователь правит перед публикацией)
-    if nemotron.nemotron_enabled() and not pin.get("source_url"):
+    # nemotron: предложить заголовок и теги (черновик, пользователь правит
+    # перед публикацией). Только для картинок: у видео обложка может совпадать
+    # с самим файлом, и чтение 60 МБ в data-URL — сотни мегабайт памяти.
+    # Внешний пин (в карточке sourceUrl) подсказок не получает: файла нет.
+    # Вызовы ограничены общим бюджетом — прокси Next рвёт запрос через 30 с.
+    if nemotron.nemotron_enabled() and not pin.get("sourceUrl"):
         try:
             from ..db import connection as _conn_ctx
 
             with _conn_ctx() as _conn:
                 _row = pins.row_by_id(_conn, pin["id"])
-            if _row and _row["file"]:
+            if _row and _row["file"] and not uploads.is_video(_row["file"]):
                 _path = uploads.location(_row["file"])
                 if _path.exists():
                     _mime = uploads.media_type(_row["file"])
-                    _data = _path.read_bytes()
-                    _caption = await nemotron.nemotron_caption(_data, _mime, pin.get("category", ""))
-                    _tags = await nemotron.nemotron_tags(_data, _mime, pin.get("description", ""))
+                    # файл читаем в потоке: на медленном диске read_bytes на
+                    # event loop останавливает всех остальных
+                    _data = await to_thread.run_sync(_path.read_bytes)
+                    _caption, _tags = await asyncio.wait_for(
+                        asyncio.gather(
+                            nemotron.nemotron_caption(_data, _mime, pin.get("category", "")),
+                            nemotron.nemotron_tags(_data, _mime, pin.get("description", "")),
+                        ),
+                        timeout=HINTS_TIMEOUT_S,
+                    )
                     if _caption:
                         pin["suggestedTitle"] = _caption.strip()
                     if _tags:
                         pin["suggestedTags"] = _tags.strip()
+        except TimeoutError:
+            logging.getLogger("pinly.pins").info(
+                "nemotron hints не успели за %s с для пина %s", HINTS_TIMEOUT_S, pin.get("id")
+            )
         except Exception:
             logging.getLogger("pinly.pins").exception("nemotron hints failed for pin %s", pin.get("id"))
 

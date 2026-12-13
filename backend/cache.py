@@ -4,12 +4,21 @@
 
 import hashlib
 import json
+import os
 import re
 import time
 from pathlib import Path
 
-CACHE_DIR = Path(__file__).resolve().parent.parent / ".cache"
-CACHE_DIR.mkdir(exist_ok=True)
+# Каталог кэша подменяется переменной: тесты обязаны жить во временном
+# каталоге. Без этого pytest писал в настоящий .cache/vectors.json сайта и
+# затирал индекс (подтверждено: после прогона там остались тестовые пины).
+CACHE_DIR = Path(os.environ.get("PINLY_CACHE_DIR") or Path(__file__).resolve().parent.parent / ".cache")
+try:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    # в контейнере каталог может принадлежать root; кэш деградирует до
+    # памятного, но сервер обязан подняться (запись ниже ловит OSError)
+    pass
 CACHE_TTL_MS = 24 * 60 * 60 * 1000
 FAIL_TTL_BASE_S = 30  # пауза после неудачи, удваивается с каждой следующей
 FAIL_TTL_MAX_S = 15 * 60

@@ -46,8 +46,8 @@ COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 # Контейнер не должен работать root: пробитый ffmpeg/парсер получает только
 # права node, а не весь хост.
 RUN chmod +x /usr/local/bin/entrypoint.sh \
-    && mkdir -p /app/.data \
-    && chown -R node:node /app/.data /app/.next
+    && mkdir -p /app/.data /app/.cache \
+    && chown -R node:node /app/.data /app/.cache /app/.next
 
 # tini — чтобы сигналы доходили до обоих процессов и контейнер останавливался чисто
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]

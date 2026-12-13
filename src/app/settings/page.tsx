@@ -120,12 +120,17 @@ function NotificationSettings() {
 
 function DeleteAccount() {
   const { show } = useToast();
+  const { signOut } = useUser();
   const [open, setOpen] = useState(false);
   const router = useRouter();
 
   const confirm = async (password: string) => {
     try {
       await apiDeleteAccount(password);
+      // Аккаунта больше нет: гасим куку и клиентское состояние, иначе шапка
+      // ещё показывает удалённого пользователя до перезагрузки страницы.
+      // signOut безопасен и после удаления: сервер просто вернёт ok.
+      await signOut().catch(() => undefined);
       show("Аккаунт удалён.");
       router.push("/");
       router.refresh();

@@ -68,6 +68,10 @@ async function toApiError(res: Response, endpoint: string): Promise<never> {
 export async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
   const res = await fetch(input, {
     ...init,
+    // Без сигнала запрос мог висеть бесконечно: спиннер оставался, ошибки не
+    // было, кнопка «больше не нажимается». 25 с — с запасом под обрез прокси
+    // Next (30 с), чтобы таймаут браузера наступал раньше и был понятным.
+    signal: init?.signal ?? AbortSignal.timeout(25_000),
     headers: init?.body ? { "Content-Type": "application/json", ...init?.headers } : init?.headers,
   });
   if (!res.ok) await toApiError(res, input);

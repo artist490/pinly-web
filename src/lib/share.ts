@@ -6,21 +6,36 @@
 // остаётся обработчику, а здесь — только сами операции.
 
 export function copyToClipboard(text: string): boolean {
-  try {
-    void navigator.clipboard?.writeText(text);
+  // Clipboard API существует только в защищённом контексте (https или
+  // localhost). На стенде по LAN-адресу (http://192.168.x.x:3000)
+  // navigator.clipboard отсутствует, а прежний код всё равно возвращал
+  // «скопировано»: отказ тонул в промисе, который никто не ждал, и до
+  // запасного пути дело не доходило.
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).catch(() => {
+      // права не дали — пробуем старым способом, пока жив user activation
+      legacyCopy(text);
+    });
     return true;
-  } catch {
-    // fallback для браузеров без Clipboard API и для незащищённого контекста
   }
+  return legacyCopy(text);
+}
+
+function legacyCopy(text: string): boolean {
   try {
     const ta = document.createElement("textarea");
     ta.value = text;
+    // вне экрана: иначе страница дёргается к полю и обратно
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
     document.body.appendChild(ta);
     ta.select();
-    document.execCommand("copy");
+    const ok = document.execCommand("copy");
     ta.remove();
-    return true;
+    return ok;
   } catch {
+    // execCommand удалён (или его нет): копировать нечем, вызывающий покажет
+    // честное «браузер не дал скопировать»
     return false;
   }
 }

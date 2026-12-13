@@ -18,7 +18,7 @@ import { useUser } from "@/lib/state/session";
 import { countLabel } from "@/lib/plural";
 import { timeAgo } from "@/lib/time";
 import { Avatar } from "@/components/ui/Avatar";
-import { IconHeart, IconTrash } from "@/components/ui/Icons";
+import { IconHeart, IconSend, IconTrash } from "@/components/ui/Icons";
 
 function CommentStats({ comment }: { comment: Comment }) {
   return (
@@ -173,11 +173,21 @@ function CommentItem({
   );
 }
 
-export function Comments({ pinId, pinOwnerId }: { pinId: string; pinOwnerId?: string }) {
+export function Comments({
+  pinId,
+  pinOwnerId,
+  onCount,
+}: {
+  pinId: string;
+  pinOwnerId?: string;
+  // Число комментариев нужно ряду действий на странице пина: счётчик живёт там,
+  // а список — здесь, поэтому отдаём его наружу вместо второго запроса.
+  onCount?: (n: number) => void;
+}) {
   const { user, enabled } = useUser();
   const [items, setItems] = useState<Comment[]>([]);
   const [text, setText] = useState("");
-  const [replyTo, setReplyTo] = useState<{ id: string; name: string } | null>(null);
+  const [replyTo, setReplyTo] = useState<{ id: string; authorId: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -206,6 +216,11 @@ export function Comments({ pinId, pinOwnerId }: { pinId: string; pinOwnerId?: st
       controller.abort();
     };
   }, [pinId]);
+
+  const countAll = items.reduce((sum, c) => sum + 1 + c.replies.length, 0);
+  useEffect(() => {
+    if (loaded) onCount?.(countAll);
+  }, [countAll, loaded, onCount]);
 
   if (!enabled || !loaded) return null;
 
@@ -282,10 +297,11 @@ export function Comments({ pinId, pinOwnerId }: { pinId: string; pinOwnerId?: st
   };
 
   const startReply = (comment: Comment) => {
-    setReplyTo({ id: comment.id, name: comment.author.name });
+    // id — это id комментария: он уходит в apiAddComment как parentId.
+    // Ссылка «Ответ <имя>» ведёт на профиль автора, поэтому нужен и authorId.
+    setReplyTo({ id: comment.id, authorId: comment.author.id, name: comment.author.name });
   };
 
-  const countAll = items.reduce((sum, c) => sum + 1 + c.replies.length, 0);
   const viewerName = user?.displayName ?? "Я";
 
   return (
@@ -295,6 +311,12 @@ export function Comments({ pinId, pinOwnerId }: { pinId: string; pinOwnerId?: st
           ? countLabel(countAll, "комментарий", "комментария", "комментариев")
           : "Комментарии"}
       </h2>
+
+      {items.length === 0 && (
+        <p className="mt-3 rounded-2xl bg-surface/60 px-4 py-5 text-sm text-muted">
+          Пока нет комментариев — будьте первым.
+        </p>
+      )}
 
       <ul className="mt-4 space-y-4">
         {items.map((comment) => (
@@ -317,7 +339,7 @@ export function Comments({ pinId, pinOwnerId }: { pinId: string; pinOwnerId?: st
             {replyTo && (
               <p className="mb-1 text-xs text-muted">
                 Ответ{" "}
-                <Link href={`/profile/${replyTo.id}`} className="font-semibold">
+                <Link href={`/profile/${replyTo.authorId}`} className="font-semibold">
                   {replyTo.name}
                 </Link>{" "}
                 <button
@@ -329,28 +351,42 @@ export function Comments({ pinId, pinOwnerId }: { pinId: string; pinOwnerId?: st
                 </button>
               </p>
             )}
-            <textarea
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) post();
-              }}
-              placeholder={replyTo ? `Ответить ${replyTo.name}…` : "Добавьте комментарий…"}
-              rows={2}
-              maxLength={1000}
-              className="w-full resize-none rounded-2xl bg-surface px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-accent/40"
-            />
-            <div className="mt-2 flex items-center gap-3">
+            {/* Кнопка и подсказка живут в поле: отдельная строка кнопок
+                отрывала действие от текста, а подсказка занимала ещё одну. */}
+            <div className="relative">
+              <textarea
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) post();
+                }}
+                placeholder={replyTo ? `Ответить ${replyTo.name}…` : "Добавьте комментарий…"}
+                aria-label={replyTo ? `Ответить ${replyTo.name}` : "Добавьте комментарий"}
+                rows={2}
+                maxLength={1000}
+                className="w-full resize-none rounded-2xl bg-surface py-2.5 pl-3 pr-14 pb-8 text-sm outline-none placeholder:text-muted focus-visible:ring-2 focus-visible:ring-accent/60"
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-2 left-3 text-[11px] text-muted"
+              >
+                Ctrl+Enter — отправить
+              </span>
               <button
                 type="submit"
                 disabled={busy || !text.trim()}
-                className="rounded-full bg-foreground px-5 py-2 text-sm font-semibold text-background hover:opacity-90 disabled:opacity-40"
+                aria-label="Отправить"
+                title="Отправить"
+                className="absolute bottom-2 right-2 grid h-9 w-9 place-items-center rounded-full bg-accent-fill text-accent-on transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-strong focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
-                Отправить
+                <IconSend size={16} />
               </button>
-              <span className="text-xs text-muted">Ctrl+Enter — отправить</span>
-              {error && <span role="alert" className="text-sm text-danger">{error}</span>}
             </div>
+            {error && (
+              <p role="alert" className="mt-2 text-sm text-danger">
+                {error}
+              </p>
+            )}
           </div>
         </form>
       ) : (

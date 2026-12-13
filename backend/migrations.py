@@ -157,6 +157,7 @@ def apply_migrations(conn) -> list[str]:
     for migration in MIGRATIONS:
         if migration.version in done:
             continue
+        failed = False
         for ddl in migration.statements:
             try:
                 conn.execute(ddl)
@@ -167,9 +168,17 @@ def apply_migrations(conn) -> list[str]:
                 if "duplicate column" in str(exc).lower():
                     log.debug("migration %s: %s", migration.version, exc)
                 else:
-                    log.warning("migration %s: %s (%s)", migration.version, exc, ddl)
+                    failed = True
+                    log.error("migration %s: %s (%s)", migration.version, exc, ddl)
             except Exception as exc:
-                log.warning("migration %s: %s (%s)", migration.version, exc, ddl)
+                failed = True
+                log.error("migration %s: %s (%s)", migration.version, exc, ddl)
+        if failed:
+            # Версию не пишем: шаг повторится на следующем старте. Иначе
+            # отсутствующая колонка осталась бы навсегда — 500 на каждом
+            # запросе, который её читает, и «миграции применены» в логе.
+            log.error("миграция %s применена не полностью — повторю при следующем запуске", migration.version)
+            continue
         conn.execute(
             "insert into schema_migrations (version, applied_at) values (?, ?)",
             (migration.version, time.time()),

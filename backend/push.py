@@ -13,7 +13,9 @@
 import asyncio
 import logging
 import os
+import threading
 import time
+from collections import deque
 
 import httpx
 
@@ -30,6 +32,13 @@ CHUNK = 100
 
 # живые задачи постановки (см. notify_user)
 _tasks: set[asyncio.Task] = set()
+
+# Синхронные маршруты (лайки, реакции, комментарии, подписки) выполняются в
+# threadpool: asyncio.get_running_loop() там всегда бросает RuntimeError, и пуш
+# молча терялся — работал только из async-маршрутов. Такие вызовы складываем в
+# потокобезопасную очередь, а pending_loop() перекладывает её в jobs из цикла.
+_pending: deque[tuple[str, str, str, str | None]] = deque(maxlen=500)
+_pending_lock = threading.Lock()
 
 
 def push_enabled() -> bool:
@@ -145,21 +154,56 @@ def notify_user(user_id: str, actor_id: str, ntype: str, pin_id: str | None) -> 
     """Поставить пуш вслед за уведомлением. Вне соединения: задача коммитится
     отдельно, потеря задачи — потеря пула, не уведомления.
 
-    Вызывается из синхронного _notify внутри запроса: цикл уже крутится.
-    Ссылки на задачи держим в множестве — иначе сборщик мусора может убить
-    задачу до выполнения."""
+    Из async-маршрута кладём задачу в живой цикл; из синхронного (threadpool
+    anyio) цикла нет — складываем в очередь, её заберёт pending_loop. Раньше
+    второй случай молча выходил, и пуши не уходили для лайков, реакций,
+    комментариев, ответов и подписок.
+    """
     if not push_enabled():
         return
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
-        return  # нет цикла — пуши не для этого контекста
-
-    async def _enqueue():
-        await jobs.enqueue(
-            "push", {"userId": user_id, "actorId": actor_id, "ntype": ntype, "pinId": pin_id}
-        )
-
-    task = loop.create_task(_enqueue())
+        with _pending_lock:
+            _pending.append((user_id, actor_id, ntype, pin_id))
+        return
+    # ссылки на задачи держим в множестве — иначе сборщик мусора может убить
+    # задачу до выполнения
+    task = loop.create_task(_enqueue_job(user_id, actor_id, ntype, pin_id))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
+
+
+async def _enqueue_job(user_id: str, actor_id: str, ntype: str, pin_id: str | None) -> None:
+    await jobs.enqueue(
+        "push", {"userId": user_id, "actorId": actor_id, "ntype": ntype, "pinId": pin_id}
+    )
+
+
+async def drain_pending() -> int:
+    """Переложить пуши из синхронной очереди в jobs. Возвращает, сколько ушло."""
+    moved = 0
+    while True:
+        with _pending_lock:
+            if not _pending:
+                return moved
+            user_id, actor_id, ntype, pin_id = _pending.popleft()
+        try:
+            await _enqueue_job(user_id, actor_id, ntype, pin_id)
+            moved += 1
+        except Exception:
+            # очередь вспомогательная: одна неудача не должна останавливать
+            # разбор остальных и ронять фоновую задачу
+            log.exception("не удалось поставить пуш для %s", user_id[:8])
+
+
+async def pending_loop(interval_s: float = 5.0) -> None:
+    """Фоновая задача приложения: разбирает очередь из sync-маршрутов."""
+    while True:
+        try:
+            await drain_pending()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("разбор очереди пушей упал")
+        await asyncio.sleep(interval_s)

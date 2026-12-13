@@ -53,10 +53,12 @@ def _digest_secret_ok(request: Request) -> bool:
         return False
     header = request.headers.get("authorization") or ""
     # compare_digest: == вернул бы результат по первому несовпадающему
-    # байту, и токен теоретически можно проверить по времени ответа
+    # байту, и токен теоретически можно проверить по времени ответа.
+    # Сравниваем байты: на str с не-ASCII символами compare_digest бросает
+    # TypeError (заголовки приходят в latin-1), и запрос получал 500, а не 401.
     import hmac
 
-    return hmac.compare_digest((header or ""), f"Bearer {token}")
+    return hmac.compare_digest(header.encode("utf-8"), f"Bearer {token}".encode("utf-8"))
 
 
 @router.post("/api/admin/digest")

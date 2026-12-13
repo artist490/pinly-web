@@ -2,6 +2,8 @@
 // Бэкенд — опциональная зависимость: молчит — теги просто не отрисовываются,
 // как и остальные серверные блоки.
 
+import { io } from "next/cache";
+
 import { backendJson } from "@/lib/server/backend";
 import type { Pin } from "@/lib/pin";
 
@@ -13,6 +15,10 @@ const POPULAR_TTL_MS = 10 * 60 * 1000;
 let popular: { at: number; tags: TagStat[] } | null = null;
 
 export async function popularTags(limit = 12): Promise<TagStat[]> {
+  // Проверка срока кэша читает часы: при тёплом кэше это единственное, что
+  // делает вызов, поэтому без io() prerender натыкается на «нестабильное»
+  // время. Блок и так динамический, io() лишь честно это объявляет.
+  await io();
   if (popular && popular.at + POPULAR_TTL_MS > Date.now()) return popular.tags;
   const data = await backendJson<{ tags: TagStat[] }>(
     `/api/tags/popular?limit=${limit}`,

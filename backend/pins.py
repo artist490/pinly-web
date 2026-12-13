@@ -210,13 +210,18 @@ def popular_tags(limit: int = 12) -> list[dict]:
     return [{"tag": tag, "count": count} for tag, count in best]
 
 
-def pins_of_user(conn: sqlite3.Connection, user_id: str, limit: int | None = None) -> list[sqlite3.Row]:
+def pins_of_user(
+    conn: sqlite3.Connection, user_id: str, limit: int | None = None, include_hidden: bool = False
+) -> list[sqlite3.Row]:
     """Все пины автора (так их вычитывает стирание аккаунта) либо первые `limit`.
 
     Потолок нужен серверному рендеру профиля: без него страница мастера с
     тысячей загрузок отдаёт тысячу карточек в HTML.
+    include_hidden — только для стирания: скрытый модерацией пин тоже лежит на
+    диске, а витрина профиля его не показывает.
     """
-    query = f"select * from pins where user_id = ? and {visible_clause()} order by created_at desc"
+    visibility = "" if include_hidden else f" and {visible_clause()}"
+    query = f"select * from pins where user_id = ?{visibility} order by created_at desc"
     args: list = [user_id]
     if limit is not None:
         query += " limit ?"
@@ -400,12 +405,19 @@ def slide_files(pin_ids: list[str]) -> list[str]:
 
 
 def forget_vectors(pin_ids: list[str]) -> None:
-    """Эмбеддинги живут в .cache/vectors.json вне SQLite — иначе там навсегда
-    остаются векторы удалённого контента."""
+    """Эмбеддинги живут в .cache/vectors-user.json вне SQLite — иначе там
+    навсегда остаются векторы удалённого контента.
+
+    Файл трогаем, только если в индексе действительно что-то было: удаление
+    пина на стенде без ключа эмбеддингов не должно создавать пустой файл.
+    """
     if not pin_ids:
         return
+    before = len(vector_store.items)
     for pin_id in pin_ids:
         vector_store.remove(pin_id)
+    if len(vector_store.items) == before:
+        return
     try:
         vector_store.save()
     except OSError:

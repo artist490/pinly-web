@@ -6,7 +6,7 @@
 // Оба процесса живут в одном терминале: если один упал, второй гасится, чтобы
 // не остался полуживой сайт. Ctrl+C останавливает оба.
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -39,12 +39,26 @@ function run(name, command, args) {
 }
 
 let stopping = false;
+function stop(child) {
+  if (!child.pid || child.killed) return;
+  if (process.platform === "win32") {
+    // spawn(..., {shell:true}) на Windows запускает cmd.exe, и child.kill()
+    // снимает только его: python и next остаются держать порты 3000/8000.
+    // /T завершает всё дерево — это и было источником «порт занят».
+    try {
+      execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    } catch {
+      // процесс уже завершился сам — так бывает с тем, кто упал первым
+    }
+    return;
+  }
+  child.kill("SIGTERM");
+}
+
 function shutdown(code) {
   if (stopping) return;
   stopping = true;
-  for (const child of children) {
-    if (!child.killed) child.kill("SIGTERM");
-  }
+  for (const child of children) stop(child);
   setTimeout(() => process.exit(code), 300);
 }
 

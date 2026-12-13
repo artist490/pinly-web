@@ -17,6 +17,7 @@
 import html
 import logging
 import os
+import time
 from pathlib import Path
 
 import httpx
@@ -28,6 +29,11 @@ RESET_TEMPLATE = Path(__file__).resolve().parent / "templates" / "email" / "rese
 BREVO_URL = "https://api.brevo.com/v3/smtp/email"
 TIMEOUT_S = 10.0
 TRANSPORTS = ("brevo", "log", "dev", "capture")
+# Сколько помним последний отказ Brevo (квота, неверифицированный отправитель,
+# сеть). Пока помним, регистрация и повтор письма отвечают 503 вместо
+# «письмо отправлено» — иначе человек ждал код, которого не будет.
+FAILURE_TTL_S = 600.0
+_last_failure_at = 0.0
 
 # коды для локального стенда и тестов: email -> последний код. Живёт только
 # в памяти процесса и только при transport() != brevo.
@@ -65,6 +71,21 @@ def available() -> bool:
     """Можем ли выдать код так, чтобы человек его получил.
     Нет — регистрация обязана отказать до создания аккаунта."""
     return transport() in TRANSPORTS
+
+
+def _mark_failure() -> None:
+    global _last_failure_at
+    _last_failure_at = time.monotonic()
+
+
+def _mark_success() -> None:
+    global _last_failure_at
+    _last_failure_at = 0.0
+
+
+def healthy() -> bool:
+    """Не отказывал ли Brevo в последние FAILURE_TTL_S секунд."""
+    return time.monotonic() - _last_failure_at > FAILURE_TTL_S
 
 
 def immediate() -> bool:
@@ -140,10 +161,13 @@ def _deliver(address: str, subject: str, html_content: str, text_content: str) -
     except httpx.HTTPError as err:
         # тело ответа и адрес в лог не пишем: там персональные данные
         log.error("Brevo недоступен: %s", type(err).__name__)
+        _mark_failure()
         return False
     if res.status_code >= 400:
         log.error("Brevo отклонил письмо: HTTP %s", res.status_code)
+        _mark_failure()
         return False
+    _mark_success()
     return True
 
 
@@ -166,6 +190,7 @@ def send_code(to_email: str, code: str, minutes: int) -> bool:
         return True
     if mode != "brevo":
         log.error("письмо для %s не отправлено: транспорт не настроен", address)
+        _mark_failure()
         return False
 
     return _deliver(
@@ -192,6 +217,7 @@ def send_reset(to_email: str, url: str, minutes: int) -> bool:
         return True
     if mode != "brevo":
         log.error("письмо для %s не отправлено: транспорт не настроен", address)
+        _mark_failure()
         return False
 
     return _deliver(

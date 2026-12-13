@@ -13,7 +13,11 @@ import httpx
 from .cache import CACHE_DIR, cached
 from .sslctx import shared_ssl_context
 
-STORE_PATH = CACHE_DIR / "vectors.json"
+# Свой файл, отдельный от Node (.cache/vectors.json). Общий был ошибкой:
+# форматы и модели разные (Python — version 2 без model, Node — version 3
+# с model и другой размерностью), и каждая сторона молча затирала чужой
+# индекс. Первый же удалённый пин обнулял умный поиск до переиндексации.
+STORE_PATH = CACHE_DIR / "vectors-user.json"
 STORE_VERSION = 2
 BATCH = 32
 TIMEOUT_S = 30.0
@@ -60,7 +64,9 @@ def base36(n: int) -> str:
     return out or "0"
 
 
-# --- векторное хранилище (.cache/vectors.json, общий с Node-версией) ---
+# --- векторное хранилище Python (.cache/vectors-user.json) ---
+# Отдельный файл: у Node свой (.cache/vectors.json) с другой моделью и версией
+# формата. Общий файл каждая сторона затирала своим форматом.
 
 class VectorStore:
     def __init__(self) -> None:

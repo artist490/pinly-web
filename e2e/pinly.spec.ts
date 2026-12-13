@@ -703,14 +703,19 @@ test("жалоба с чужой страницы доходит до сводк
   });
 
   await open(page, "/pin/pin-1", { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "Пожаловаться" }).click();
+  // Жалоба живёт в меню «…» рядом с «Сохранить», а не ссылкой под описанием.
+  await page.getByRole("button", { name: "Ещё" }).click();
+  await page.getByRole("menuitem", { name: "Пожаловаться" }).click();
   await page.getByRole("menuitem", { name: "Спам или реклама" }).click();
+  // Отправка — только после подтверждения: случайный клик не должен молчать.
+  await page.getByRole("menu").getByRole("button", { name: "Отправить", exact: true }).click();
   await expect
     .poll(() =>
       sent.some((q) => q.includes("name=report") && q.includes("pin=pin-1") && q.includes("source=spam")),
     )
     .toBe(true);
-  await expect(page.locator("main").getByText(/Отмечено:/)).toBeVisible();
+  // «Отмечено» приходит тостом: меню к этому моменту уже закрыто.
+  await expect(page.getByText(/Отмечено:/)).toBeVisible();
 
   // сводка под замком: регистрируемся и читаем её тем же контекстом
   await open(page, "/signup");

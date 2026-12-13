@@ -251,7 +251,9 @@ def appeal_json(conn: sqlite3.Connection, r: sqlite3.Row) -> dict:
         "author": (user["display_name"] if user else "") or "Пользователь",
         "text": r["text"],
         "status": r["status"],
-        "createdAt": r["created_at"],
+        # как все остальные даты в API — миллисекунды; в секундах админка
+        # показывала «56 лет назад»
+        "createdAt": int(r["created_at"] * 1000),
     }
 
 

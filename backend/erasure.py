@@ -26,6 +26,10 @@ def erase_pin(pin: sqlite3.Row) -> None:
         social.remove_pin_rows(conn, pin_id)
         # уведомления о лайках/сохранениях/комментариях мёртвого пина не нужны
         notifications.remove_pin_rows(conn, pin_id)
+        # строковые ссылки без FK на pins: в группах иначе оставалась карточка
+        # с битой картинкой, а апелляция на удалённый пин висела открытой
+        conn.execute("delete from group_pins where pin_id = ?", (pin_id,))
+        conn.execute("delete from appeals where pin_id = ?", (pin_id,))
         pins.remove_row(conn, pin_id)
     # файлы и эмбеддинги — вне транзакции: их не за что откатывать
     pins.forget_files([pin])
@@ -42,8 +46,10 @@ def erase_account(user: sqlite3.Row) -> None:
     в таблице — это ПД, которые мы больше не имеем права хранить."""
     user_id = user["id"]
     with connection() as conn:
-        # собираем артефакты заранее: каскад по users(id) их унесёт
-        rows = pins.pins_of_user(conn, user_id)
+        # собираем артефакты заранее: каскад по users(id) их унесёт.
+        # include_hidden: pins_of_user по умолчанию отдаёт только видимые, и у
+        # скрывшегося за модерацию пина обложка оставалась на диске навсегда.
+        rows = pins.pins_of_user(conn, user_id, include_hidden=True)
         filenames = media.file_names_of_user(conn, user_id)
         slide_names = slides.filenames_of_user(conn, user_id)
         # Доски, пины, лайки, подписки, комментарии, уведомления и участия в

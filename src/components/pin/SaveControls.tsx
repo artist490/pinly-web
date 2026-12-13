@@ -14,15 +14,25 @@ import { useBoards, useBoardsActions, useBoardsSelection } from "@/lib/state/boa
 import { useUser } from "@/lib/state/session";
 import { boardPinCount } from "@/lib/plural";
 import { apiAddGroupPin, apiPostableGroups } from "@/lib/api/groups";
-import { IconChevronDown, IconCheck } from "@/components/ui/Icons";
+import { IconChevronDown, IconCheck, IconFolder } from "@/components/ui/Icons";
 import { useToast } from "@/components/ui/Toast";
 import { track } from "@/lib/track";
 
-export function SaveControls({ pin, size = "compact" }: { pin: Pin; size?: "compact" | "large" }) {
+// mini — компактный выбор доски для ряда действий на странице пина: на 360 px
+// название доски в один ряд с «Сохранить» не влезает (остаётся 3 px текста),
+// поэтому в кнопке живёт иконка, а имя — в метке, меню и тосте.
+export function SaveControls({
+  pin,
+  size = "compact",
+}: {
+  pin: Pin;
+  size?: "compact" | "large" | "mini";
+}) {
   const { setActiveBoardId, createBoard, togglePin, isSavedIn } = useBoardsActions();
   // Только id/название активной доски, без массива: карточка ленты не должна
   // перерисовываться, когда доски меняются целиком.
   const { activeBoardId, activeBoardTitle, ready } = useBoardsSelection();
+  const { show } = useToast();
   const [open, setOpen] = useState(false);
 
   const savedHere = activeBoardId ? isSavedIn(activeBoardId, pin.id) : false;
@@ -43,27 +53,41 @@ export function SaveControls({ pin, size = "compact" }: { pin: Pin; size?: "comp
   const quickSave = async () => {
     try {
       let boardId = activeBoardId;
-      if (!boardId) boardId = (await createBoard("Моя доска")).id;
+      let title = activeBoardTitle;
+      if (!boardId) {
+        const board = await createBoard("Моя доска");
+        boardId = board.id;
+        title = board.title;
+      }
       const already = isSavedIn(boardId, pin.id);
       togglePin(boardId, pin);
       setActiveBoardId(boardId);
-      if (!already) track.pinSave(pin.id, boardId, pin.category);
+      // Тост называет доску: без него после нажатия не понять, куда лёг пин.
+      if (!already) {
+        show(`Сохранено в «${title ?? "Моя доска"}»`);
+        track.pinSave(pin.id, boardId, pin.category);
+      }
     } catch {
       // причину уже показал store — здесь только гасим неисполненное обещание
     }
   };
 
   const large = size === "large";
-  const triggerClass = large
-    ? "flex min-h-11 items-center gap-1 rounded-full bg-surface px-4 text-sm font-semibold text-foreground hover:bg-surface-hover"
-    : "flex min-h-11 max-w-28 items-center gap-2 rounded-full bg-background/95 px-3 text-xs font-semibold text-foreground hover:bg-background";
+  const mini = size === "mini";
+  const triggerClass = mini
+    ? "flex h-11 w-11 items-center justify-center gap-0.5 rounded-full bg-surface text-foreground hover:bg-surface-hover"
+    : large
+      ? "flex min-h-11 items-center gap-1 rounded-full bg-surface px-4 text-sm font-semibold text-foreground hover:bg-surface-hover"
+      : "flex min-h-11 max-w-28 items-center gap-2 rounded-full bg-background/95 px-3 text-xs font-semibold text-foreground hover:bg-background";
   const saveClass = savedHere
-    ? "flex min-h-9 items-center justify-center rounded-full bg-foreground px-3 text-xs font-semibold text-background sm:min-h-11 sm:px-5 sm:text-sm"
+    ? mini
+      ? "flex min-h-11 items-center justify-center rounded-full bg-foreground px-4 text-sm font-semibold text-background"
+      : "flex min-h-9 items-center justify-center rounded-full bg-foreground px-3 text-xs font-semibold text-background sm:min-h-11 sm:px-5 sm:text-sm"
     : "flex min-h-11 items-center justify-center rounded-full bg-accent-fill px-4 text-sm font-semibold text-accent-on hover:brightness-110";
 
   return (
     <div className="relative">
-      <div className="flex items-stretch gap-1">
+      <div className="flex items-center gap-1">
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
@@ -75,8 +99,17 @@ export function SaveControls({ pin, size = "compact" }: { pin: Pin; size?: "comp
           aria-label={`Доска для сохранения «${pin.title}»: ${activeBoardTitle ?? "выбрать"}`}
           className={triggerClass}
         >
-          <span className="truncate">{activeBoardTitle ?? "Доска"}</span>
-          <IconChevronDown size={12} />
+          {mini ? (
+            <>
+              <IconFolder size={17} />
+              <IconChevronDown size={10} />
+            </>
+          ) : (
+            <>
+              <span className="truncate">{activeBoardTitle ?? "Доска"}</span>
+              <IconChevronDown size={12} />
+            </>
+          )}
         </button>
         <button
           type="button"
@@ -97,7 +130,7 @@ export function SaveControls({ pin, size = "compact" }: { pin: Pin; size?: "comp
             className="fixed inset-0 z-40 cursor-default"
             onClick={() => setOpen(false)}
           />
-          <BoardMenu pin={pin} large={large} onClose={() => setOpen(false)} />
+          <BoardMenu pin={pin} large={size !== "compact"} onClose={() => setOpen(false)} />
         </>
       )}
     </div>

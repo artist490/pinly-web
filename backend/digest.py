@@ -9,7 +9,6 @@
 # только счёт, не список.
 
 import logging
-import os
 import time
 from html import escape
 
@@ -18,10 +17,11 @@ from .db import connection
 
 log = logging.getLogger("pinly.digest")
 
-# внешние ссылки в письме: бэкенд не знает свой публичный адрес,
-# задаётся окружением
+# внешние ссылки в письме: тот же адрес, что у писем подтверждения —
+# PINLY_PUBLIC_URL, затем NEXT_PUBLIC_SITE_URL. Раньше здесь читался только
+# первый, и прод по README рассылал ссылки на localhost.
 def public_url() -> str:
-    return (os.environ.get("PINLY_PUBLIC_URL") or "http://localhost:3000").rstrip("/")
+    return mail.public_url()
 
 
 def _subscribers(conn) -> list[dict]:

@@ -26,7 +26,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from .db import DATA_DIR, WEB_ROOT, connection, init_db
-from . import jobs, mail, ratelimit
+from . import jobs, mail, push, ratelimit
 from .embeddings import store
 from .routers import auth, boards, chats, events, feed as feed_routes
 from .routers import (
@@ -120,17 +120,24 @@ async def lifespan(_app: FastAPI):
     mail.startup_check()
     store.load()
     worker = None
+    pusher = None
     if jobs.enabled() and not jobs.inline():
         worker = asyncio.create_task(jobs.worker_loop())
+        # синхронные маршруты кладут пуши в память процесса: перекладываем
+        # очередь в jobs из живого цикла (push.pending_loop)
+        pusher = asyncio.create_task(push.pending_loop())
     log.info("pinly backend ready (data dir %s)", DATA_DIR)
     yield
-    if worker is not None:
-        worker.cancel()
-        # даём воркеру корректно выйти: отмена всплывает в нём как CancelledError
-        try:
-            await worker
-        except asyncio.CancelledError:
-            pass
+    for task in (worker, pusher):
+        if task is not None:
+            task.cancel()
+    # даём задачам корректно выйти: отмена всплывает в них как CancelledError
+    for task in (worker, pusher):
+        if task is not None:
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")

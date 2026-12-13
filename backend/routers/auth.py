@@ -56,8 +56,9 @@ def auth_register(body: RegisterBody, request: Request, background: BackgroundTa
     имея к нему доступа, и получить права владельца по PINLY_OWNER_EMAIL.
     """
     ratelimit.rate_limit(request, "auth")
-    if not mail.available():
-        # не создаём аккаунт, который заведомо нечем подтвердить
+    if not mail.available() or not mail.healthy():
+        # не создаём аккаунт, который заведомо нечем подтвердить (нет
+        # транспорта или Brevo уже отказывал — см. mail.healthy)
         raise HTTPException(503, "email_unavailable")
     row = accounts.register(
         body.email, body.password, body.display_name, body.consent, request.headers.get("user-agent")
@@ -95,6 +96,10 @@ def auth_resend_code(
     зарегистрирован адрес или нет. Частоту держат IP и адресный счётчик.
     """
     ratelimit.rate_limit(request, "auth-resend", limit=10, window_s=600.0)
+    if not mail.healthy():
+        # Ответ по-прежнему не зависит от адреса, но теперь честный: если
+        # Brevo только что отказал, «письмо отправлено» было ложью.
+        raise HTTPException(503, "email_unavailable")
     address = verification.normalise_email(body.email)
     if accounts.EMAIL_RE.match(address):
         ratelimit.rate_limit_key(f"resend-email:{address}", 3, 600.0)
@@ -276,7 +281,7 @@ def auth_password_forgot(
     """Запросить ссылку сброса. Ответ всегда одинаковый: по нему нельзя
     узнать, зарегистрирован адрес или нет."""
     ratelimit.rate_limit(request, "auth-forgot", limit=10, window_s=600.0)
-    if not mail.available():
+    if not mail.available() or not mail.healthy():
         raise HTTPException(503, "email_unavailable")
     address = body.email.strip().lower()
     if accounts.EMAIL_RE.match(address):

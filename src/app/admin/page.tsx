@@ -30,6 +30,9 @@ const TARGET_HREFS: Record<AdminReport["targetType"], (id: string) => string> = 
   pin: (id) => `/pin/${id}`,
   board: (id) => `/board/${id}`,
   user: (id) => `/profile/${id}`,
+  // жалоба на группу приходила с targetType "group", а ключа не было:
+  // TARGET_HREFS[...] давал undefined, и вся панель падала с TypeError
+  group: (id) => `/group/${id}`,
 };
 
 // Основное действие по типу цели: пин скрываем, живого человека — баним.
@@ -59,7 +62,13 @@ function ReportRow({
   const href = TARGET_HREFS[report.targetType](report.targetId);
   const primary = primaryAction(report);
   const targetLabel =
-    report.targetType === "pin" ? "Пин" : report.targetType === "board" ? "Доска" : "Профиль";
+    report.targetType === "pin"
+      ? "Пин"
+      : report.targetType === "board"
+        ? "Доска"
+        : report.targetType === "group"
+          ? "Группа"
+          : "Профиль";
   return (
     <li className="flex flex-wrap items-center gap-3 rounded-2xl bg-surface-card px-4 py-3">
       <div className="min-w-0 flex-1">

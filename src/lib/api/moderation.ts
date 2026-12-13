@@ -2,7 +2,9 @@
 
 import { isStatus, requestJson } from "@/lib/api/http";
 
-export type ReportTargetType = "pin" | "board" | "user";
+// group — жалоба на группу: бэкенд её принимает (TARGET_TYPES), а в панели
+// такой targetType раньше роняла всю очередь (TARGET_HREFS[group] === undefined)
+export type ReportTargetType = "pin" | "board" | "user" | "group";
 export type ReportReason = "spam" | "copyright" | "offensive";
 
 export type AdminReport = {

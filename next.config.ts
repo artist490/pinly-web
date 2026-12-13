@@ -38,6 +38,9 @@ const BACKEND_PREFIXES = [
   "/api/reports",
   "/api/admin",
   "/api/groups",
+  // Регистрация push-токена нативного приложения: без этого префикса запрос
+  // получал 404 от Next, и пуши в приложении не включались.
+  "/api/devices",
 ];
 
 const BACKEND_EXACT = [
@@ -45,8 +48,13 @@ const BACKEND_EXACT = [
   "/api/ev",
   "/api/ev/summary",
   "/api/ev/board",
+  // Цифры автора в профиле: запрос идёт из браузера (AuthorStats), и без этой
+  // строки Next отвечал 404 HTML, а блок показывал «Цифры не загрузились».
+  "/api/ev/author",
   "/api/img/download",
   "/api/feed/subscriptions",
+  // Апелляции: нужны нативному приложению, оно ходит на origin сайта.
+  "/api/appeals",
 ];
 
 function toBackend(backend: string, path: string) {
@@ -97,37 +105,37 @@ const SECURITY_HEADERS = [
   // Браузеру нечего угадывать тип. Загрузки и прокси уже отдают nosniff,
   // здесь — на весь сайт, включая HTML-страницы.
   { key: "X-Content-Type-Options", value: "nosniff" },
-  // Встраиваний нет ни у одного экрана: форма входа в iframe — это кликджекинг
-  { key: "X-Frame-Options", value: "DENY" },
+  // X-Frame-Options здесь намеренно отсутствует. Запрет встраивания держит
+  // frame-ancestors 'none' в CSP, а X-Frame-Options не умеет «разрешить только
+  // /embed»: пока он стоял в этом списке, правило для /embed не работало —
+  // в Next при совпадении побеждает последнее правило, а снять заголовок
+  // отдельным правилом нельзя. Ответы /api/* идут мимо этих заголовков, и там
+  // DENY по-прежнему ставит сам FastAPI (см. backend/server.py).
   // Полный адрес страницы уходит только на свой origin; внешним хостам
   // (CDN картинок) достаётся лишь имя домена
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+  // camera=(self): веб-камера нужна поиску по фото на ПК (getUserMedia).
+  // При camera=() браузер отказывал всегда, а подсказка советовала «разрешить
+  // доступ в настройках сайта» — чего настройки сделать не могут.
+  { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=()" },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
 ];
+
+// Заставка пина на чужом сайте: тот же CSP, но встраивание разрешено всем.
+// Собираем из общего, чтобы не разъезжаться по script-src и img-src: страница
+// /embed — обычная страница Next, её RSC-пейлоад инлайнится.
+const EMBED_CSP = CSP.replace("frame-ancestors 'none'", "frame-ancestors *");
 
 const nextConfig: NextConfig = {
   cacheComponents: true,
   // Dev-ресурсы (HMR, служебные скрипты) по умолчанию отдаются только localhost;
   // без этого страница с телефона по LAN-адресу не гидратируется.
-  allowedDevOrigins: ["192.168.0.162"],
+  // `*` заменяет ровно один сегмент имени, поэтому после смены адреса по DHCP
+  // (было .162, стало .163) стенд продолжает работать.
+  allowedDevOrigins: ["192.168.0.162", "192.168.0.*"],
   partialPrefetching: true,
   async headers() {
     return [
-      {
-        // Встраивание пина на чужих сайтах (C1): iframe разрешён всем.
-        // X-Frame-Options не отправляем вовсе — он не умеет «только разрешённым»;
-        // CSP frame-ancestors * заменяет его на этом пути.
-        source: "/embed/:path*",
-        headers: [
-          {
-            key: "Content-Security-Policy",
-            value: `default-src 'self'; img-src 'self' data: blob: https://images.weserv.nl; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-ancestors *`,
-          },
-          { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-        ],
-      },
       {
         // Service worker обязан обновляться: браузер проверяет скрипт на
         // каждый заход, и кэш здесь ломал бы обновления бэкенда логики.
@@ -143,6 +151,14 @@ const nextConfig: NextConfig = {
         // начинаются именно с ответов API.
         source: "/(.*)",
         headers: SECURITY_HEADERS,
+      },
+      {
+        // Встраивание пина на чужих сайтах (C1): iframe разрешён всем.
+        // Правило обязано идти ПОСЛЕ глобального: при совпадении двух правил
+        // в Next побеждает последнее, иначе frame-ancestors 'none' из /(.*)
+        // закрывает iframe (проверено: /embed/pin/* уходил с DENY).
+        source: "/embed/:path*",
+        headers: [{ key: "Content-Security-Policy", value: EMBED_CSP }],
       },
     ];
   },
