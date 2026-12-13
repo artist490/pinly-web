@@ -435,10 +435,18 @@ html[data-splash="burst"] .splash {
   /* Снег уходит вместе с заставкой, а не обрывается: в фазе hidden экран
      тает 0.35 с, и слой должен гаснуть в том же темпе. */
   transition: opacity 0.35s ease;
+  /* Fail-closed: слой скрыт по умолчанию и раскрывается только двумя
+     фазами заставки. Раньше было наоборот (opacity: 1 везде, гасил только
+     html[data-splash="hidden"]), и при data-splash="skipped" — а это каждый
+     повторный заход в той же сессии — 31 снежинка висела поверх страницы с
+     z-index 85 до перезагрузки. Выключатель сезона её не касался: он гасит
+     только .snowfall. */
+  opacity: 0;
 }
 
-html[data-splash="hidden"] .splash-snow {
-  opacity: 0;
+html[data-splash="on"] .splash-snow,
+html[data-splash="burst"] .splash-snow {
+  opacity: 1;
 }
 
 .splash-flake {

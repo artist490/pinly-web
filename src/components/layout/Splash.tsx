@@ -16,7 +16,7 @@ import { LogoMark } from "@/components/ui/LogoMark";
 import { IconSnowflake } from "@/components/ui/Icons";
 import { Intro } from "@/components/onboarding/Intro";
 import { introSeen, markIntroSeen } from "@/lib/onboarding";
-import { seasonActive, applySeasonParam } from "@/lib/season";
+import { SEASON_CHANGED_EVENT, SEASON_OFF_KEY, seasonActive, applySeasonParam } from "@/lib/season";
 
 // Снежинка в заставке. Слой (0 — дальний, 2 — ближний) задаёт размер,
 // прозрачность и скорость: дальние мельче и медленнее, ближние крупнее и
@@ -91,8 +91,14 @@ export function Splash() {
   }, []);
 
   useEffect(() => {
-    // Сезон решаем на клиенте и только один раз: дата устройства не совпадает
-    // с серверной, а гидрация иначе ругалась бы на расхождение разметки.
+    // Сезон решаем на клиенте: дата устройства не совпадает с серверной, а
+    // гидрация иначе ругалась бы на расхождение разметки.
+    const root = document.documentElement;
+    // Снег заставки живёт только пока заставка на экране. При повторном заходе
+    // в той же сессии splash-init.js ставит data-splash="skipped": ни экрана,
+    // ни фона за ним нет, и сгенерированный слой — просто мусор поверх страницы
+    // (z-index 85), который переживал выключатель сезона.
+    const splashRunning = () => root.dataset.splash === "on";
     const id = window.setTimeout(() => {
       applySeasonParam(window.location.search);
       const active = seasonActive();
@@ -100,9 +106,41 @@ export function Splash() {
       // Снег нужен уже в фазе "on" — он идёт всё время, пока экран виден,
       // а не вылетает в момент выхода. Поэтому генерируем сразу, не дожидаясь
       // data-splash="burst".
-      if (active) setSnow(makeSnow());
+      if (active && splashRunning()) setSnow(makeSnow());
     }, 0);
-    return () => window.clearTimeout(id);
+
+    // Выключатель в настройках и ?season=off касаются всего снега на сайте,
+    // а не только того, что живёт в SeasonSnow: этот слой в другом дереве.
+    const onChange = () => {
+      const active = seasonActive();
+      setSeason(active);
+      if (!active) setSnow(null);
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === SEASON_OFF_KEY) onChange();
+    };
+    window.addEventListener(SEASON_CHANGED_EVENT, onChange);
+    window.addEventListener("storage", onStorage);
+
+    // Заставка закончилась — снимаем слой: 31 бесконечная CSS-анимация над
+    // страницей до конца сессии не нужна никому, а на слабых машинах это
+    // заметный расход композитора.
+    let clearId = 0;
+    const observer = new MutationObserver(() => {
+      if (root.dataset.splash !== "hidden" || clearId) return;
+      // 0.35 с — столько длится фейд слоя (transition в globals.css):
+      // убираем после него, иначе снег обрывается рывком.
+      clearId = window.setTimeout(() => setSnow(null), 400);
+    });
+    observer.observe(root, { attributes: true, attributeFilter: ["data-splash"] });
+
+    return () => {
+      window.clearTimeout(id);
+      window.clearTimeout(clearId);
+      window.removeEventListener(SEASON_CHANGED_EVENT, onChange);
+      window.removeEventListener("storage", onStorage);
+      observer.disconnect();
+    };
   }, []);
 
   return (
