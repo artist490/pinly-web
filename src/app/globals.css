@@ -48,7 +48,7 @@
   --surface-card: rgba(255, 255, 255, 0.05);
   --surface-hover: rgba(255, 255, 255, 0.12);
   --border: rgba(255, 255, 255, 0.1);
-  --muted: #9ca3af;
+  --muted: #a8afb9;
   --danger: #f87171; /* red-600 на тёмном фоне даёт 3:1 — для текста мало */
   --scrim: rgba(0, 0, 0, 0.65);
   --elev-card: 0 6px 20px rgba(0, 0, 0, 0.55);
@@ -614,7 +614,9 @@ html[data-splash="on"] body {
 .snowfall {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  /* Ниже карточки пина и комментариев (они поднимаются до z-30): снег живёт
+     на фоне страницы и не ложится частицами поверх текста и кнопок. */
+  z-index: 20;
   pointer-events: none;
   overflow: hidden;
 }
@@ -1354,5 +1356,120 @@ html[data-intro="on"] body {
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* Masonry-сетка: раскладку считает components/ui/MasonryGrid.tsx и отдаёт
+   каждой карточке колонку (--cN), строку (--rN), высоту ячейки (--sN), где
+   N — число колонок, и высоту рамки картинки (--h). Здесь только геометрия:
+   выбор варианта по ширине экрана, ширина колонки, высота строки.
+
+   Контейнерная единица (cqw) привязывает их к ширине самой сетки, а не окна,
+   поэтому сетка одинакова в полной ширине и в узкой колонке профиля.
+
+   Ширина колонки округляется вниз до (строк на колонку) / точность браузера
+   (1/64 px в Chrome и Safari, 1/60 в Firefox — его шаг в @supports ниже), так
+   что строка = колонка / 20 всегда представима точно. Без этого браузер
+   молча обрезает высоту каждой строки, на карточке в сотни строк набегали
+   пиксели, и отступ между карточками гулял. Неокруглённые доли пикселя
+   остаются по краям сетки. */
+.masonry {
+  container-type: inline-size;
+}
+
+.masonry-grid {
+  --masonry-col: round(down, calc((100cqw - 1rem) / 2), 0.3125px);
+  display: grid;
+  grid-template-columns: repeat(2, var(--masonry-col));
+  column-gap: 1rem;
+  justify-content: center;
+  grid-auto-rows: calc(var(--masonry-col) / 20);
+}
+
+.masonry-item {
+  grid-column: var(--c2);
+  grid-row: var(--r2) / span var(--s2);
+}
+
+/* Рамка картинки — ровно --h строк: картинка занимает ячейку целиком, и
+   отступ до следующей карточки всегда равен целому числу строк. Без этого
+   высота копила бы остаток округления каждой карточки. */
+.masonry-item .pin-skeleton {
+  height: calc(var(--h) * var(--masonry-col) / 20);
+}
+
+@media (min-width: 40rem) {
+  .masonry-grid {
+    --masonry-col: round(down, calc((100cqw - 2rem) / 3), 0.3125px);
+    grid-template-columns: repeat(3, var(--masonry-col));
+  }
+
+  .masonry-item {
+    grid-column: var(--c3);
+    grid-row: var(--r3) / span var(--s3);
+  }
+}
+
+@media (min-width: 64rem) {
+  .masonry-grid {
+    --masonry-col: round(down, calc((100cqw - 3rem) / 4), 0.3125px);
+    grid-template-columns: repeat(4, var(--masonry-col));
+  }
+
+  .masonry-item {
+    grid-column: var(--c4);
+    grid-row: var(--r4) / span var(--s4);
+  }
+}
+
+@media (min-width: 80rem) {
+  .masonry-grid {
+    --masonry-col: round(down, calc((100cqw - 4rem) / 5), 0.3125px);
+    grid-template-columns: repeat(5, var(--masonry-col));
+  }
+
+  .masonry-item {
+    grid-column: var(--c5);
+    grid-row: var(--r5) / span var(--s5);
+  }
+}
+
+/* Подборка к одной работе («Похожие идеи») не разрастается до пяти колонок:
+   это не лента, а несколько соседей, и на широком экране пятёрка дробит её
+   на мелочь. Лента те же правила оставляет как были. */
+@media (min-width: 80rem) {
+  .masonry--max4 .masonry-grid {
+    --masonry-col: round(down, calc((100cqw - 3rem) / 4), 0.3125px);
+    grid-template-columns: repeat(4, var(--masonry-col));
+  }
+
+  .masonry--max4 .masonry-item {
+    grid-column: var(--c4);
+    grid-row: var(--r4) / span var(--s4);
+  }
+}
+
+/* Firefox: та же ширина колонки, но кратная 1/60 px (20 / 60) */
+@supports (-moz-appearance: none) {
+  .masonry-grid {
+    --masonry-col: round(down, calc((100cqw - 1rem) / 2), calc(20px / 60));
+  }
+
+  @media (min-width: 40rem) {
+    .masonry-grid {
+      --masonry-col: round(down, calc((100cqw - 2rem) / 3), calc(20px / 60));
+    }
+  }
+
+  @media (min-width: 64rem) {
+    .masonry-grid {
+      --masonry-col: round(down, calc((100cqw - 3rem) / 4), calc(20px / 60));
+    }
+  }
+
+  @media (min-width: 80rem) {
+    .masonry-grid {
+      --masonry-col: round(down, calc((100cqw - 4rem) / 5), calc(20px / 60));
+    }
   }
 }

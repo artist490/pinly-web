@@ -114,7 +114,9 @@ export function FilterChips<T extends string>({
   value,
   onChange,
 }: {
-  options: { value: T; label: string }[];
+  // readonly: страницы передают списки через `as const`, и требование
+  // изменяемого массива ломало типизацию всех фильтров админки.
+  options: readonly { value: T; label: string }[];
   value: T;
   onChange: (v: T) => void;
 }) {

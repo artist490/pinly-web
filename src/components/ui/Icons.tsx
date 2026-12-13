@@ -258,6 +258,27 @@ export function IconMessage({ size = 20, className }: IconProps) {
   );
 }
 
+// Ещё: три точки в ряд — меню действий страницы пина.
+export function IconMore({ size = 20, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <circle cx="5.5" cy="12" r="1.35" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.35" fill="currentColor" stroke="none" />
+      <circle cx="18.5" cy="12" r="1.35" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+// Флаг: жалоба на работу.
+export function IconFlag({ size = 20, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="M6 21V4" />
+      <path d="M6 4.6h9.6l-1.8 3.4 1.8 3.4H6" />
+    </svg>
+  );
+}
+
 // Код: скобки вставки фрагмента кода (кнопка «Встроить»).
 export function IconCode({ size = 20, className }: IconProps) {
   return (
