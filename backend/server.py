@@ -27,7 +27,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
-from .db import DATA_DIR, WEB_ROOT, connection, init_db
+from .db import DATA_DIR, DB_PATH, WEB_ROOT, connection, init_db
 from . import jobs, mail, ratelimit
 from .embeddings import store
 from .routers import auth, boards, chats, events, feed as feed_routes
@@ -154,6 +154,24 @@ def warm_models() -> None:
         log.exception("прогрев переводчика не удался")
 
 
+STARTED_AT = time.time()
+
+
+def _maintenance_once() -> None:
+    """Чистка накопившегося мусора при старте: раз за процесс, фоном.
+
+    events/email_codes/password_resets только растут (см. docs/maintenance-plan.md),
+    а руками ходить на сервер ради delete никто не будет. Ошибки — в лог.
+    """
+    try:
+        from . import maintenance
+
+        report = maintenance.run()
+        log.info("maintenance: %s", report)
+    except Exception:
+        log.exception("maintenance не удалась")
+
+
 async def lifespan(_app: FastAPI):
     configure_logging()
     init_sentry()
@@ -161,6 +179,7 @@ async def lifespan(_app: FastAPI):
     store.load()
     # Прогрев в фоне: сайт начинает отвечать сразу, модели догружаются сами.
     threading.Thread(target=warm_models, name="warm-models", daemon=True).start()
+    threading.Thread(target=_maintenance_once, name="maintenance", daemon=True).start()
     worker = None
     if jobs.enabled() and not jobs.inline():
         worker = asyncio.create_task(jobs.worker_loop())
@@ -285,7 +304,14 @@ def create_app() -> FastAPI:
             failed = conn.execute(
                 "select count(*) as c from jobs where status = 'failed'"
             ).fetchone()["c"]
-        return {"ok": True, "jobs": {"queued": queued, "failed": failed}}
+        # uptime и размер БД: мониторинг отличает «перезапустился» от
+        # «живёт неделю», а рост базы виден без захода на машину.
+        return {
+            "ok": True,
+            "uptime_s": int(time.time() - STARTED_AT),
+            "db_bytes": DB_PATH.stat().st_size if DB_PATH.exists() else 0,
+            "jobs": {"queued": queued, "failed": failed},
+        }
 
     # Фронтенд попадает сюда через rewrites в next.config.ts.
     app.include_router(auth.router)  # /api/auth/*

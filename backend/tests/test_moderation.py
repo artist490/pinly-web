@@ -7,6 +7,9 @@
 
 import sqlite3
 
+import os
+import uuid
+
 import pytest
 
 from backend.db import DB_PATH
@@ -182,12 +185,15 @@ def test_dismiss_resolves_without_action(client, user, register):
 
 @pytest.fixture
 def owner_env(monkeypatch):
-    monkeypatch.setenv("PINLY_OWNER_EMAIL", "owner@example.test")
+    # Уникальный адрес на тест: фиксированный "owner@example.test" сталкивался
+    # сам с собой, когда два теста с ним попадали в один xdist-воркер
+    # (общая БД) - второй получал email_taken.
+    monkeypatch.setenv("PINLY_OWNER_EMAIL", f"owner-{uuid.uuid4().hex[:8]}@example.test")
     monkeypatch.delenv("PINLY_ENV", raising=False)
 
 
 def test_admin_gate_owner_email(client, register, owner_env):
-    owner = register(email="owner@example.test")
+    owner = register(email=os.environ["PINLY_OWNER_EMAIL"])
     stranger = register(display_name="Чужой")
 
     assert client.get("/api/admin/reports", cookies=stranger.cookies).status_code == 403
