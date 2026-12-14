@@ -15,6 +15,10 @@ import tempfile
 # Каталог данных подменяется ДО импорта приложения: пути вычисляются
 # в момент импорта backend.accounts.
 os.environ["PINLY_DATA_DIR"] = tempfile.mkdtemp(prefix="pinly-tests-")
+# Кэш — отдельно от данных: backend/cache.py уважает PINLY_CACHE_DIR, иначе
+# прогон с живой моделью писал бы вектора тестовых пинов в боевой
+# .cache/vectors.json (этот файл делит Node-сторона).
+os.environ["PINLY_CACHE_DIR"] = tempfile.mkdtemp(prefix="pinly-cache-")
 os.environ["PINLY_JWT_SECRET"] = "test-secret-0123456789"
 # 600k итераций PBKDF2 на каждый вход — это минута на прогон; в тестах хватает
 # минимума, проверяется же логика, а не стойкость хеша.

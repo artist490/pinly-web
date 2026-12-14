@@ -4,12 +4,18 @@
 
 import hashlib
 import json
+import os
 import re
 import time
 from pathlib import Path
 
-CACHE_DIR = Path(__file__).resolve().parent.parent / ".cache"
-CACHE_DIR.mkdir(exist_ok=True)
+# PINLY_CACHE_DIR — для тестов и второго стенда: conftest перенаправляет
+# кэш в свой temp-каталог, иначе прогон тестов с живой моделью затирает
+# боевой .cache/vectors.json тестовыми пинами (общий файл с Node-стороной).
+CACHE_DIR = Path(
+    os.environ.get("PINLY_CACHE_DIR") or Path(__file__).resolve().parent.parent / ".cache"
+)
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
 CACHE_TTL_MS = 24 * 60 * 60 * 1000
 FAIL_TTL_BASE_S = 30  # пауза после неудачи, удваивается с каждой следующей
 FAIL_TTL_MAX_S = 15 * 60
