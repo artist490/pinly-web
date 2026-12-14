@@ -22,3 +22,8 @@ sentry-sdk==3.1.0
 # (python -m backend.local_embed.export_onnx), см. docs/ruclip-plan.md.
 numpy==2.4.4
 onnxruntime==1.32.0
+# Переводчик запросов ru<->en (backend/translate): OPUS-MT-tiny, int8-ONNX.
+# sentencepiece — токенизатор Marian (source.spm/target.spm), tokenizers
+# здесь не нужен: у Marian нет fast-токенизатора, читаем spm напрямую.
+# torch и optimum нужны только разовому экспорту (export_onnx.py).
+sentencepiece==0.2.3

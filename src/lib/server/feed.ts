@@ -18,7 +18,7 @@ import { getXkcdPin, xkcdPins } from "@/lib/server/providers/xkcd";
 import { embedTexts, embeddingsEnabled } from "@/lib/server/providers/embeddings";
 import { loadStore, searchVectors } from "@/lib/server/vector-store";
 import { MEME_QUERIES, queriesFor } from "@/lib/server/queries";
-import { backendJson } from "@/lib/server/backend";
+import { BACKEND_URL, backendJson } from "@/lib/server/backend";
 
 export { SESSION_COOKIE } from "@/lib/server/backend";
 export type { FeedPage };
@@ -294,12 +294,18 @@ function lexicalBoost(pin: Pin, query: string): number {
 // были недостижимы.
 async function semanticSearch(query: string, limit: number): Promise<Array<{ pin: Pin; score: number }>> {
   if (!embeddingsEnabled()) return [];
-  const variants = [query, toCyrillic(query)].filter((q): q is string => Boolean(q));
-  const [store, embeddings] = await Promise.all([loadStore(), embedTexts(variants)]);
+  // ruCLIP понимает только русский, поэтому латинский запрос пробуем и в
+  // переводе на русский (локальный OPUS-MT-tiny), и в самодельном транслите —
+  // он бесплатный и покрывает случаи, когда переводчик молчит.
+  const variants = [query, toCyrillic(query)];
+  const translated = await translateToRussian(query).catch(() => null);
+  if (translated && !variants.includes(translated)) variants.push(translated);
+  const usable = variants.filter((q): q is string => Boolean(q));
+  const [store, embeddings] = await Promise.all([loadStore(), embedTexts(usable)]);
   if (store.items.length === 0 || !embeddings?.length) return [];
 
   const seen = new Map<string, { pin: Pin; score: number }>();
-  for (let i = 0; i < variants.length; i++) {
+  for (let i = 0; i < usable.length; i++) {
     const emb = embeddings[i];
     if (!emb) continue;
     const hits = await searchVectors(emb, limit);
@@ -314,6 +320,42 @@ async function semanticSearch(query: string, limit: number): Promise<Array<{ pin
   return [...seen.values()].sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
+// Порог круглого перевода: косинус оригинала и возврата по ruCLIP. Замер на
+// осмысленных запросах даёт 0.9+; разъехавшийся перевод (модель не знает слов)
+// падает ниже 0.7. Ниже порога запрос наружу не переводим — сомнительный
+// перевод внешнему API хуже, чем его отсутствие.
+const ROUNDTRIP_MIN_COSINE = Number(process.env.TRANSLATE_MIN_COSINE ?? 0.75);
+
+/** Перевод запроса на английский для внешних API или null, если ненадёжен. */
+async function translateForExternal(query: string): Promise<string | null> {
+  if (!/[а-яё]/i.test(query)) return null; // уже латиница — перевод не нужен
+  const payload = await fetch(`${BACKEND_URL}/api/translate`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text: query, roundtrip: true }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!payload.ok) return null;
+  const data = (await payload.json()) as { translated?: string; roundtripCosine?: number };
+  if (!data.translated) return null;
+  if ((data.roundtripCosine ?? 0) < ROUNDTRIP_MIN_COSINE) return null;
+  return data.translated;
+}
+
+/** Латинский запрос → русский для ruCLIP: обратное направление той же пары. */
+async function translateToRussian(query: string): Promise<string | null> {
+  if (!/[a-z]/i.test(query) || /[а-яё]/i.test(query)) return null;
+  const payload = await fetch(`${BACKEND_URL}/api/translate`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text: query, target: "ru" }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!payload.ok) return null;
+  const data = (await payload.json()) as { translated?: string };
+  return data.translated ?? null;
+}
+
 async function searchedPins(
   query: string,
   category: string | undefined,
@@ -325,12 +367,17 @@ async function searchedPins(
     return { pins: semantic.map((hit) => hit.pin), nextCursor: null };
   }
 
+  // Русский запрос наружу идёт в переводе (внешние API англоязычные), если
+  // перевод надёжен по круглому гейту; иначе — как есть.
+  const externalQuery = await translateForExternal(query).catch(() => null);
+  const q = externalQuery ?? query;
+
   // свои пины, Wikimedia Commons и Openverse не зависят друг от друга —
   // ждём их вместе: последовательные await складывали бы задержки в сумму
   const [userHits, commonsHits, organic] = await Promise.all([
     fetchUserPins({ q: query, limit: 4 }),
-    commonsPins(query, category ?? "идеи", cursor + 1, 4),
-    searchOpenverse(query, cursor + 1, PAGE_SIZE).catch(() => null),
+    commonsPins(q, category ?? "идеи", cursor + 1, 4),
+    searchOpenverse(q, cursor + 1, PAGE_SIZE).catch(() => null),
   ]);
 
   // Пусто или API недоступен (странный запрос, конец выдачи, лимит) — моки,
