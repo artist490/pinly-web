@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Предобработка картинки для NSFW-классификатора: PIL → float32 (1, 3, H, W).
 
-Модель — ViT-base-patch16-224 (`unitary/unbiased-nsfw-classifier`): вход 224×224,
+Модель — ViT-base-patch16-224 (`Falconsai/nsfw_image_detection`): вход 224×224,
 нормализация из `preprocessor_config.json` репозитория (ImageNet mean/std у ViT;
 у int8-экспорта те же числа в конфиге). torchvision не нужен: ресайз/кроп/EXIF —
 здесь через PIL+numpy, как в local_embed/preprocess.py.

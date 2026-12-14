@@ -16,13 +16,27 @@ const SEED_PATH = join(process.cwd(), "shared", "vectors.seed.json");
 // хранилище помнит имя модели напрямую: «version + dim» различить две модели
 // с одинаковой размерностью не могли. Несовместимое хранилище считаем пустым
 // и переиндексируем (npm run index).
-const STORE_VERSION = 3;
+//
+// 4 — центрирование: из векторов вычтен средний вектор индекса (means), запрос
+// центрируется тем же средним. У CLIP-эмбеддингов есть общее смещение, из-за
+// которого несвязанные тексты дают косинус ~0.49 и ранжирование сплющено;
+// после центрирования разброс «хорошее совпадение ↔ случайное» вырос вчетверо
+// (0.11 → 0.48 на индексе проекта).
+const STORE_VERSION = 4;
 
 /** Чем проиндексирован пин: текстом или самой картинкой. */
 export type VectorKind = "text" | "image";
 
 type VectorItem = { pin: Pin; vector: number[]; kind: VectorKind };
-type Store = { version: number; model: string; dim: number; items: VectorItem[] };
+// means — средние векторы по видам (text/image). Нужны, чтобы центрировать
+// запрос так же, как центрирован индекс; без них сравнение бессмысленно.
+type Store = {
+  version: number;
+  model: string;
+  dim: number;
+  means?: Record<string, number[]>;
+  items: VectorItem[];
+};
 
 let memory: Store | null = null;
 
@@ -57,6 +71,15 @@ export async function loadStore(): Promise<Store> {
   return memory;
 }
 
+/** Вычесть средний вектор и отнормировать: центрированный запрос к
+ *  центрированному индексу. Нет среднего (старый индекс) — вектор как есть. */
+export function center(vector: number[], mean?: number[]): number[] {
+  if (!mean || mean.length !== vector.length) return vector;
+  const shifted = vector.map((v, i) => v - mean[i]);
+  const norm = Math.sqrt(shifted.reduce((sum, v) => sum + v * v, 0));
+  return norm === 0 ? shifted : shifted.map((v) => v / norm);
+}
+
 export function cosine(a: number[], b: number[]): number {
   let dot = 0;
   let na = 0;
@@ -81,14 +104,18 @@ export async function searchVectors(
   queryVector: number[],
   topK: number,
   excludeId?: string,
-): Promise<Array<{ pin: Pin; score: number }>> {
+  queryKind: VectorKind = "text",
+): Promise<Array<{ pin: Pin; score: number; kind: VectorKind }>> {
   const store = await loadStore();
-  const best = new Map<string, { pin: Pin; score: number }>();
+  // Запрос центрируется средним своего вида: текстовый — mean.text,
+  // картинка (поиск по фото) — mean.image.
+  const query = center(queryVector, store.means?.[queryKind]);
+  const best = new Map<string, { pin: Pin; score: number; kind: VectorKind }>();
   for (const it of store.items) {
     if (it.pin.id === excludeId) continue;
-    const score = cosine(queryVector, it.vector);
+    const score = cosine(query, it.vector);
     const current = best.get(it.pin.id);
-    if (!current || score > current.score) best.set(it.pin.id, { pin: it.pin, score });
+    if (!current || score > current.score) best.set(it.pin.id, { pin: it.pin, score, kind: it.kind });
   }
   const all = [...best.values()];
   if (all.length <= topK) return all.sort((a, b) => b.score - a.score);
@@ -97,11 +124,10 @@ export async function searchVectors(
 
 // Мини-куча на topK: O(n·log k) вместо O(n·log n). Куча хранит k лучших,
 // её корень — худший из них; при обходе кандидат сравнивается только с ним.
-function partialTopK(
-  items: Array<{ pin: Pin; score: number }>,
-  k: number,
-): Array<{ pin: Pin; score: number }> {
-  const heap: Array<{ pin: Pin; score: number }> = [];
+type Scored = { pin: Pin; score: number; kind: VectorKind };
+
+function partialTopK(items: Scored[], k: number): Scored[] {
+  const heap: Scored[] = [];
 
   const siftDown = (i: number) => {
     for (;;) {

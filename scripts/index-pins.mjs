@@ -27,8 +27,31 @@ import { dirname } from "node:path";
 import { STORE_PATH, embedClient, siteBase } from "./embed-client.mjs";
 import { collectFeedPins, pinDataUrl, pinText } from "./pins-source.mjs";
 
-const STORE_VERSION = 3;
+// 4 — центрирование (см. src/lib/server/vector-store.ts): после наполнения из
+// векторов вычитается средний по виду, и средние пишутся в файл.
+const STORE_VERSION = 4;
 const BATCH = 32;
+
+/** Центрирование индекса: вычесть средний вектор по виду, отнормировать. */
+function addCentering(store) {
+  const means = {};
+  for (const kind of ["text", "image"]) {
+    const rows = store.items.filter((it) => it.kind === kind && it.vector?.length);
+    // меньше двух векторов — среднее вырождено (сам вектор), не центрируем
+    if (rows.length < 2) continue;
+    const dim = rows[0].vector.length;
+    const mean = new Array(dim).fill(0);
+    for (const it of rows) for (let i = 0; i < dim; i++) mean[i] += it.vector[i] / rows.length;
+    means[kind] = mean;
+    for (const it of rows) {
+      const shifted = it.vector.map((v, i) => v - mean[i]);
+      const norm = Math.sqrt(shifted.reduce((s, v) => s + v * v, 0));
+      it.vector = norm ? shifted.map((v) => v / norm) : shifted;
+    }
+  }
+  store.means = means;
+  return means;
+}
 
 const IMAGE_MODE = process.argv.includes("--images");
 
@@ -46,7 +69,7 @@ async function readStore(config) {
   } catch {
     // нового хранилища ещё нет
   }
-  return { version: STORE_VERSION, model: config.model, dim: config.dimensions, items: [] };
+  return { version: STORE_VERSION, model: config.model, dim: config.dimensions, means: {}, items: [] };
 }
 
 async function persist(store) {
@@ -126,6 +149,11 @@ async function main() {
   const store = await readStore(client.config);
   if (IMAGE_MODE) await indexImages(client, pins, store);
   else await indexText(client, pins, store);
+
+  // Центрирование — последним шагом и только по готовому индексу: среднее
+  // векторов, посчитанное на половине пинов, сдвигало бы всю выдачу.
+  addCentering(store);
+  await persist(store);
 
   const kinds = new Map();
   for (const item of store.items) kinds.set(item.kind, (kinds.get(item.kind) ?? 0) + 1);

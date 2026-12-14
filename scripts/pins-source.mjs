@@ -79,10 +79,15 @@ export async function collectFeedPins(base, onProgress = () => {}) {
 }
 
 export function pinText(pin) {
-  // Tags дублируем: они сильнее всего влияют на смысл.
-  return [pin.title, pin.description, pin.category, ...pin.tags, `author: ${pin.author}`]
-    .filter(Boolean)
-    .join(". ");
+  // Порядок важен: контекст ruCLIP — 77 токенов, всё после обрезки модель не
+  // видит. Заголовок и теги дают больше смысла, чем описание, поэтому описание
+  // идёт последним и коротко; `author` больше не попадает в вектор вовсе —
+  // имя автора не про содержание картинки.
+  const parts = [pin.title, ...(pin.tags ?? []).slice(0, 5)];
+  const description = (pin.description ?? "").trim();
+  if (description) parts.push(description.slice(0, 120));
+  parts.push(pin.category);
+  return parts.filter(Boolean).join(". ");
 }
 
 // Свои пины уже лежат у нас (/api/uploads/…); чужие идут через /api/img —

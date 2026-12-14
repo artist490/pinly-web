@@ -137,7 +137,7 @@ def test_media_redirect_target_checked_like_the_first_url(monkeypatch):
 
     from fastapi import HTTPException
 
-    from backend import media as module
+    from backend import fetching as module
 
     checked: list[str] = []
 
@@ -163,7 +163,7 @@ def test_media_redirect_target_checked_like_the_first_url(monkeypatch):
 
     monkeypatch.setattr(module, "resolve", fake_resolve)
     try:
-        asyncio.run(module._fetch_capped(_Client(), "https://good.test/a.png"))
+        asyncio.run(module.fetch_capped(_Client(), "https://good.test/a.png"))
     except HTTPException as err:
         assert err.status_code == 400
     else:
@@ -178,7 +178,7 @@ def test_media_fetch_connects_to_the_validated_ip(monkeypatch):
     в Host и SNI — TLS и виртуальный хост не ломаются."""
     import asyncio
 
-    from backend import media as module
+    from backend import fetching as module
 
     seen: list[tuple[str, dict]] = []
 
@@ -203,7 +203,7 @@ def test_media_fetch_connects_to_the_validated_ip(monkeypatch):
     monkeypatch.setattr(
         module, "resolve", lambda url: ("cdn.test", "93.184.216.34", "https://cdn.test/a.png")
     )
-    content = asyncio.run(module._fetch_capped(_Client(), "https://cdn.test/a.png"))
+    content = asyncio.run(module.fetch_capped(_Client(), "https://cdn.test/a.png"))
     assert content == b"ok"
     url, kwargs = seen[0]
     # в адресе соединения нет имени, которое можно перерезолвить
@@ -212,15 +212,16 @@ def test_media_fetch_connects_to_the_validated_ip(monkeypatch):
     assert kwargs["extensions"]["sni_hostname"] == "cdn.test"
 
 
+
 def test_media_rejects_non_443_port():
     """Публичный хост на нестандартном порту — обходной путь во внутренний
-    сервис на том же IP; для картинки порт 443 достаточен."""
+    сервис на том же IP; для картинки порт 443 достаточно."""
     from fastapi import HTTPException
 
-    from backend import media as module
+    from backend import fetching as fetching_module
 
     try:
-        module.resolve("https://example.test:8443/a.png")
+        fetching_module.resolve("https://example.test:8443/a.png")
     except HTTPException as err:
         assert err.status_code == 400
     else:

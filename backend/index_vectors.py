@@ -48,6 +48,7 @@ def write_seed() -> int:
                 "version": embeddings.STORE_VERSION,
                 "model": embeddings.embed_model(),
                 "dim": embeddings.embed_dimensions(),
+                "means": store.means,
                 "items": items,
             },
             ensure_ascii=False,
@@ -56,6 +57,24 @@ def write_seed() -> int:
     )
     print(f"сид: {len(items)} внешних пинов -> {SEED_PATH}")
     return len(items)
+
+
+TAG_LIMIT = 5
+
+
+def pin_text(pin: dict) -> str:
+    """Текст пина для эмбеддинга: заголовок, теги, категория, потом описание.
+
+    Порядок не случайный: контекст ruCLIP — 77 токенов, и всё после обрезки
+    модель не видит. Заголовок и теги дают больше смысла, чем описание, а
+    описание ценно только когда оно короткое — режем до 120 символов.
+    """
+    parts = [pin.get("title") or "", *[str(t) for t in (pin.get("tags") or [])][:TAG_LIMIT]]
+    description = (pin.get("description") or "").strip()
+    if description:
+        parts.append(description[:120])
+    parts.append(pin.get("category") or "")
+    return ". ".join(part for part in parts if part)
 
 
 def _rows(limit: int) -> list:
@@ -118,11 +137,7 @@ def main(argv: list[str] | None = None) -> int:
     async def run() -> None:
         nonlocal dirty, image_count, text_done
         for index, pin in enumerate(cards, start=1):
-            text = ". ".join(
-                str(part)
-                for part in [pin["title"], pin["description"], pin["category"], *pin["tags"]]
-                if part
-            )
+            text = pin_text(pin)
             vectors = await embeddings.embed_texts([text])
             if vectors and vectors[0]:
                 store.upsert(pin, vectors[0], "text")
@@ -152,6 +167,8 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     asyncio.run(run())
+    # Центрирование — последним шагом: пока индекс неполный, среднее «плавает».
+    embeddings.add_centering(store)
     store.save()
     total = time.perf_counter() - started
     print(

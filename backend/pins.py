@@ -23,6 +23,7 @@ from .db import connection
 
 log = logging.getLogger("pinly.pins")
 from .embeddings import (
+    center_vector,
     embed_image,
     embed_texts,
     embeddings_enabled,
@@ -447,13 +448,15 @@ async def vectorize(pin: dict) -> None:
         log.exception("embedding failed for pin %s", pin.get("id"))  # поиск не критичен для загрузки
 
 
-# Порог косинуса: без него «похожие» выдали бы мусор с хвоста распределения.
+# Пороги косинуса для ЦЕНТРИРОВАННЫХ векторов (STORE_VERSION 4).
 #
-# Шкала ruCLIP измерена на индексе проекта: пары «картинка ↔ чужое описание»
-# дают 0.20-0.29 (медиана 0.20), связанные — заметно выше. 0.3 выше шума, но
-# не отрезает текстовый запрос к картинке — у ленты это основной сценарий:
-# «уютная спальня» должна находиться и по фотографии пина.
-SIMILAR_MIN_SCORE = float(os.environ.get("SEARCH_TEXT_MIN_SCORE", "0.3"))
+# Центрирование снимает общее смещение CLIP-пространства: до него несвязанные
+# тексты давали ~0.49 и ранжирование было плоским, после — 0.0-0.1, а
+# осмысленное совпадение 0.35-0.5. Пара «текст ↔ картинка» живёт на другой
+# шкале (верное совпадение ~0.07 при шуме 0.02), поэтому порог выбирается по
+# виду вектора, а не один на всё.
+MIN_SCORE_TEXT = float(os.environ.get("SEARCH_TEXT_MIN_SCORE", "0.25"))
+MIN_SCORE_IMAGE = float(os.environ.get("SEARCH_IMAGE_HIT_MIN_SCORE", "0.05"))
 
 
 async def semantic_search(q: str, limit: int = 12, exclude_ids: list[str] | None = None) -> list[dict]:
@@ -472,9 +475,15 @@ async def semantic_search(q: str, limit: int = 12, exclude_ids: list[str] | None
         embs = await embed_texts([query])
         if not embs or not embs[0]:
             return []
-        hits = vector_store.top_k(embs[0], max(limit, len(exclude_ids or [])) * 3)
+        # Запрос центрируется тем же средним, что и индекс (vector-store, v4).
+        centered = center_vector(embs[0], vector_store.means.get("text"))
+        hits = vector_store.top_k(centered, max(limit, len(exclude_ids or [])) * 3, with_kind=True)
         skip = set(exclude_ids or [])
-        candidates = [pid for pid, score in hits if score >= SIMILAR_MIN_SCORE and pid not in skip]
+        candidates = [
+            pid
+            for pid, score, kind in hits
+            if score >= (MIN_SCORE_IMAGE if kind == "image" else MIN_SCORE_TEXT) and pid not in skip
+        ]
         if not candidates:
             return []
         with connection() as conn:
@@ -502,8 +511,15 @@ def similar_pins(pin_id: str, limit: int = 12) -> list[dict]:
         return []
     vector = vector_store.vector_of(pin_id)
     if vector:
-        hits = vector_store.top_k(vector, limit * 2, exclude_id=pin_id)
-        candidates = [pid for pid, score in hits if score >= SIMILAR_MIN_SCORE]
+        # Вектор пина может быть и текстовым, и картинным — сравнение с ним
+        # идёт по шкале его вида (как в семантическом поиске).
+        own_kind = vector_store.kind_of(pin_id) or "text"
+        hits = vector_store.top_k(vector, limit * 2, exclude_id=pin_id, with_kind=True)
+        candidates = [
+            pid
+            for pid, score, kind in hits
+            if score >= (MIN_SCORE_IMAGE if kind == "image" and own_kind == "image" else MIN_SCORE_TEXT)
+        ]
     else:
         # фолбэк: внешние пины (ov-…, wc-…) вектора не имеют, а у свежих
         # пользовательских вектор появляется после фоновой задачи vectorize

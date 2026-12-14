@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """Скачивание весов локального NSFW-классификатора и проверка целостности.
 
-Берём `unitary/unbiased-nsfw-classifier` (ViT-base-patch16-224, Apache-2.0 —
-коммерческое использование разрешено, в отличие от MobileCLIP, см.
-docs/ruclip-plan.md). Рантайм проекта — onnxruntime без torch (как ruCLIP),
+Берём `Falconsai/nsfw_image_detection` (ViT-base-patch16-224, Apache-2.0,
+id2label {0: normal, 1: nsfw}, 1.3M загрузок). Исходный
+`unitary/unbiased-nsfw-classifier` из первой версии модуля на Hugging Face
+отвечает 401: модели с таким именем нет, поэтому собрать её было нельзя. Рантайм проекта — onnxruntime без torch (как ruCLIP),
 поэтому нужен int8-ONNX-экспорт модели, а не pytorch_model.bin: официального
 ONNX-билда у репозитория нет, его экспортируют один раз на машине с доступом
 к HF и torch (см. `EXPORT.md` в этом каталоге). Модуль ничего не ломает, пока
@@ -26,7 +27,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-REPO = "unitary/unbiased-nsfw-classifier"
+REPO = "Falconsai/nsfw_image_detection"
 REPO_URL = f"https://huggingface.co/{REPO}/resolve/main"
 
 # Имена файлов у источника — как в репозитории модели (config читается рантаймом
@@ -92,6 +93,27 @@ def weights_present() -> bool:
     return (folder / WEIGHTS).exists() and low <= (folder / WEIGHTS).stat().st_size <= high
 
 
+def download_configs(force: bool = False) -> Path:
+    """Только метаданные модели (config.json + preprocessor_config.json).
+
+    Отдельно от ONNX: экспорт (export_onnx.py) нуждается в конфиге, чтобы
+    записать mean/std и порядок классов рядом с весами, а качать 350 МБ
+    fp32 ради этого не надо.
+    """
+    folder = models_dir()
+    for name in (CONFIG, PREPROCESSOR):
+        dest = folder / name
+        low, high = EXPECTED_BYTES[name]
+        if dest.exists() and not force and low <= dest.stat().st_size <= high:
+            continue
+        dest.unlink(missing_ok=True)
+        _download(f"{REPO_URL}/{name}", dest)
+        size = dest.stat().st_size
+        if not low <= size <= high:
+            raise RuntimeError(f"{name}: неожиданный размер {size} байт (ждали {low}..{high})")
+    return folder
+
+
 def ensure_weights(force: bool = False) -> Path:
     """Скачать недостающие файлы модели. Возвращает каталог с весами.
 
@@ -99,19 +121,7 @@ def ensure_weights(force: bool = False) -> Path:
     наш экспорт, которого в репозитории нет (поэтому ссылку на него не качаем:
     упадём с понятной ошибкой, если файла нет, и подскажем EXPORT.md).
     """
-    folder = models_dir()
-    for name in (CONFIG, PREPROCESSOR):
-        dest = folder / name
-        low, high = EXPECTED_BYTES[name]
-        if dest.exists() and not force:
-            size = dest.stat().st_size
-            if low <= size <= high:
-                continue
-            dest.unlink()
-        _download(f"{REPO_URL}/{name}", dest)
-        size = dest.stat().st_size
-        if not low <= size <= high:
-            raise RuntimeError(f"{name}: неожиданный размер {size} байт (ждали {low}..{high})")
+    folder = download_configs(force=force)
 
     dest = folder / WEIGHTS
     low, high = EXPECTED_BYTES[WEIGHTS]
@@ -122,8 +132,9 @@ def ensure_weights(force: bool = False) -> Path:
     if not dest.exists():
         raise RuntimeError(
             f"{WEIGHTS} не найден в {folder}. Официального ONNX-билда у "
-            f"{REPO} нет — экспортируйте int8-ONNX один раз (torch + optimum) и "
-            f"положите файл. Шаги: backend/local_moderation/EXPORT.md"
+            f"{REPO} нет — соберите его: python -m backend.local_moderation.export_onnx "
+            f"(нужен torch, один раз). Если файл должен лежать в git — проверьте, "
+            f"что он не попал под .gitignore."
         )
     size = dest.stat().st_size
     if not low <= size <= high:

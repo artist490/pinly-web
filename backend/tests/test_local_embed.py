@@ -139,15 +139,24 @@ def test_encoder_batch_equals_single():
 
 
 def test_store_records_model_dim_and_version(tmp_path, monkeypatch):
-    """Индекс обязан помнить модель и размерность: Node выбрасывает чужой."""
+    """Индекс обязан помнить модель, размерность и средние: Node выбрасывает чужой."""
     monkeypatch.setattr(embeddings, "STORE_PATH", tmp_path / "vectors.json")
     store = embeddings.VectorStore()
-    store.items = [{"pin": {"id": "up-1"}, "vector": [0.0] * 512, "kind": "image"}]
+    # Один вектор вида — центрирование не применяется (среднее вырождено):
+    # иначе после вычитания среднего остаётся ноль и косинус всегда 0.
+    rng = np.random.default_rng(7)
+    raw = rng.normal(0, 0.05, 512).tolist()
+    store.items = [{"pin": {"id": "up-1"}, "vector": raw, "kind": "image"}]
+    embeddings.add_centering(store)
+    assert store.means == {}
+    assert store.items[0]["vector"] == raw
     store.save()
     saved = json.loads((tmp_path / "vectors.json").read_text(encoding="utf-8"))
-    assert saved["version"] == embeddings.STORE_VERSION == 3
+    assert saved["version"] == embeddings.STORE_VERSION == 4
     assert saved["model"] == embeddings.embed_model()
     assert saved["dim"] == embeddings.embed_dimensions() == 512
+    # средних нет: центрирование не применялось
+    assert saved["means"] == {}
     assert store.count("image") == 1 and store.count("text") == 0
 
 

@@ -33,9 +33,10 @@ STORE_PATH = CACHE_DIR / "vectors.json"
 # внешними URL (их картинки доступны в любом клоне). Локальный индекс, если
 # он есть и совместим, всегда важнее сида.
 SEED_PATH = Path(__file__).resolve().parent.parent / "shared" / "vectors.seed.json"
-# 3 — как в Node-версии: до этого было 2, и индекс, собранный Python-джобой,
-# Node выбрасывал как «другой модели».
-STORE_VERSION = 3
+# 4 — центрирование векторов (add_centering). Версия выросла намеренно:
+# нецентрированные векторы с центрированным запросом несравнимы. 3 было в
+# Node-версии, 2 — здесь; рассинхрон ловился как «индекс другой модели».
+STORE_VERSION = 4
 BATCH = 32
 TIMEOUT_S = 30.0
 
@@ -141,6 +142,10 @@ class VectorStore:
     def __init__(self) -> None:
         self.items: list[dict] = []
         self.model: str = ""
+        # Средний вектор индекса по видам: вычитается из запроса и уже вычтен
+        # из items (см. center_vectors). CLIP-пространства анизотропны, и без
+        # центрирования несвязанные тексты дают 0.49 — ранжирование сплющено.
+        self.means: dict[str, list[float]] = {}
 
     def _read(self, path: Path) -> dict | None:
         """Прочитать файл индекса, если он от той же модели и размерности."""
@@ -167,11 +172,13 @@ class VectorStore:
         local = self._read(STORE_PATH)
         if local is not None and local.get("items"):
             self.items = local["items"]
+            self.means = local.get("means", {})
             self.model = embed_model()
             return
         seed = self._read(SEED_PATH)
         if seed is not None and seed.get("items"):
             self.items = seed["items"]
+            self.means = seed.get("means", {})
             self.model = embed_model()
 
     def save(self) -> None:
@@ -182,6 +189,7 @@ class VectorStore:
                     "version": STORE_VERSION,
                     "model": embed_model(),
                     "dim": embed_dimensions(),
+                    "means": self.means,
                     "items": self.items,
                 }
             ),
@@ -215,15 +223,27 @@ class VectorStore:
             return len(self.items)
         return sum(1 for it in self.items if it.get("kind", "text") == kind)
 
+    def kind_of(self, pin_id: str) -> str | None:
+        """Вид первого вектора пина в индексе (text или image)."""
+        for it in self.items:
+            if it["pin"].get("id") == pin_id:
+                return it.get("kind", "text")
+        return None
+
     def top_k(
-        self, vector: list[float], k: int, exclude_id: str | None = None
-    ) -> list[tuple[str, float]]:
-        """k ближайших пинов по косинусу: [(pin_id, score)] по убыванию.
+        self,
+        vector: list[float],
+        k: int,
+        exclude_id: str | None = None,
+        with_kind: bool = False,
+    ) -> list:
+        """k ближайших пинов по косинусу: [(pin_id, score[, kind])] по убыванию.
 
         Полная сортировка не нужна — хватает k лучших, как в Node-версии
-        (src/lib/server/vector-store.ts, partialTopK).
+        (src/lib/server/vector-store.ts, partialTopK). Вид отдаётся по запросу:
+        у «текст ↔ картинка» своя шкала, и порог выбирается по нему.
         """
-        scored: list[tuple[float, str]] = []
+        scored: list[tuple[float, str, str]] = []
         for it in self.items:
             pin_id = it["pin"].get("id")
             if not pin_id or pin_id == exclude_id:
@@ -231,15 +251,57 @@ class VectorStore:
             other = it.get("vector")
             if not other:
                 continue
-            scored.append((_cosine(vector, other), pin_id))
-        scored.sort(key=lambda pair: -pair[0])
+            scored.append((_cosine(vector, other), pin_id, it.get("kind", "text")))
+        scored.sort(key=lambda row: -row[0])
         # один пин может быть и текстом, и картинкой — оставляем лучшую оценку
-        best: dict[str, float] = {}
-        for score, pin_id in scored:
-            if pin_id not in best or score > best[pin_id]:
-                best[pin_id] = score
-        top = sorted(best.items(), key=lambda kv: -kv[1])[:k]
-        return [(pin_id, score) for pin_id, score in top]
+        best: dict[str, tuple[float, str]] = {}
+        for score, pin_id, kind in scored:
+            if pin_id not in best or score > best[pin_id][0]:
+                best[pin_id] = (score, kind)
+        top = sorted(best.items(), key=lambda kv: -kv[1][0])[:k]
+        if with_kind:
+            return [(pin_id, score, kind) for pin_id, (score, kind) in top]
+        return [(pin_id, score) for pin_id, (score, _kind) in top]
+
+
+def center_vector(vector: list[float], mean: list[float] | None) -> list[float]:
+    """Вычесть средний вектор индекса и заново отнормировать.
+
+    «Беление на один вектор»: у CLIP-эмбеддингов есть общее смещение, из-за
+    которого косинус несвязанных текстов ~0.5, а разница между хорошим и
+    случайным совпадением — сотые. Центрирование растягивает эту разницу в
+    разы и ничего не стоит: 512 вычитаний на вектор.
+    """
+    if not mean or len(mean) != len(vector):
+        return vector
+    shifted = [a - b for a, b in zip(vector, mean)]
+    norm = sum(v * v for v in shifted) ** 0.5
+    return [v / norm for v in shifted] if norm else shifted
+
+
+def add_centering(store: "VectorStore") -> None:
+    """Центрировать весь индекс по видам и запомнить средние в хранилище.
+
+    Вызывается индексатором после наполнения: дальше и Node, и Python
+    сравнивают уже центрированные векторы, а запрос центрируют тем же
+    средним (по виду запроса).
+    """
+    for kind in ("text", "image"):
+        rows = [it for it in store.items if it.get("kind", "text") == kind and it.get("vector")]
+        # Меньше двух векторов — центрировать нечего: среднее из одного элемента
+        # равно самому элементу, и после вычитания остаётся ноль.
+        if len(rows) < 2:
+            store.means.pop(kind, None)
+            continue
+        dim = len(rows[0]["vector"])
+        mean = [0.0] * dim
+        for it in rows:
+            for i, value in enumerate(it["vector"]):
+                mean[i] += value
+        mean = [value / len(rows) for value in mean]
+        store.means[kind] = mean
+        for it in rows:
+            it["vector"] = center_vector(it["vector"], mean)
 
 
 def _cosine(a: list[float], b: list[float]) -> float:

@@ -30,12 +30,13 @@ export const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 // Порог близости: без него «похожие» выдают мусор с хвоста распределения,
 // когда в индексе нет ничего годного.
 //
-// Шкала ruCLIP измерена на реальных загрузках проекта (16 разных картинок):
-// несвязанные пары — медиана 0.42, p95 0.71; лучший сосед — медиана 0.70.
-// 0.6 оставляет настоящие похожие и отрезает основную часть шума.
-// Переопределяется SEARCH_IMAGE_MIN_SCORE без пересборки — порог придётся
-// уточнять по живой ленте, когда пинов станет больше десятков.
-const MIN_SCORE = Number(process.env.SEARCH_IMAGE_MIN_SCORE ?? 0.6);
+// Шкала — для ЦЕНТРИРОВАННЫХ векторов (STORE_VERSION 4). Измерено на
+// загрузках проекта: несвязанные картинки до центрирования давали медиану
+// 0.42 (то есть половина шума проходила бы любой низкий порог), после
+// вычитания среднего масштаб сжался: верная пара цвет-текст = 0.07 при шуме
+// 0.02, то есть картинки-родственники сидят примерно в 0.15–0.35.
+// Переопределяется SEARCH_IMAGE_MIN_SCORE — порог уточняется по живой ленте.
+const MIN_SCORE = Number(process.env.SEARCH_IMAGE_MIN_SCORE ?? 0.15);
 // У текстовых эмбеддингов шлюза шкала была заметно ниже.
 const MIN_SCORE_REMOTE = 0.2;
 
@@ -86,7 +87,8 @@ export async function searchByPhoto(bytes: Uint8Array, limit = 24): Promise<Phot
   }
   if (!vector) return { status: "no-key" };
 
-  const hits = await searchVectors(vector, limit);
+  // queryKind=image: запрос центрируется средним картинных векторов индекса.
+  const hits = await searchVectors(vector, limit, undefined, "image");
   const minScore = local ? MIN_SCORE : MIN_SCORE_REMOTE;
   return {
     status: "ok",

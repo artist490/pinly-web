@@ -113,7 +113,7 @@ def classify_image_bytes(data: bytes) -> dict[str, float] | None:
     if not weights.weights_present():
         return None
     try:
-        return _moderator().classify_image_bytes(data)
+        return _instance().classify_image_bytes(data)
     except Exception:
         log.exception("локальная модерация не сработала")
         return None
@@ -128,15 +128,18 @@ def status() -> dict:
     present = weights.weights_present()
     info = {"enabled": present, "model": "local-nsfw-vitb16-int8", "folder": str(weights.models_dir()), "loaded": False}
     if present:
-        info.update(_moderator().status())
+        info.update(_instance().status())
     return info
 
 
-_moderator = None
+# Геттер называется _instance, а не _moderator: имя _moderator держит сам
+# объект, и функция с тем же именем молча его подменяла — status() падал
+# с 'function' object has no attribute 'status'.
+_moderator: "LocalModerator | None" = None
 _moderator_lock = threading.Lock()
 
 
-def _moderator():
+def _instance() -> LocalModerator:
     global _moderator
     if _moderator is None:
         with _moderator_lock:
@@ -148,7 +151,7 @@ def _moderator():
 def warmup() -> None:
     """Прогреть сессию: первый запрос не должен ждать загрузки."""
     if weights.weights_present():
-        _moderator()._session_singleton()
+        _instance()._session_singleton()
 
 
 __all__ = ["classify_image_bytes", "enabled", "status", "warmup", "LocalModerator"]

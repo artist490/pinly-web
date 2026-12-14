@@ -242,23 +242,87 @@ function localMockSearch(query: string, cursor: number): FeedPage {
   };
 }
 
-// Поиск: приоритет — векторный (смысловой), затем Openverse, затем моки.
+// Пороги косинуса для ЦЕНТРИРОВАННЫХ векторов ruCLIP (см. vector-store.ts,
+// STORE_VERSION 4). Замерено на индексе проекта: несвязанные тексты дают
+// 0.0–0.1, осмысленное совпадение — 0.35–0.5; пара «текст ↔ картинка» имеет
+// свою, гораздо более низкую шкалу (верное совпадение ~0.07, случайное ~0.02),
+// поэтому порог зависит от вида вектора, а не один на всё.
+const MIN_SCORE_TEXT = Number(process.env.SEARCH_TEXT_MIN_SCORE ?? 0.25);
+const MIN_SCORE_IMAGE = Number(process.env.SEARCH_IMAGE_HIT_MIN_SCORE ?? 0.05);
+
+/** Латинская раскладка → кириллица: иначе «tort» не находит «торт». */
+const TRANSLIT: Record<string, string> = {
+  sh: "ш", ch: "ч", zh: "ж", kh: "х", yu: "ю", ya: "я", yo: "ё",
+  a: "а", b: "б", v: "в", g: "г", d: "д", e: "е", z: "з", i: "и",
+  k: "к", l: "л", m: "м", n: "н", o: "о", p: "п", r: "р", s: "с",
+  t: "т", u: "у", f: "ф", h: "х", c: "ц", y: "ы", j: "й", w: "в",
+};
+
+/** «tort» → «торт», «spalnya» → «спальня». Пусто, если кириллицы уже хватает. */
+function toCyrillic(query: string): string | null {
+  const lower = query.toLowerCase().trim();
+  if (!lower || !/[a-z]/.test(lower)) return null;
+  let out = "";
+  for (let i = 0; i < lower.length; ) {
+    const two = lower.slice(i, i + 2);
+    if (TRANSLIT[two]) {
+      out += TRANSLIT[two];
+      i += 2;
+      continue;
+    }
+    const one = lower[i];
+    out += TRANSLIT[one] ?? one;
+    i += 1;
+  }
+  return out;
+}
+
+/** Точное совпадение по заголовку/тегам — прибавка к смысловой оценке. */
+function lexicalBoost(pin: Pin, query: string): number {
+  const needle = query.toLowerCase().trim();
+  if (!needle) return 0;
+  const words = needle.split(/\s+/).filter((w) => w.length >= 3);
+  const haystack = `${pin.title} ${pin.tags.join(" ")} ${pin.category}`.toLowerCase();
+  if (haystack.includes(needle)) return 0.2;
+  return words.some((w) => haystack.includes(w)) ? 0.08 : 0;
+}
+
+// Поиск: смысловой (векторный) + точный (заголовок/теги), затем внешние
+// источники, затем моки. Раньше векторная ветка отвечала первой же непустой
+// выдачей без порога — то есть на любой запрос возвращала 20 «ближайших»
+// пинов, даже когда среди них ничего по смыслу не было, и внешние источники
+// были недостижимы.
+async function semanticSearch(query: string, limit: number): Promise<Array<{ pin: Pin; score: number }>> {
+  if (!embeddingsEnabled()) return [];
+  const variants = [query, toCyrillic(query)].filter((q): q is string => Boolean(q));
+  const [store, embeddings] = await Promise.all([loadStore(), embedTexts(variants)]);
+  if (store.items.length === 0 || !embeddings?.length) return [];
+
+  const seen = new Map<string, { pin: Pin; score: number }>();
+  for (let i = 0; i < variants.length; i++) {
+    const emb = embeddings[i];
+    if (!emb) continue;
+    const hits = await searchVectors(emb, limit);
+    for (const hit of hits) {
+      const threshold = hit.kind === "image" ? MIN_SCORE_IMAGE : MIN_SCORE_TEXT;
+      if (hit.score < threshold) continue;
+      const score = hit.score + lexicalBoost(hit.pin, query);
+      const current = seen.get(hit.pin.id);
+      if (!current || score > current.score) seen.set(hit.pin.id, { pin: hit.pin, score });
+    }
+  }
+  return [...seen.values()].sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
 async function searchedPins(
   query: string,
   category: string | undefined,
   cursor: number,
 ): Promise<FeedPage> {
-  if (embeddingsEnabled()) {
-    try {
-      const [store, embeddings] = await Promise.all([loadStore(), embedTexts([query])]);
-      const emb = embeddings?.[0];
-      if (store.items.length > 0 && emb) {
-        const hits = await searchVectors(emb, 20);
-        if (hits.length > 0) return { pins: hits.map((h) => h.pin), nextCursor: null };
-      }
-    } catch {
-      // векторный поиск не удался — обычные ветки ниже
-    }
+  // На первой странице: сначала смысл, потом всё остальное теми же группами.
+  const semantic = cursor === 0 ? await semanticSearch(query, PAGE_SIZE).catch(() => []) : [];
+  if (semantic.length > 0) {
+    return { pins: semantic.map((hit) => hit.pin), nextCursor: null };
   }
 
   // свои пины, Wikimedia Commons и Openverse не зависят друг от друга —
