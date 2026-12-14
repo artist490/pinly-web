@@ -16,9 +16,20 @@ export const CATEGORIES = [
   "Рукоделие",
   "Фитнес",
   "Книги и рабочее место",
+  "Мемы",
+  "Обои",
 ];
-export const PAGES_PER_CATEGORY = 3;
-export const ALL_FEED_PAGES = 6;
+export const PAGES_PER_CATEGORY = 6;
+export const ALL_FEED_PAGES = 10;
+
+// Задержка между страницами ленты у индексатора (как у прогревателя в
+// scripts/warm.mjs): Openverse режет анонимный лимит 20 запросов/мин, и без
+// паузы 33 страницы подряд частично падают с 429 — индекс получался бы
+// неполным. Между страницами внутри одного запроса пробел меньше — дёргается
+// один органический источник, а не вся категория.
+export const FEED_DELAY_MS = 4000;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** План обхода ленты: общий у прогревателя и индексатора, иначе они разойдутся по покрытию. */
 export function feedJobs() {
@@ -62,6 +73,7 @@ export async function collectFeedPins(base, onProgress = () => {}) {
       console.error(`\nстраница ${JSON.stringify(jobs[i])}: ${err.message}`);
     }
     onProgress(i + 1, jobs.length, pins.size);
+    if (i < jobs.length - 1) await sleep(FEED_DELAY_MS);
   }
   return [...pins.values()];
 }
