@@ -91,11 +91,24 @@ def config() -> dict:
 
 
 def weights_present() -> bool:
+    """Достаточно ли файлов, чтобы считать векторы.
+
+    int8-ONNX в git, fp32-бин — нет, поэтому обе ветки равноправны:
+    есть ONNX — работаем на onnxruntime без 600-МБ бина; нет ONNX, но
+    есть fp32 — работаем на torch. Без обоих — векторный поиск выключен.
+    """
     folder = models_dir()
-    return all(
+    meta_ok = all(
         (folder / name).exists() and low <= (folder / name).stat().st_size <= high
-        for name, (low, high) in EXPECTED_BYTES.items()
+        for name, (low, high) in ((CONFIG, EXPECTED_BYTES[CONFIG]), (TOKENIZER, EXPECTED_BYTES[TOKENIZER]))
     )
+    if not meta_ok:
+        return False
+    onnx_ok = all((folder / name).exists() for name in ("vision_int8.onnx", "text_int8.onnx"))
+    if onnx_ok:
+        return True
+    low, high = EXPECTED_BYTES[WEIGHTS]
+    return (folder / WEIGHTS).exists() and low <= (folder / WEIGHTS).stat().st_size <= high
 
 
 if __name__ == "__main__":
