@@ -31,6 +31,7 @@ from .embeddings import store
 from .routers import auth, boards, chats, events, feed as feed_routes
 from .routers import (
     devices,
+    embeddings as embeddings_routes,
     groups,
     img,
     likes,
@@ -263,4 +264,5 @@ def create_app() -> FastAPI:
     app.include_router(seo.router)  # /api/seo/urls — адреса для sitemap.ts
     app.include_router(feed_routes.router)  # /api/pin/{id} — деталь пина-загрузки для Node-ленты
     app.include_router(img.router)  # /api/img/download — оригинал; /api/img отдаёт Node
+    app.include_router(embeddings_routes.router)  # /api/embeddings/* — векторы для Node (только loopback)
     return app

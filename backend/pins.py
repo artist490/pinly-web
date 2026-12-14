@@ -10,6 +10,7 @@
 
 import json
 import logging
+import os
 import sqlite3
 import time
 import urllib.parse
@@ -21,7 +22,13 @@ from . import accounts, boards, likes, slides, uploads, video
 from .db import connection
 
 log = logging.getLogger("pinly.pins")
-from .embeddings import embed_texts, embeddings_enabled, store as vector_store
+from .embeddings import (
+    embed_image,
+    embed_texts,
+    embeddings_enabled,
+    pin_image_bytes,
+    store as vector_store,
+)
 from .images import is_allowed_img_host
 from .schemas import PinFromUrlBody, PinUpdateBody
 
@@ -413,22 +420,40 @@ def forget_vectors(pin_ids: list[str]) -> None:
 
 
 async def vectorize(pin: dict) -> None:
-    """Добавить пин в векторное хранилище. Не критично: без ключа — пропуск."""
+    """Добавить пин в векторное хранилище: текстовый вектор и, если картинка
+    лежит у нас, вектор картинки. Не критично: без модели — пропуск.
+
+    Оба вектора в одном пространстве ruCLIP, поэтому «похожие» и фото-поиск
+    работают без vision-модели и без похода в сеть.
+    """
     if not embeddings_enabled():
         return
+    changed = False
     try:
         text = ". ".join([pin["title"], pin["description"], pin["category"], *pin["tags"]])
         embs = await embed_texts([text])
         if embs and embs[0]:
-            vector_store.upsert(pin, embs[0])
+            vector_store.upsert(pin, embs[0], "text")
+            changed = True
+        data = pin_image_bytes(pin)
+        if data:
+            vector = await embed_image(data)
+            if vector:
+                vector_store.upsert(pin, vector, "image")
+                changed = True
+        if changed:
             vector_store.save()
     except Exception:
         log.exception("embedding failed for pin %s", pin.get("id"))  # поиск не критичен для загрузки
 
 
-# порог косинуса: без него «похожие» выдали бы мусор с хвоста распределения
-# (тот же порог, что у фото-поиска в src/lib/server/photo-search.ts)
-SIMILAR_MIN_SCORE = 0.2
+# Порог косинуса: без него «похожие» выдали бы мусор с хвоста распределения.
+#
+# Шкала ruCLIP измерена на индексе проекта: пары «картинка ↔ чужое описание»
+# дают 0.20-0.29 (медиана 0.20), связанные — заметно выше. 0.3 выше шума, но
+# не отрезает текстовый запрос к картинке — у ленты это основной сценарий:
+# «уютная спальня» должна находиться и по фотографии пина.
+SIMILAR_MIN_SCORE = float(os.environ.get("SEARCH_TEXT_MIN_SCORE", "0.3"))
 
 
 async def semantic_search(q: str, limit: int = 12, exclude_ids: list[str] | None = None) -> list[dict]:

@@ -1,24 +1,30 @@
-// Эмбеддинги через RouterAI (https://routerai.ru). Модель по умолчанию —
-// cohere/embed-5-fast: мультимодальная, то есть текст и картинка ложатся в одно
-// пространство, поэтому поиск по фото ищет среди пинов, проиндексированных по
-// тексту, и наоборот. Провайдер OpenAI-совместим, база — /api/v1.
+// Эмбеддинги: локальный ruCLIP (Python-бэкенд) или внешний шлюз (legacy).
 //
-// Настройки из env:
-//   EMBED_API_KEY       — ключ routerai.ru (fallback: VOYAGE_API_KEY)
-//   EMBED_MODEL         — по умолчанию cohere/embed-5-fast
-//   EMBED_DIMENSIONS    — по умолчанию 1024 (у модели 256…2048 на выбор)
-//   EMBED_BASE_URL      — по умолчанию https://routerai.ru/api/v1
-// Без ключа весь векторный поиск мягко выключается.
+// Бэкенд выбирается EMBED_BACKEND:
+//   local (по умолчанию) — ruCLIP ViT-B/32-224 на CPU внутри FastAPI
+//                          (backend/local_embed), ни ключа, ни сети;
+//   api                  — прежний путь через routerai.ru (нужен EMBED_API_KEY).
+//
+// Node сам модель не считает: он ходит на внутренний API /api/embeddings/*
+// (backend/routers/embeddings.py), который доступен только с этой машины.
+// Публичный интерфейс не изменился, поэтому лента, поиск по фото и индексатор
+// работают без правок.
+//
+// Настройки для local:
+//   EMBED_MODEL      — по умолчанию local-ruclip-b32-int8
+//   EMBED_DIMENSIONS — по умолчанию 512
+//   EMBED_BACKEND    — local | api
 //
 // ВАЖНО: векторы разных моделей несовместимы для косинуса. Хранилище помнит
 // имя модели (см. vector-store.ts), при смене нужна переиндексация
-// `npm run index`.
+// `npm run index`. Имя EMBED_MODEL должно совпадать с тем, что отдаёт Python
+// (backend/embeddings.py, embed_model()), иначе индекс будет считаться чужим.
 //
-// Формат запроса с картинкой страница модели не показывает: заявлен
-// OpenAI-совместимый /embeddings с текстовым примером. Поэтому сюда идут
-// варианты по очереди (родной формат Cohere — первым), победитель запоминается
-// на процесс, а `npm run probe:embeddings` показывает, какой именно сработал.
+// В режиме api формат запроса с картинкой подбирался перебором: шлюз принимает
+// в /embeddings только строки, поэтому там картинка шла через описание от
+// vision-модели. Локальный ruCLIP кодирует картинку сам — перебор не нужен.
 
+import { BACKEND_URL } from "@/lib/server/backend";
 import { cached } from "@/lib/server/providers/cache";
 import {
   imageRequests,
@@ -28,12 +34,19 @@ import {
   toDataUrl,
 } from "@/lib/server/providers/embeddings-wire.mjs";
 
+const MODE = (process.env.EMBED_BACKEND ?? "").trim().toLowerCase();
+const LOCAL_MODE = MODE !== "api" && MODE !== "routerai" && MODE !== "remote";
+
 const BASE_URL =
   process.env.EMBED_BASE_URL ?? process.env.VOYAGE_BASE_URL ?? "https://routerai.ru/api/v1";
-const MODEL = process.env.EMBED_MODEL ?? "cohere/embed-5-fast";
-const DIMENSIONS = Number(process.env.EMBED_DIMENSIONS ?? 1024);
+const LOCAL_MODEL = process.env.EMBED_MODEL ?? "local-ruclip-b32-int8";
+const LOCAL_DIM = Number(process.env.EMBED_DIMENSIONS ?? 512);
+const MODEL = LOCAL_MODE ? LOCAL_MODEL : process.env.EMBED_MODEL ?? "cohere/embed-5-fast";
+const DIMENSIONS = LOCAL_MODE ? LOCAL_DIM : Number(process.env.EMBED_DIMENSIONS ?? 1024);
 const API_KEY = process.env.EMBED_API_KEY ?? process.env.VOYAGE_API_KEY;
 const TIMEOUT_MS = 30_000;
+// Батч из 32 текстов на CPU занимает секунды: 30 с не хватает на прогреве.
+const LOCAL_TIMEOUT_MS = 120_000;
 
 export type EmbeddingModel = { name: string; dim: number };
 
@@ -41,8 +54,73 @@ export type EmbeddingModel = { name: string; dim: number };
 export const EMBEDDING_MODEL: EmbeddingModel = { name: MODEL, dim: DIMENSIONS };
 
 export function embeddingsEnabled(): boolean {
-  return Boolean(API_KEY);
+  return LOCAL_MODE ? true : Boolean(API_KEY);
 }
+
+/** Локальный ruCLIP кодирует картинку сам, шлюзу это не удавалось. */
+export function localEmbeddings(): boolean {
+  return LOCAL_MODE;
+}
+
+// ── локальный бэкенд ─────────────────────────────────────────────────────
+
+function localHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const headers: Record<string, string> = { ...extra };
+  const token = process.env.PINLY_EMBED_TOKEN;
+  if (token) headers["x-pinly-embed"] = token;
+  return headers;
+}
+
+async function localError(res: Response, path: string): Promise<Error> {
+  const detail = (await res.text().catch(() => "")).slice(0, 200);
+  return new Error(`локальные векторы: ${path} ${res.status}: ${detail}`);
+}
+
+async function localTexts(texts: string[]): Promise<number[][]> {
+  const res = await fetch(`${BACKEND_URL}/api/embeddings/text`, {
+    method: "POST",
+    headers: localHeaders({ "content-type": "application/json" }),
+    body: JSON.stringify({ texts }),
+    signal: AbortSignal.timeout(LOCAL_TIMEOUT_MS),
+  });
+  if (!res.ok) throw await localError(res, "/api/embeddings/text");
+  const payload = (await res.json()) as { vectors?: number[][] };
+  const vectors = payload.vectors ?? [];
+  if (vectors.length !== texts.length) {
+    throw new Error(`локальные векторы: вернулось ${vectors.length} из ${texts.length}`);
+  }
+  return vectors;
+}
+
+/** data-URL → байты: локальный API принимает файл, как его прислал человек. */
+function dataUrlBytes(dataUrl: string): { bytes: Uint8Array; mime: string } {
+  const match = /^data:([^;,]+)(;base64)?,([\s\S]*)$/.exec(dataUrl);
+  if (!match) throw new Error("не data-URL");
+  const [, mime, base64, rest] = match;
+  if (!base64) return { bytes: new TextEncoder().encode(decodeURIComponent(rest)), mime };
+  const binary = atob(rest);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return { bytes, mime };
+}
+
+async function localImage(dataUrl: string): Promise<number[]> {
+  const { bytes, mime } = dataUrlBytes(dataUrl);
+  const form = new FormData();
+  form.append("file", new Blob([bytes as BlobPart], { type: mime }), "image");
+  const res = await fetch(`${BACKEND_URL}/api/embeddings/image`, {
+    method: "POST",
+    headers: localHeaders(),
+    body: form,
+    signal: AbortSignal.timeout(LOCAL_TIMEOUT_MS),
+  });
+  if (!res.ok) throw await localError(res, "/api/embeddings/image");
+  const payload = (await res.json()) as { vector?: number[] };
+  if (!payload.vector) throw new Error("локальные векторы: пустой вектор картинки");
+  return payload.vector;
+}
+
+// ── внешний шлюз (legacy, EMBED_BACKEND=api) ─────────────────────────────
 
 /** Ответ провайдера с кодом статуса: по 400 выбирают другой формат запроса. */
 class EmbeddingsError extends Error {
@@ -72,12 +150,10 @@ async function post(path: string, body: unknown): Promise<unknown> {
   return res.json();
 }
 
-// ── текст ────────────────────────────────────────────────────────────────
-
 // Роль запроса разделяет запрос и документ: одна и та же строка в разных ролях
 // даёт разные векторы, и без этого косинус «запрос ↔ пин» теряет точность.
 // Индексатор передаёт search_document (см. embedTexts), а живой поиск по слову —
-// search_query.
+// search_query. Локальный ruCLIP ролей не знает: у него один энкодер на всё.
 async function callText(
   input: string[],
   withDimensions: boolean,
@@ -100,7 +176,7 @@ async function embedTextInput(input: string[], task?: string): Promise<number[][
   }
 }
 
-// ── картинки: форматы перебирает проводка, победитель запоминается ───────
+// ── картинки в режиме api: форматы перебирает проводка ───────────────────
 
 let workingFormat: string | null = null;
 /** Принят ли хоть один формат, где картинка кодируется как картинка. */
@@ -108,24 +184,25 @@ let imageFormatWorks = false;
 
 /** Отличить «картинка кодируется» от «data-URL ушёл текстом». */
 export function imageEmbeddingsWork(): boolean {
-  return imageFormatWorks;
+  return LOCAL_MODE || imageFormatWorks;
 }
 
 /**
- * Эмбеддинги картинок по data-URL. Формат запроса подбирается: первый
- * успешный запоминается, остальные не дёргаются. task по умолчанию — запрос:
- * основной сценарий картинки — «найди похожее».
- *
- * Формат `data-url` помечен textOnly: провайдер, который картинок не понимает,
- * принимает строку и возвращает её текстовый вектор — векторы есть, поиск
- * «работает», но ищет по base64. Такой ответ считаем неудачей и не кэшируем
- * как рабочий формат.
+ * Эмбеддинги картинок по data-URL. Локально — vision-башня ruCLIP напрямую
+ * (по одной: файл уходит в multipart, батч даёт мало). В режиме api формат
+ * запроса подбирается: первый успешный запоминается, остальные не дёргаются.
  */
 export async function embedImageDataUrls(
   urls: string[],
   task: string = TASK_QUERY,
 ): Promise<number[][]> {
-  if (!embeddingsEnabled()) throw new Error("EMBED_API_KEY не задан");
+  if (!embeddingsEnabled()) throw new Error("локальные векторы выключены");
+  if (LOCAL_MODE) {
+    const out: number[][] = [];
+    for (const url of urls) out.push(await localImage(url));
+    return out;
+  }
+
   const requests = imageRequests(MODEL, urls, DIMENSIONS, task);
   const winner = requests.find((r) => r.format === workingFormat);
   const order = winner ? [winner, ...requests.filter((r) => r !== winner)] : requests;
@@ -158,7 +235,6 @@ export function imageBytesToDataUrl(bytes: Uint8Array, mime: string): string {
   return toDataUrl(mime, bytes) as string;
 }
 
-
 /** Одна картинка по data-URL — то, что нужно для запроса «найди похожее». */
 export async function embedImage(dataUrl: string): Promise<number[] | null> {
   if (!embeddingsEnabled()) return null;
@@ -178,7 +254,7 @@ function hashText(text: string): string {
   return (h >>> 0).toString(36);
 }
 
-// Эмбеддинги текстов с кэшем: повторный запуск индексатора не платит за
+// Эмбеддинги текстов с кэшем: повторный запуск индексатора не пересчитывает
 // тот же состав батча. В ключе — модель, размерность и задача: векторы
 // query и passage одной строки разные, и общий ключ подменил бы один другим.
 export async function embedTexts(
@@ -191,7 +267,9 @@ export async function embedTexts(
   for (let i = 0; i < texts.length; i += 32) {
     const batch = texts.slice(i, i + 32);
     const batchKey = `emb-batch:${MODEL}:${DIMENSIONS}:${task}:${hashText(batch.join("\u0000"))}`;
-    const vectors = await cached(batchKey, () => embedTextInput(batch, task));
+    const vectors = await cached(batchKey, () =>
+      LOCAL_MODE ? localTexts(batch) : embedTextInput(batch, task),
+    );
     batch.forEach((_, j) => {
       results[i + j] = vectors[j];
     });
@@ -200,6 +278,15 @@ export async function embedTexts(
 }
 
 /** Что именно сейчас настроено — показывают диагностика и probe-скрипт. */
-export function embeddingConfig(): EmbeddingModel & { baseUrl: string; enabled: boolean } {
-  return { ...EMBEDDING_MODEL, baseUrl: BASE_URL, enabled: embeddingsEnabled() };
+export function embeddingConfig(): EmbeddingModel & {
+  baseUrl: string;
+  enabled: boolean;
+  backend: string;
+} {
+  return {
+    ...EMBEDDING_MODEL,
+    baseUrl: LOCAL_MODE ? BACKEND_URL : BASE_URL,
+    enabled: embeddingsEnabled(),
+    backend: LOCAL_MODE ? "local" : "api",
+  };
 }

@@ -5,6 +5,7 @@
 // провайдера живёт в env сервера и наружу не отдаётся никогда.
 
 import { NextRequest, NextResponse } from "next/server";
+import { localEmbeddings } from "@/lib/server/providers/embeddings";
 import { MAX_PHOTO_BYTES, searchByPhoto } from "@/lib/server/photo-search";
 
 const MAX_LIMIT = 60;
@@ -13,8 +14,9 @@ const MAX_LIMIT = 60;
 const TOO_LARGE_TEXT = `Фото больше ${MAX_PHOTO_BYTES / (1024 * 1024)} МБ.`;
 const NO_FILE_TEXT = "Не удалось прочитать файл — попробуйте другой.";
 
-// Каждый запрос — платный вызов провайдера эмбеддингов, поэтому частоту
-// ограничиваем на всякий случай. Счётчик живёт в памяти процесса и не
+// Локально это не деньги, а процессор: ruCLIP на CPU считает один файл
+// ~0.1 с, и десяток одновременных запросов его заметно замедлит. Поэтому
+// частоту ограничиваем на всякий случай. Счётчик живёт в памяти процесса и не
 // синхронизируется между воркерами: смысл лимита — «не спамь», а не квота
 // (так же устроен backend/ratelimit.py).
 const WINDOW_MS = 60_000;
@@ -90,7 +92,11 @@ export async function POST(req: NextRequest) {
       });
     case "no-key":
       return NextResponse.json(
-        { error: "Поиск по фото не настроен: добавьте EMBED_API_KEY и CROWLLM_API_KEY в web/.env.local." },
+        {
+          error: localEmbeddings()
+            ? "Поиск по фото не настроен: нет весов локальной модели. Скачайте их: python -m backend.local_embed.weights"
+            : "Поиск по фото не настроен: добавьте EMBED_API_KEY и CROWLLM_API_KEY в web/.env.local.",
+        },
         { status: 503 },
       );
     case "empty-index":

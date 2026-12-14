@@ -15,3 +15,10 @@ pillow==13.0.0
 # Ошибки в Sentry. Инициализация только при PINLY_SENTRY_DSN: без него
 # импорт SDK не активен и ничего не отправляет.
 sentry-sdk==3.1.0
+# Векторы пинов: локальный ruCLIP на CPU (backend/local_embed).
+# numpy нужен для препроцессинга картинок и матричных операций, onnxruntime
+# — чтобы держать int8-модель (~150 МБ) без 600-мегабайтного fp32.
+# torch в рантайме не нужен: он нужен только разовому экспорту весов
+# (python -m backend.local_embed.export_onnx), см. docs/ruclip-plan.md.
+numpy==2.4.4
+onnxruntime==1.32.0

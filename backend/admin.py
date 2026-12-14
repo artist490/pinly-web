@@ -21,7 +21,7 @@ from fastapi import HTTPException
 
 from . import accounts, erasure, groups, jobs, mail, pins
 from .db import DATA_DIR, DB_PATH, WEB_ROOT, connection
-from .embeddings import embed_dimensions, embed_model, embeddings_enabled, store as vector_store
+from .embeddings import embeddings_status, store as vector_store
 from .nemotron import nemotron_enabled
 
 log = logging.getLogger("pinly.admin")
@@ -659,10 +659,12 @@ def system_info() -> dict:
             "verificationRequired": accounts.email_verification_required(),
         },
         "embeddings": {
-            "enabled": embeddings_enabled(),
-            "model": embed_model() if embeddings_enabled() else None,
-            "dimensions": embed_dimensions() if embeddings_enabled() else None,
+            # backend/model/dim/runtime — какие векторы сейчас считаются:
+            # локальный ruCLIP или (legacy) платный шлюз
+            **embeddings_status(),
             "vectors": vectors_count,
+            "imageVectors": vector_store.count("image"),
+            "textVectors": vector_store.count("text"),
         },
         "nemotron": {"enabled": nemotron_enabled()},
         "jobs": {

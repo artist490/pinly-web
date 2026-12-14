@@ -64,3 +64,8 @@ __pycache__/
 *.pyc
 # скриншоты предпросмотра/отладки
 /.shots
+
+# веса локальной модели эмбеддингов: fp32-бины (~600 МБ) не в git,
+# int8-ONNX (~150 МБ), bpe.model и config.json — в git, чтобы свежий clone
+# работал без скачивания и экспорта
+/backend/models/ruclip-b32/pytorch_model.bin

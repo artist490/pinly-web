@@ -100,9 +100,15 @@ async function indexImages(client, pins, store) {
 
 async function main() {
   const client = await embedClient();
-  if (!client.config.key) {
+  if (client.config.backend === "api" && !client.config.key) {
     console.error("Нет EMBED_API_KEY. Добавьте ключ routerai.ru в web/.env.local.");
     process.exit(1);
+  }
+  if (client.config.backend === "local") {
+    console.log(
+      `векторы: локальный ruCLIP (${client.config.model}) через ${client.config.baseUrl}\n` +
+        "нужен запущенный API: npm run dev:all (FastAPI на :8000)",
+    );
   }
   const base = siteBase();
   console.log(`сайт: ${base}\nmodel: ${client.config.model}, dim: ${client.config.dimensions}`);

@@ -1,22 +1,52 @@
-# Эмбеддинги google/gemini-embedding-2 (routerai.ru) и векторное хранилище.
-#
-# Конфиг должен совпадать с Node-версией (src/lib/providers/embeddings.ts,
-# src/lib/vector-store.ts): векторы разных моделей несовместимы для
-# cosine, хранилище различает их по version/dim. Env читается лениво —
-# server.load_dotenv подгружает .env.local уже после импортов.
+# -*- coding: utf-8 -*-
+"""Векторы пинов: локальный ruCLIP (backend/local_embed) или внешний шлюз.
 
+Бэкенд выбирается `EMBED_BACKEND`:
+
+* `local` (по умолчанию) — ruCLIP ViT-B/32-224 на CPU, ни ключа, ни сети;
+* `api` — прежний путь через routerai.ru (нужен EMBED_API_KEY).
+
+Если backend=local, а весов нет, но ключ задан — молча уходим в `api`, чтобы
+сайт не остался без поиска из-за незакачанных 150 МБ. Если нет ни того, ни
+другого — `embeddings_enabled()` = False и векторный поиск мягко выключается
+(как раньше без ключа).
+
+Конфиг обязан совпадать с Node-версией (src/lib/server/providers/embeddings.ts):
+векторы разных моделей несовместимы для косинуса, хранилище различает их по
+model/dim. Env читается лениво — server.load_dotenv подгружает .env.local
+уже после импортов.
+"""
+
+import asyncio
 import json
 import os
 
 import httpx
 
+from . import local_embed, uploads
 from .cache import CACHE_DIR, cached
 from .sslctx import shared_ssl_context
 
 STORE_PATH = CACHE_DIR / "vectors.json"
-STORE_VERSION = 2
+# 3 — как в Node-версии: до этого было 2, и индекс, собранный Python-джобой,
+# Node выбрасывал как «другой модели».
+STORE_VERSION = 3
 BATCH = 32
 TIMEOUT_S = 30.0
+
+
+# --- выбор бэкенда ---
+
+def embed_backend() -> str:
+    """`local` или `api`. Без явной настройки — local, если есть веса."""
+    choice = (os.environ.get("EMBED_BACKEND") or "").strip().lower()
+    if choice in ("api", "routerai", "remote"):
+        return "api"
+    if choice in ("local", "ruclip", "none"):
+        return "local"
+    if local_embed.enabled():
+        return "local"
+    return "api" if embed_api_key() else "local"
 
 
 def embed_base_url() -> str:
@@ -27,12 +57,31 @@ def embed_base_url() -> str:
     )
 
 
+def embed_api_model() -> str:
+    return os.environ.get("EMBED_MODEL", "cohere/embed-5-fast")
+
+
+def embed_api_dimensions() -> int:
+    return int(os.environ.get("EMBED_DIMENSIONS", "1024"))
+
+
 def embed_model() -> str:
-    return os.environ.get("EMBED_MODEL", "google/gemini-embedding-2")
+    """Имя модели — оно же часть ключа хранилища векторов.
+
+    У локальной модели имя включает рантайм (local-ruclip-b32-int8): int8 и
+    fp32 дают слегка разные числа, и смешивать их в одном индексе нельзя.
+    EMBED_MODEL перекрывает имя — сторона Node читает ту же переменную, так
+    что имя остаётся одним на оба процесса.
+    """
+    if embed_backend() == "local":
+        return os.environ.get("EMBED_MODEL") or local_embed.model_name()
+    return embed_api_model()
 
 
 def embed_dimensions() -> int:
-    return int(os.environ.get("EMBED_DIMENSIONS", "768"))
+    if embed_backend() == "local":
+        return local_embed.dim()
+    return embed_api_dimensions()
 
 
 def embed_api_key() -> str:
@@ -40,13 +89,32 @@ def embed_api_key() -> str:
 
 
 def embeddings_enabled() -> bool:
+    if embed_backend() == "local":
+        return local_embed.enabled()
     return bool(embed_api_key())
+
+
+def embeddings_status() -> dict:
+    """Для админки: что именно сейчас считает векторы."""
+    backend = embed_backend()
+    info = {
+        "backend": backend,
+        "enabled": embeddings_enabled(),
+        "model": embed_model() if embeddings_enabled() else None,
+        "dimensions": embed_dimensions() if embeddings_enabled() else None,
+    }
+    if backend == "local":
+        local = local_embed.status()
+        info["runtime"] = local.get("runtime")
+        info["loaded"] = local.get("loaded", False)
+        info["folder"] = local.get("folder")
+    return info
 
 
 def fnv1a(text: str) -> str:
     h = 0x811C9DC5
-    for ch in text.encode("utf-8"):
-        h ^= ch
+    for byte in text.encode("utf-8"):
+        h ^= byte
         h = (h * 0x01000193) & 0xFFFFFFFF
     return base36(h)
 
@@ -63,16 +131,22 @@ def base36(n: int) -> str:
 # --- векторное хранилище (.cache/vectors.json, общий с Node-версией) ---
 
 class VectorStore:
+    """Индекс пинов. Один пин может лежать двумя записями: текст и картинка."""
+
     def __init__(self) -> None:
         self.items: list[dict] = []
+        self.model: str = ""
 
     def load(self) -> None:
         try:
             raw = json.loads(STORE_PATH.read_text(encoding="utf-8"))
-            if raw.get("version") != STORE_VERSION or raw.get("dim") != embed_dimensions():
-                self.items = []  # хранилище другой модели/размерности
-            else:
-                self.items = raw.get("items", [])
+            same = (
+                raw.get("version") == STORE_VERSION
+                and raw.get("model") == embed_model()
+                and raw.get("dim") == embed_dimensions()
+            )
+            self.items = raw.get("items", []) if same else []
+            self.model = embed_model() if same else ""
         except (OSError, ValueError):
             self.items = []
 
@@ -80,25 +154,42 @@ class VectorStore:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         STORE_PATH.write_text(
             json.dumps(
-                {"version": STORE_VERSION, "dim": embed_dimensions(), "items": self.items}
+                {
+                    "version": STORE_VERSION,
+                    "model": embed_model(),
+                    "dim": embed_dimensions(),
+                    "items": self.items,
+                }
             ),
             encoding="utf-8",
         )
 
-    def upsert(self, pin: dict, vector: list[float]) -> None:
-        self.items = [it for it in self.items if it["pin"].get("id") != pin.get("id")]
-        self.items.append({"pin": pin, "vector": vector})
+    def upsert(self, pin: dict, vector: list[float], kind: str = "text") -> None:
+        self.items = [
+            it for it in self.items
+            if not (it["pin"].get("id") == pin.get("id") and it.get("kind", "text") == kind)
+        ]
+        self.items.append({"pin": pin, "vector": vector, "kind": kind})
 
     def remove(self, pin_id: str) -> None:
         self.items = [it for it in self.items if it["pin"].get("id") != pin_id]
 
-    def vector_of(self, pin_id: str) -> list[float] | None:
-        """Вектор пина из индекса. Текстовый и картинный могут быть оба —
-        для «похожих» годится любой."""
+    def vector_of(self, pin_id: str, kind: str | None = None) -> list[float] | None:
+        """Вектор пина. По умолчанию любой: текстовый и картинный оба годятся
+        для «похожих», порядок — как в индексе."""
+        fallback = None
         for it in self.items:
-            if it["pin"].get("id") == pin_id:
+            if it["pin"].get("id") != pin_id:
+                continue
+            if kind is None or it.get("kind", "text") == kind:
                 return it.get("vector")
-        return None
+            fallback = fallback or it.get("vector")
+        return fallback
+
+    def count(self, kind: str | None = None) -> int:
+        if kind is None:
+            return len(self.items)
+        return sum(1 for it in self.items if it.get("kind", "text") == kind)
 
     def top_k(
         self, vector: list[float], k: int, exclude_id: str | None = None
@@ -140,40 +231,82 @@ def _cosine(a: list[float], b: list[float]) -> float:
 store = VectorStore()
 
 
-# --- эмбеддинги текстов (тот же ключ кэша, что у Node-версии) ---
+# --- эмбеддинги ---
+#
+# ruCLIP считает текст и картинку в одном пространстве сам, на CPU. Модель
+# синхронная и на 6 потоках держит батч из 32 текстов за десятки миллисекунд,
+# поэтому в event loop её не пускаем: asyncio.to_thread на каждый батч.
 
 async def embed_texts(texts: list[str]) -> list[list[float]] | None:
     if not embeddings_enabled():
         return None
-    model, dimensions, base = embed_model(), embed_dimensions(), embed_base_url()
-    async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=TIMEOUT_S) as client:
-        out: list[list[float] | None] = [None] * len(texts)
-        for i in range(0, len(texts), BATCH):
-            batch = texts[i:i + BATCH]
-            # модель и размерность в ключе кэша: при смене модели старые
-            # векторы из кэша не должны возвращаться
-            key = f"emb-batch:{model}:{dimensions}:{fnv1a(chr(0).join(batch))}"
+    model, dimensions = embed_model(), embed_dimensions()
+    out: list[list[float] | None] = [None] * len(texts)
 
-            async def call():
-                async def do_request(with_dimensions: bool):
-                    body = {"model": model, "input": batch, "encoding_format": "float"}
-                    if with_dimensions:
-                        body["dimensions"] = dimensions
-                    return await client.post(
-                        f"{base}/embeddings",
-                        headers={"Authorization": f"Bearer {embed_api_key()}"},
-                        json=body,
-                    )
+    for i in range(0, len(texts), BATCH):
+        batch = texts[i : i + BATCH]
+        # модель и размерность в ключе кэша: при смене модели старые
+        # векторы из кэша не должны возвращаться
+        key = f"emb-batch:{model}:{dimensions}:{fnv1a(chr(0).join(batch))}"
 
-                res = await do_request(True)
-                if res.status_code == 400:
-                    # провайдер не знает dimensions — Matryoshka-трюк: режем сами
-                    res = await do_request(False)
-                res.raise_for_status()
-                data = res.json()
-                return [d["embedding"][:dimensions] for d in data["data"]]
+        async def call(batch=batch):
+            if embed_backend() == "local":
+                vectors = await asyncio.to_thread(local_embed.embed_texts, batch)
+                return [list(v) for v in vectors]
+            return await _api_embed(batch, model, dimensions)
 
-            vectors = await cached(key, call)
-            for j in range(len(batch)):
-                out[i + j] = vectors[j]
+        vectors = await cached(key, call)
+        for j in range(len(batch)):
+            out[i + j] = vectors[j]
     return out  # type: ignore[return-value]
+
+
+async def _api_embed(batch: list[str], model: str, dimensions: int) -> list[list[float]]:
+    """Прежний путь через OpenAI-совместимый шлюз (только EMBED_BACKEND=api)."""
+    async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=TIMEOUT_S) as client:
+
+        async def do_request(with_dimensions: bool):
+            body: dict = {"model": model, "input": batch, "encoding_format": "float"}
+            if with_dimensions:
+                body["dimensions"] = dimensions
+            return await client.post(
+                f"{embed_base_url()}/embeddings",
+                headers={"Authorization": f"Bearer {embed_api_key()}"},
+                json=body,
+            )
+
+        res = await do_request(True)
+        if res.status_code == 400:
+            # провайдер не знает dimensions — Matryoshka-трюк: режем сами
+            res = await do_request(False)
+        res.raise_for_status()
+        data = res.json()
+        return [d["embedding"][:dimensions] for d in data["data"]]
+
+
+async def embed_images(images: list[bytes]) -> list[list[float]]:
+    """Векторы картинок. Локально — vision-башня ruCLIP напрямую.
+
+    Внешний шлюз картинок не умеет (см. providers/embeddings-wire.mjs), поэтому
+    в режиме api список пустой: фото-поиск там живёт на описаниях.
+    """
+    if not images or not embeddings_enabled() or embed_backend() != "local":
+        return []
+    return [list(v) for v in await asyncio.to_thread(local_embed.embed_images, images)]
+
+
+async def embed_image(data: bytes) -> list[float] | None:
+    vectors = await embed_images([data])
+    return vectors[0] if vectors else None
+
+
+def pin_image_bytes(pin: dict) -> bytes | None:
+    """Байты картинки пина, если она хранится у нас (внешние ссылки не трогаем)."""
+    source = pin.get("sourceUrl") or ""
+    if not source.startswith("/api/uploads/"):
+        return None
+    path = uploads.location(uploads.basename(source))
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None

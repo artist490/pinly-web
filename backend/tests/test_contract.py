@@ -137,6 +137,11 @@ ROUTES = (
     # настройки уведомлений: какие типы включены (отсутствие строки = включён)
     ("GET", "/api/notifications/prefs"),
     ("PUT", "/api/notifications/prefs"),
+    # внутренний API векторов для Node (backend/routers/embeddings.py):
+    # доступен только с loopback, наружу не проксируется
+    ("GET", "/api/embeddings/status"),
+    ("POST", "/api/embeddings/text"),
+    ("POST", "/api/embeddings/image"),
     # выгрузка своих данных (152-ФЗ): файл-вложение, не JSON-ответ
     ("GET", "/api/auth/export"),
     ("GET", "/api/pin/{pin_id}"),

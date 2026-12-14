@@ -1,0 +1,129 @@
+# -*- coding: utf-8 -*-
+"""Индексация пинов локальными векторами прямо из базы — без сайта и сети.
+
+    python -m backend.index_vectors            # текстовые векторы
+    python -m backend.index_vectors --images    # плюс векторы картинок
+    python -m backend.index_vectors --reset     # пересобрать всё заново
+
+Зачем отдельно от `npm run index`: тот ходит в работающий сайт за лентой и
+качает картинки по HTTP — это единственный путь для внешних пинов (ov-…, wc-…)
+с чужих хостингов. Локальные загрузки лежат у нас на диске, и незачем ради них
+поднимать Next: берём строки из SQLite, считаем ruCLIP и пишем .cache/vectors.json.
+
+Оба пути пишут одно хранилище (backend/embeddings.py, store), поэтому
+смешивать их безопасно: формат записи включает model и dim.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+
+from . import embeddings, pins
+from .db import connection
+
+TEXT_LIMIT = 0  # 0 — без ограничения
+PER_SAVE = 25  # как часто сбрасывать индекс на диск
+
+
+def _rows(limit: int) -> list:
+    with connection() as conn:
+        return conn.execute(
+            "select * from pins order by created_at desc" + (" limit ?" if limit else ""),
+            (limit,) if limit else (),
+        ).fetchall()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="локальные векторы пинов (ruCLIP)")
+    parser.add_argument("--images", action="store_true", help="считать ещё и векторы картинок")
+    parser.add_argument("--text-only", action="store_true", help="только текст")
+    parser.add_argument("--limit", type=int, default=0, help="сколько пинов взять (по умолчанию все)")
+    parser.add_argument("--reset", action="store_true", help="начать с пустого индекса")
+    args = parser.parse_args(argv)
+
+    if not embeddings.embeddings_enabled():
+        print(
+            "нет весов локальной модели: python -m backend.local_embed.weights",
+            file=sys.stderr,
+        )
+        return 1
+
+    store = embeddings.store
+    if args.reset:
+        store.items = []
+    else:
+        store.load()
+    print(
+        f"модель {embeddings.embed_model()} (dim {embeddings.embed_dimensions()}), "
+        f"в индексе уже {len(store.items)} векторов"
+    )
+
+    rows = _rows(args.limit)
+    if not rows:
+        print("в базе нет пинов — нечего индексировать")
+        return 0
+    with connection() as conn:
+        cards = pins.cards(conn, rows)
+    print(f"пинов: {len(cards)}")
+
+    with_images = args.images and not args.text_only
+    started = time.perf_counter()
+    dirty = 0
+    image_count = 0
+    text_done = 0
+
+    # Считаем через embeddings.embed_texts/embed_image, а не напрямую в
+    # onnxruntime: тогда работает общий кэш батчей, и повторный запуск
+    # не пересчитывает то же самое.
+    import asyncio
+
+    async def run() -> None:
+        nonlocal dirty, image_count, text_done
+        for index, pin in enumerate(cards, start=1):
+            text = ". ".join(
+                str(part)
+                for part in [pin["title"], pin["description"], pin["category"], *pin["tags"]]
+                if part
+            )
+            vectors = await embeddings.embed_texts([text])
+            if vectors and vectors[0]:
+                store.upsert(pin, vectors[0], "text")
+                dirty += 1
+                text_done += 1
+            if with_images:
+                data = embeddings.pin_image_bytes(pin)
+                if data:
+                    try:
+                        vector = await embeddings.embed_image(data)
+                    except Exception as exc:  # noqa: BLE001 — битый файл не повод падать
+                        print(f"\nпропущен {pin['id']}: {exc}")
+                        vector = None
+                    if vector:
+                        store.upsert(pin, vector, "image")
+                        dirty += 1
+                        image_count += 1
+            if dirty >= PER_SAVE:
+                store.save()
+                dirty = 0
+            elapsed = time.perf_counter() - started
+            print(
+                f"\r{index}/{len(cards)} пинов, текст {text_done}, картинок {image_count}, "
+                f"{elapsed:.0f} с",
+                end="",
+                flush=True,
+            )
+
+    asyncio.run(run())
+    store.save()
+    total = time.perf_counter() - started
+    print(
+        f"\nготово: {len(store.items)} векторов "
+        f"(текст {store.count('text')}, картинки {store.count('image')}) за {total:.1f} с"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

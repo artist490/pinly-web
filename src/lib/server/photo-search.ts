@@ -1,18 +1,23 @@
-// Поиск по фото: картинка запроса → описание словами (vision-модель) →
-// эмбеддинг cohere/embed-5-fast → ближайшие пины в том же пространстве.
+// Поиск по фото: картинка запроса → вектор → ближайшие пины в том же
+// пространстве.
 //
-// Почему через описание, а не эмбеддингом картинки напрямую: шлюз RouterAI
-// принимает в /v1/embeddings только строки и data-URL токенизирует как текст.
-// Проверено на cohere/embed-5-fast, voyage-multimodal-3.5 и titan-embed-image-v1:
-// косинус «картинка ↔ та же строка текстом» равен 1.0, то есть пиксели в модель
-// не попадают ни в одном формате. Поэтому картинка сначала переводится в слова
-// (см. providers/vision.ts), и уже описание ищется в текстовом индексе.
+// Локальный ruCLIP (backend/local_embed) кодирует картинку сам: vision-башня
+// даёт тот же 512-мерный вектор, что и при индексации, поэтому сравнение идёт
+// картинка↔картинка, без описания словами и без второго платного вызова.
+//
+// В режиме EMBED_BACKEND=api (legacy) остаётся прежний путь: шлюз принимает в
+// /v1/embeddings только строки и data-URL токенизирует как текст (проверено на
+// cohere/embed-5-fast, voyage-multimodal-3.5, titan-embed-image-v1: косинус
+// «картинка ↔ та же строка текстом» = 1.0). Там картинка переводится в слова
+// vision-моделью, и уже описание ищется в текстовом индексе.
 
 import type { Pin } from "@/lib/pin";
 import {
+  embedImage,
   embedTexts,
   embeddingsEnabled,
   imageBytesToDataUrl,
+  localEmbeddings,
 } from "@/lib/server/providers/embeddings";
 import { captionImage, visionEnabled } from "@/lib/server/providers/vision";
 import { loadStore, searchVectors } from "@/lib/server/vector-store";
@@ -21,6 +26,18 @@ import { sniffImageType } from "@/lib/server/img-proxy";
 // Разумный потолок для фотографии с телефона: больше — уже не «найти похожее»,
 // а загрузка альбома.
 export const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+
+// Порог близости: без него «похожие» выдают мусор с хвоста распределения,
+// когда в индексе нет ничего годного.
+//
+// Шкала ruCLIP измерена на реальных загрузках проекта (16 разных картинок):
+// несвязанные пары — медиана 0.42, p95 0.71; лучший сосед — медиана 0.70.
+// 0.6 оставляет настоящие похожие и отрезает основную часть шума.
+// Переопределяется SEARCH_IMAGE_MIN_SCORE без пересборки — порог придётся
+// уточнять по живой ленте, когда пинов станет больше десятков.
+const MIN_SCORE = Number(process.env.SEARCH_IMAGE_MIN_SCORE ?? 0.6);
+// У текстовых эмбеддингов шлюза шкала была заметно ниже.
+const MIN_SCORE_REMOTE = 0.2;
 
 export type PhotoSearchOutcome =
   | { status: "ok"; pins: Pin[]; indexed: number; caption: string }
@@ -37,7 +54,7 @@ function detectMime(bytes: Uint8Array): string | null {
 
 export async function searchByPhoto(bytes: Uint8Array, limit = 24): Promise<PhotoSearchOutcome> {
   // Сначала сам файл: «это не картинка» — ошибка клиента при любой
-  // конфигурации сервера. Иначе без ключа любой мусор давал бы 503, и
+  // конфигурации сервера. Иначе без модели любой мусор давал бы 503, и
   // человек никогда не узнал бы, что дело в файле.
   if (bytes.length === 0) return { status: "bad-image" };
   if (bytes.length > MAX_PHOTO_BYTES) return { status: "too-large" };
@@ -45,34 +62,39 @@ export async function searchByPhoto(bytes: Uint8Array, limit = 24): Promise<Phot
   const mime = detectMime(bytes);
   if (!mime) return { status: "bad-image" };
 
-  if (!embeddingsEnabled() || !visionEnabled()) return { status: "no-key" };
+  const local = localEmbeddings();
+  if (!embeddingsEnabled()) return { status: "no-key" };
+  if (!local && !visionEnabled()) return { status: "no-key" };
 
   const store = await loadStore();
   if (store.items.length === 0) return { status: "empty-index" };
 
-  // Два платных вызова подряд: описание картинки, затем вектор описания.
-  // Поэтому всё, что можно проверить без сети, проверено выше.
-  let caption: string;
-  let vector: number[] | null;
+  const dataUrl = imageBytesToDataUrl(bytes, mime);
+  let vector: number[] | null = null;
+  let caption = "";
   try {
-    caption = await captionImage(imageBytesToDataUrl(bytes, mime));
-    const vectors = await embedTexts([caption]);
-    vector = vectors?.[0] ?? null;
+    if (local) {
+      vector = await embedImage(dataUrl);
+    } else {
+      // Два платных вызова подряд: описание картинки, затем вектор описания.
+      caption = await captionImage(dataUrl);
+      const vectors = await embedTexts([caption]);
+      vector = vectors?.[0] ?? null;
+    }
   } catch (err) {
     return { status: "upstream-failed", message: String(err).slice(0, 200) };
   }
   if (!vector) return { status: "no-key" };
 
   const hits = await searchVectors(vector, limit);
-  // Порог близости: без него «похожие» выдают мусор с хвоста распределения,
-  // когда в индексе нет ничего годного.
-  const MIN_SCORE = 0.2;
+  const minScore = local ? MIN_SCORE : MIN_SCORE_REMOTE;
   return {
     status: "ok",
-    pins: hits.filter((h) => h.score >= MIN_SCORE).map((h) => h.pin),
+    pins: hits.filter((h) => h.score >= minScore).map((h) => h.pin),
     // Пинов, а не векторов: один пин лежит в индексе и текстом, и описанием
     // его картинки.
     indexed: new Set(store.items.map((it) => it.pin.id)).size,
+    // Локально описания нет — картинка сравнивается напрямую.
     caption,
   };
 }

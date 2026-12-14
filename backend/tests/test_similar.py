@@ -27,26 +27,19 @@ async def _run():
 def test_similar_by_vector_order_and_visibility(client, user, monkeypatch):
     """С вектором: кандидаты берутся из индекса, скрытый пин не показывается,
     порядок — по убыванию схожести."""
-    # векторизация выключена: индекс подделываем руками, чтобы не звать провайдера
-    async def no_embed(_texts):
-        return None
-
-    monkeypatch.setattr(pins_module, "embed_texts", no_embed)
+    # векторизация выключена: индекс подделываем руками, чтобы не звать модель
+    _no_vectors(monkeypatch)
     target = upload(user, content=PNG, title="Целевой").json()["pin"]["id"]
     near = upload(user, content=PNG, title="Ближний").json()["pin"]["id"]
     far = upload(user, content=PNG, title="Дальний").json()["pin"]["id"]
     hidden = upload(user, content=PNG, title="Скрытый").json()["pin"]["id"]
 
-    def fake_vector(pin):
-        return [1.0, 0.0]
-
-    monkeypatch.setattr(pins_module, "embed_texts", no_embed)
     # индекс: близость совпадает с порядком имён
     vector_store.items = [
-        {"pin": {"id": target}, "vector": [1.0, 0.0]},
-        {"pin": {"id": near}, "vector": [0.99, 0.14]},
-        {"pin": {"id": far}, "vector": [0.0, 1.0]},
-        {"pin": {"id": hidden}, "vector": [1.0, 0.01]},
+        {"pin": {"id": target}, "vector": [1.0, 0.0], "kind": "text"},
+        {"pin": {"id": near}, "vector": [0.99, 0.14], "kind": "text"},
+        {"pin": {"id": far}, "vector": [0.0, 1.0], "kind": "text"},
+        {"pin": {"id": hidden}, "vector": [1.0, 0.01], "kind": "text"},
     ]
     try:
         # «скрытый» действительно скрыт (как после авто-модерации)
@@ -63,12 +56,23 @@ def test_similar_by_vector_order_and_visibility(client, user, monkeypatch):
         vector_store.items = []
 
 
-def test_similar_fallback_by_category(client, user, monkeypatch):
-    """Без вектора: та же категория, свежие сверху; без категории — любые."""
+def _no_vectors(monkeypatch):
+    """Выключить все источники векторов: text и image.
+
+    Локальная модель включается просто наличием весов, поэтому
+    spare-only trivial mock embed_texts уже не выключает вектор: pin'у
+    достаётся вектор картинки."""
     async def no_embed(_texts):
         return None
 
     monkeypatch.setattr(pins_module, "embed_texts", no_embed)
+    monkeypatch.setattr(pins_module, "embed_image", lambda data: None)
+    monkeypatch.setattr(pins_module, "embeddings_enabled", lambda: False)
+
+
+def test_similar_fallback_by_category(client, user, monkeypatch):
+    """Без вектора: та же категория, свежие сверху; без категории — любые."""
+    _no_vectors(monkeypatch)
     target = upload(user, content=PNG, title="Целевой", category="Интерьер").json()["pin"]["id"]
     same_cat = upload(user, content=PNG, title="Та же категория", category="Интерьер").json()["pin"]["id"]
     other_cat = upload(user, content=PNG, title="Другая", category="Еда").json()["pin"]["id"]
@@ -85,10 +89,7 @@ def test_similar_public_route_no_pin(client):
 
 
 def test_similar_excludes_self(client, user, monkeypatch):
-    async def no_embed(_texts):
-        return None
-
-    monkeypatch.setattr(pins_module, "embed_texts", no_embed)
+    _no_vectors(monkeypatch)
     target = upload(user, content=PNG, title="Целевой").json()["pin"]["id"]
     ids = [p["id"] for p in client.get(f"/api/pin/{target}/similar").json()["pins"]]
     assert target not in ids
