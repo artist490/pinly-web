@@ -18,12 +18,14 @@ import asyncio
 import logging
 import os
 import re
+import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from .db import DATA_DIR, WEB_ROOT, connection, init_db
 from . import jobs, mail, ratelimit
@@ -118,11 +120,47 @@ CORS_ORIGINS = [
 
 
 @asynccontextmanager
+def warm_models() -> None:
+    """Прогрев локальных моделей в фоновом потоке при старте.
+
+    Без него первый поиск платит ~0.9 с за загрузку ruCLIP, а первый пост —
+    ~1 с за NSFW-классификатор. Модели необязательны по дизайну, поэтому
+    любая ошибка прогрева — только строка в логе, не падение сайта.
+    """
+    from . import embeddings, local_moderation
+
+    if embeddings.embeddings_enabled():
+        try:
+            embeddings.local_embed.encoder().warmup()
+            log.info("прогрев: ruCLIP готов (%s)", embeddings.embed_model())
+        except Exception:
+            log.exception("прогрев ruCLIP не удался")
+    if local_moderation.enabled():
+        try:
+            local_moderation.warmup()
+            log.info("прогрев: NSFW-классификатор готов")
+        except Exception:
+            log.exception("прогрев NSFW не удался")
+    # Переводчик: греем только ru-en - он нужен каждому поиску с русским
+    # запросом (внешние API англоязычные). en-ru остаётся ленивым: латинские
+    # запросы редки, а 50 МБ RAM пусть лежат до первого такого.
+    try:
+        from . import translate as translate_mod
+
+        if translate_mod.enabled():
+            translate_mod.instance().translate("прогрев", target="en")
+            log.info("прогрев: переводчик ru-en готов")
+    except Exception:
+        log.exception("прогрев переводчика не удался")
+
+
 async def lifespan(_app: FastAPI):
     configure_logging()
     init_sentry()
     mail.startup_check()
     store.load()
+    # Прогрев в фоне: сайт начинает отвечать сразу, модели догружаются сами.
+    threading.Thread(target=warm_models, name="warm-models", daemon=True).start()
     worker = None
     if jobs.enabled() and not jobs.inline():
         worker = asyncio.create_task(jobs.worker_loop())
@@ -213,6 +251,10 @@ def create_app() -> FastAPI:
         # Флаг нужен только тестам; в проде он молча снял бы все лимиты входа.
         raise RuntimeError("PINLY_DISABLE_RATE_LIMIT=1 запрещён при PINLY_ENV=production")
     app = FastAPI(title="Pinly Python backend", lifespan=lifespan)
+    # Сжатие JSON-ответов: карточки пинов и выдача поиска — это повторяющийся
+    # текст, GZip даёт ~5x на размере тела за копеечный CPU. Порог 1 КБ:
+    # мелочь не жмём, заголовки дороже.
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=CORS_ORIGINS,

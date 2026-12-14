@@ -42,6 +42,12 @@ os.environ["PINLY_EMAIL_VERIFICATION"] = "1"
 # до появления очереди: тесты асертят эффект сразу после POST, а воркер сделал
 # бы это асинхронно и непредсказуемо поздно.
 os.environ["PINLY_JOBS_INLINE"] = "1"
+# Локальные модели в тестах - по одному потоку: с -n 4 четыре воркера
+# с 8-поточным инференсом каждый садят CPU в 100% и душат друг друга.
+# Качество в тестах не страдает: потоки влияют только на скорость.
+os.environ["RUCLIP_THREADS"] = "1"
+os.environ["MODERATION_THREADS"] = "1"
+os.environ["TRANSLATE_THREADS"] = "1"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

@@ -18,7 +18,10 @@ DB_PATH = DATA_DIR / "accounts.db"
 # durability журнала (pragma synchronous). Читается при импорте: conftest
 # успевает выставить переменную до загрузки приложения.
 _SQLITE_SYNC_LEVELS = ("off", "normal", "full", "extra")
-SYNCHRONOUS = (os.environ.get("PINLY_SQLITE_SYNCHRONOUS") or "full").strip().lower()
+# normal вместо full: с WAL это безопасно при падении процесса (теряется
+# только при сбое питания/ОС), а каждый коммит перестаёт платить fsync.
+# full остаётся доступным: PINLY_SQLITE_SYNCHRONOUS=full.
+SYNCHRONOUS = (os.environ.get("PINLY_SQLITE_SYNCHRONOUS") or "normal").strip().lower()
 if SYNCHRONOUS not in _SQLITE_SYNC_LEVELS:
     raise RuntimeError(
         f"PINLY_SQLITE_SYNCHRONOUS: ожидалось одно из {_SQLITE_SYNC_LEVELS}, получено {SYNCHRONOUS!r}"

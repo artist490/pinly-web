@@ -24,6 +24,7 @@ fp32 и на замерах дают побайтово тот же вывод �
 from __future__ import annotations
 
 import logging
+import os
 import threading
 
 import numpy as np
@@ -45,6 +46,14 @@ def _detect_direction(text: str, target: str | None) -> str:
     latin = sum(1 for ch in text if ("a" <= ch <= "z") or ("A" <= ch <= "Z"))
     cyrillic = sum(1 for ch in text if "а" <= ch.lower() <= "я")
     return "ru-en" if cyrillic >= latin else "en-ru"
+
+
+def _threads() -> int:
+    """Потоки ORT: TRANSLATE_THREADS перекрывает (тесты ставят 1)."""
+    raw = os.environ.get("TRANSLATE_THREADS", "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return 4  # перевод живёт в одном запросе, большему процессу место есть
 
 
 class Translator:
@@ -79,7 +88,7 @@ class Translator:
                 import onnxruntime as ort
 
                 options = ort.SessionOptions()
-                options.intra_op_num_threads = 4  # перевод живёт в одном запросе
+                options.intra_op_num_threads = _threads()
                 options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
                 path = weights.graph_path(direction, graph)
                 session = ort.InferenceSession(

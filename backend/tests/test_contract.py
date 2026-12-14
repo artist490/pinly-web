@@ -140,6 +140,7 @@ ROUTES = (
     # внутренний API векторов для Node (backend/routers/embeddings.py):
     # доступен только с loopback, наружу не проксируется
     ("GET", "/api/embeddings/status"),
+    ("POST", "/api/translate"),
     ("POST", "/api/embeddings/text"),
     ("POST", "/api/embeddings/image"),
     # выгрузка своих данных (152-ФЗ): файл-вложение, не JSON-ответ

@@ -160,6 +160,9 @@ async def user_pins_list(
 ) -> dict:
     page = min(max(limit, 1), 20)
     if q:
+        # q запускает полный скан пинов (см. search_user_pins): без лимита
+        # неавторизованный клиент крутит его в цикле и сжигает CPU.
+        ratelimit.rate_limit(request, "userpins", limit=120, window_s=60.0)
         base = pins.search_user_pins(q, page)
         remaining = page - len(base)
         if remaining <= 0:

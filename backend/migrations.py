@@ -153,6 +153,16 @@ MIGRATIONS: list[Migration] = [
             "create index if not exists admin_audit_created_idx on admin_audit (created_at desc)",
         ),
     ),
+    Migration(
+        "0007-pin-created-idx",
+        "индекс по дате создания пина: лента и поиск сортируют по created_at desc",
+        (
+            # Без индекса каждый запрос ленты сортирует всю таблицу pins.
+            # desc в индексе позволяет SQLite читать строки уже в нужном
+            # порядке, без шага сортировки.
+            "create index if not exists pins_created_idx on pins (created_at desc)",
+        ),
+    ),
 ]
 
 

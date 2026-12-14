@@ -191,7 +191,11 @@ class VectorStore:
                     "dim": embed_dimensions(),
                     "means": self.means,
                     "items": self.items,
-                }
+                },
+                # компактно и с 4 знаками на компоненту вектора: файл втрое
+                # меньше, а косинус меняется в 6-м знаке - ниже шума int8
+                separators=(",", ":"),
+                default=_compact_item,
             ),
             encoding="utf-8",
         )
@@ -262,6 +266,19 @@ class VectorStore:
         if with_kind:
             return [(pin_id, score, kind) for pin_id, (score, kind) in top]
         return [(pin_id, score) for pin_id, (score, _kind) in top]
+
+
+def _compact_item(item: dict) -> dict:
+    """Компактная запись item индекса: вектор с 4 знаками после запятой.
+
+    json.dumps не умеет округлять числа, поэтому item проходит здесь. 4 знака
+    = точность 1e-4 на компоненте, косинус меняется в 6-м знаке: шум
+    int8-квантизации на порядки больше, на выдаче это не видно.
+    """
+    vector = item.get("vector")
+    if isinstance(vector, list):
+        item = {**item, "vector": [round(float(v), 4) for v in vector]}
+    return item
 
 
 def center_vector(vector: list[float], mean: list[float] | None) -> list[float]:

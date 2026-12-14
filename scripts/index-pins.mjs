@@ -72,9 +72,22 @@ async function readStore(config) {
   return { version: STORE_VERSION, model: config.model, dim: config.dimensions, means: {}, items: [] };
 }
 
+// Вектор округляется до 4 знаков: файл втрое меньше, косинус меняется
+// в 6-м знаке - ниже шума int8. Средние (means) идут как есть: они делятся
+// между процессами, точность важнее размера.
+function compactStore(store) {
+  return JSON.stringify({
+    ...store,
+    items: store.items.map((it) => ({
+      ...it,
+      vector: it.vector.map((v) => Math.round(v * 10000) / 10000),
+    })),
+  });
+}
+
 async function persist(store) {
   await mkdir(dirname(STORE_PATH), { recursive: true });
-  await writeFile(STORE_PATH, JSON.stringify(store));
+  await writeFile(STORE_PATH, compactStore(store));
 }
 
 // Ключ — вид + пин: один и тот же пин может стоять в индексе и текстом, и
