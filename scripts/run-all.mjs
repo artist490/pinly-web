@@ -6,13 +6,44 @@
 // Оба процесса живут в одном терминале: если один упал, второй гасится, чтобы
 // не остался полуживой сайт. Ctrl+C останавливает оба.
 
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const mode = process.argv[2] === "start" ? "start" : "dev";
 const root = process.cwd();
 const python = process.platform === "win32" ? "python" : "python3";
+
+// Индекс пинов — производная от локальной базы, поэтому в git его не кладём:
+// на чужой машине он ссылался бы на несуществующие пины. Собираем на старте,
+// когда индекса нет или он от другой модели; в остальное время — не трогаем.
+// Без пинов в базе индекс останется пустым, и векторный поиск мягко выключится.
+function ensureIndex() {
+  const cachePath = join(root, ".cache", "vectors.json");
+  const model = process.env.EMBED_MODEL ?? "local-ruclip-b32-int8";
+  const dim = Number(process.env.EMBED_DIMENSIONS ?? 512);
+  if (existsSync(cachePath)) {
+    try {
+      const data = JSON.parse(readFileSync(cachePath, "utf8"));
+      if (data.version === 3 && data.model === model && data.dim === dim) return;
+      console.log("[index] кэш от другой модели — пересобираю");
+    } catch {
+      console.log("[index] кэш повреждён — пересобираю");
+    }
+  } else {
+    console.log("[index] индекса нет — строю из базы");
+  }
+  const res = spawnSync(python, ["-m", "backend.index_vectors", "--images"], {
+    cwd: root,
+    stdio: "inherit",
+    shell: process.platform === "win32",
+  });
+  if (res.status !== 0) {
+    console.warn("[index] индекс не собран — поиск по фото будет пуст");
+  }
+}
+
+ensureIndex();
 
 if (mode === "start" && !existsSync(join(root, ".next", "BUILD_ID"))) {
   console.error("Нет прод-сборки. Сначала выполните: npm run build");

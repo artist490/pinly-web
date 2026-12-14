@@ -20,6 +20,7 @@ model/dim. Env читается лениво — server.load_dotenv подгру
 import asyncio
 import json
 import os
+from pathlib import Path
 
 import httpx
 
@@ -28,6 +29,10 @@ from .cache import CACHE_DIR, cached
 from .sslctx import shared_ssl_context
 
 STORE_PATH = CACHE_DIR / "vectors.json"
+# Сид для переноса между машинами: коммитится в git, содержит только пины с
+# внешними URL (их картинки доступны в любом клоне). Локальный индекс, если
+# он есть и совместим, всегда важнее сида.
+SEED_PATH = Path(__file__).resolve().parent.parent / "shared" / "vectors.seed.json"
 # 3 — как в Node-версии: до этого было 2, и индекс, собранный Python-джобой,
 # Node выбрасывал как «другой модели».
 STORE_VERSION = 3
@@ -137,18 +142,37 @@ class VectorStore:
         self.items: list[dict] = []
         self.model: str = ""
 
-    def load(self) -> None:
+    def _read(self, path: Path) -> dict | None:
+        """Прочитать файл индекса, если он от той же модели и размерности."""
         try:
-            raw = json.loads(STORE_PATH.read_text(encoding="utf-8"))
-            same = (
-                raw.get("version") == STORE_VERSION
-                and raw.get("model") == embed_model()
-                and raw.get("dim") == embed_dimensions()
-            )
-            self.items = raw.get("items", []) if same else []
-            self.model = embed_model() if same else ""
+            raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            self.items = []
+            return None
+        same = (
+            raw.get("version") == STORE_VERSION
+            and raw.get("model") == embed_model()
+            and raw.get("dim") == embed_dimensions()
+        )
+        return raw if same else None
+
+    def load(self) -> None:
+        """Локальный индекс, при его отсутствии — сид из shared/.
+
+        Пустой локальный индекс не должен прятать сид: свежая база без пинов
+        даёт 0 векторов в кэше, а поиск по фото должен показывать внешние пины
+        из сида, пока ничего своего не загружено.
+        """
+        self.items = []
+        self.model = ""
+        local = self._read(STORE_PATH)
+        if local is not None and local.get("items"):
+            self.items = local["items"]
+            self.model = embed_model()
+            return
+        seed = self._read(SEED_PATH)
+        if seed is not None and seed.get("items"):
+            self.items = seed["items"]
+            self.model = embed_model()
 
     def save(self) -> None:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)

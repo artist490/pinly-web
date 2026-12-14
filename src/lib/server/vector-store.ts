@@ -8,6 +8,9 @@ import type { Pin } from "@/lib/pin";
 import { EMBEDDING_MODEL } from "@/lib/server/providers/embeddings";
 
 const STORE_PATH = join(process.cwd(), ".cache", "vectors.json");
+// Сид для переноса между машинами: в git лежат только пины с внешними URL.
+// Локальный индекс (кэш), если он есть и не пуст, всегда важнее сида.
+const SEED_PATH = join(process.cwd(), "shared", "vectors.seed.json");
 
 // Векторы разных моделей (и размерностей) несовместимы для cosine, поэтому
 // хранилище помнит имя модели напрямую: «version + dim» различить две модели
@@ -27,18 +30,30 @@ function emptyStore(): Store {
   return { version: STORE_VERSION, model: EMBEDDING_MODEL.name, dim: EMBEDDING_MODEL.dim, items: [] };
 }
 
-export async function loadStore(): Promise<Store> {
-  if (memory) return memory;
+async function readStore(path: string): Promise<Store | null> {
   try {
-    const parsed = JSON.parse(await readFile(STORE_PATH, "utf8")) as Partial<Store>;
+    const parsed = JSON.parse(await readFile(path, "utf8")) as Partial<Store>;
     const compatible =
       parsed.version === STORE_VERSION &&
       parsed.model === EMBEDDING_MODEL.name &&
       parsed.dim === EMBEDDING_MODEL.dim;
-    memory = compatible ? (parsed as Store) : emptyStore();
+    return compatible ? (parsed as Store) : null;
   } catch {
-    memory = emptyStore();
+    return null;
   }
+}
+
+export async function loadStore(): Promise<Store> {
+  if (memory) return memory;
+  // Порядок: локальный кэш → сид из shared/. Пустой кэш (свежая база без
+  // пинов) не должен прятать сид, поэтому «непустой» проверяется явно.
+  const local = await readStore(STORE_PATH);
+  if (local && local.items.length > 0) {
+    memory = local;
+    return memory;
+  }
+  const seed = await readStore(SEED_PATH);
+  memory = seed && seed.items.length > 0 ? seed : (local ?? emptyStore());
   return memory;
 }
 

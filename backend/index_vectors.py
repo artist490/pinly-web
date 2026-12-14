@@ -17,14 +17,45 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
+from pathlib import Path
 
 from . import embeddings, pins
 from .db import connection
 
 TEXT_LIMIT = 0  # 0 — без ограничения
 PER_SAVE = 25  # как часто сбрасывать индекс на диск
+
+# Сид для переноса между машинами: в git кладём только пины с внешними URL —
+# их картинки доступны в любом клоне, локальные загрузки там были бы битыми.
+SEED_PATH = Path(__file__).resolve().parent.parent / "shared" / "vectors.seed.json"
+
+
+def write_seed() -> int:
+    """Сохранить переносимую часть индекса в shared/vectors.seed.json."""
+    store = embeddings.store
+    items = [
+        it
+        for it in store.items
+        if str(it["pin"].get("sourceUrl") or "").startswith(("http://", "https://"))
+    ]
+    SEED_PATH.parent.mkdir(parents=True, exist_ok=True)
+    SEED_PATH.write_text(
+        json.dumps(
+            {
+                "version": embeddings.STORE_VERSION,
+                "model": embeddings.embed_model(),
+                "dim": embeddings.embed_dimensions(),
+                "items": items,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    print(f"сид: {len(items)} внешних пинов -> {SEED_PATH}")
+    return len(items)
 
 
 def _rows(limit: int) -> list:
@@ -41,6 +72,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--text-only", action="store_true", help="только текст")
     parser.add_argument("--limit", type=int, default=0, help="сколько пинов взять (по умолчанию все)")
     parser.add_argument("--reset", action="store_true", help="начать с пустого индекса")
+    parser.add_argument(
+        "--seed",
+        action="store_true",
+        help="после индексации обновить shared/vectors.seed.json (только внешние пины)",
+    )
     args = parser.parse_args(argv)
 
     if not embeddings.embeddings_enabled():
@@ -122,6 +158,8 @@ def main(argv: list[str] | None = None) -> int:
         f"\nготово: {len(store.items)} векторов "
         f"(текст {store.count('text')}, картинки {store.count('image')}) за {total:.1f} с"
     )
+    if args.seed:
+        write_seed()
     return 0
 
 

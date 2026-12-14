@@ -153,6 +153,8 @@ def test_store_records_model_dim_and_version(tmp_path, monkeypatch):
 
 def test_store_discards_foreign_model(tmp_path, monkeypatch):
     monkeypatch.setattr(embeddings, "STORE_PATH", tmp_path / "vectors.json")
+    # иначе load() уйдёт в настоящий shared/vectors.seed.json репозитория
+    monkeypatch.setattr(embeddings, "SEED_PATH", tmp_path / "no-seed.json")
     (tmp_path / "vectors.json").write_text(
         json.dumps({"version": 3, "model": "cohere/embed-5-fast", "dim": 1024, "items": [1]}),
         encoding="utf-8",
@@ -160,6 +162,76 @@ def test_store_discards_foreign_model(tmp_path, monkeypatch):
     store = embeddings.VectorStore()
     store.load()
     assert store.items == []
+
+
+def _seed_file(tmp_path, items: list[dict]):
+    seed = tmp_path / "seed.json"
+    seed.write_text(
+        json.dumps(
+            {
+                "version": embeddings.STORE_VERSION,
+                "model": embeddings.embed_model(),
+                "dim": embeddings.embed_dimensions(),
+                "items": items,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return seed
+
+
+def test_store_falls_back_to_seed(tmp_path, monkeypatch):
+    """Свежая машина: локального кэша нет — берём сид из shared/."""
+    monkeypatch.setattr(embeddings, "STORE_PATH", tmp_path / "missing.json")
+    monkeypatch.setattr(
+        embeddings,
+        "SEED_PATH",
+        _seed_file(tmp_path, [{"pin": {"id": "ov-1"}, "vector": [0.0] * 512, "kind": "text"}]),
+    )
+    store = embeddings.VectorStore()
+    store.load()
+    assert len(store.items) == 1
+    assert store.model == embeddings.embed_model()
+
+
+def test_store_prefers_cache_and_ignores_empty_one(tmp_path, monkeypatch):
+    """Непустой локальный кэш важнее сида; пустой — не прячет сид."""
+    seed_items = [{"pin": {"id": "ov-1"}, "vector": [0.0] * 512, "kind": "text"}]
+    monkeypatch.setattr(
+        embeddings, "SEED_PATH", _seed_file(tmp_path, seed_items)
+    )
+
+    cache = tmp_path / "vectors.json"
+    cache.write_text(
+        json.dumps(
+            {
+                "version": embeddings.STORE_VERSION,
+                "model": embeddings.embed_model(),
+                "dim": embeddings.embed_dimensions(),
+                "items": [{"pin": {"id": "up-1"}, "vector": [0.0] * 512, "kind": "text"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(embeddings, "STORE_PATH", cache)
+    store = embeddings.VectorStore()
+    store.load()
+    assert [it["pin"]["id"] for it in store.items] == ["up-1"]
+
+    cache.write_text(
+        json.dumps(
+            {
+                "version": embeddings.STORE_VERSION,
+                "model": embeddings.embed_model(),
+                "dim": embeddings.embed_dimensions(),
+                "items": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = embeddings.VectorStore()
+    store.load()
+    assert [it["pin"]["id"] for it in store.items] == ["ov-1"]
 
 
 def test_backend_defaults_to_local():
