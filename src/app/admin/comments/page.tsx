@@ -4,7 +4,7 @@
 // каскад, что у обычного удаления комментария).
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { apiAdminCommentDelete, apiAdminComments, type AdminComment } from "@/lib/api/admin";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { ActionButton, EmptyState, ErrorBanner, Pager, SearchBar, fmtDate } from "@/components/admin/ui";
@@ -22,27 +22,26 @@ export default function AdminCommentsPage() {
   const [offset, setOffset] = useState(0);
   const [confirmDelete, setConfirmDelete] = useState<AdminComment | null>(null);
 
-  const load = useCallback(
-    async (signal?: AbortSignal) => {
-      try {
-        const res = await apiAdminComments({ q, limit: PAGE_SIZE, offset }, signal);
+  useEffect(() => {
+    // Загрузка запускается в эффекте, а состояние меняется только в
+    // промис-колбэках: синхронный setState внутри эффекта — лишний рендер
+    // и ошибка react-hooks/set-state-in-effect.
+    const controller = new AbortController();
+    apiAdminComments({ q, limit: PAGE_SIZE, offset }, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
         setComments(res.items);
         setTotal(res.total);
         setError(null);
-      } catch {
-        if (!signal?.aborted) setError("Не удалось загрузить комментарии.");
-      } finally {
-        if (!signal?.aborted) setLoaded(true);
-      }
-    },
-    [q, offset],
-  );
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError("Не удалось загрузить комментарии.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoaded(true);
+      });
     return () => controller.abort();
-  }, [load]);
+  }, [q, offset]);
 
   const act = async (comment: AdminComment) => {
     if (busyId) return;

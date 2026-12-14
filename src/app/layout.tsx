@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import Script from "next/script";
 import { GeistSans } from "geist/font/sans";
 import { BoardsProvider } from "@/lib/state/boards";
 import { LikesProvider } from "@/lib/state/likes";
@@ -61,9 +62,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <head>
         {/* Тема до первой отрисовки: сохранённая или системная — без мигания.
-            Без defer: отложенный скрипт выполняется уже после первой
-            отрисовки, и тёмная тема на секунду сменялась белой вспышкой. */}
-        <script src="/js/theme-init.js" />
+            beforeInteractive, а не <script>: Next вставляет такой файл в head
+            до первой отрисовки и гидрации, и тема не успевает мигнуть белым. */}
+        <Script src="/js/theme-init.js" strategy="beforeInteractive" />
         {/* Стартовый экран, две фазы: когда документ загружен и шрифты готовы
             (но не раньше 600 мс, чтобы экран не мигал) — "burst", из заставки
             вылетает рой летучих мышей и она ещё держится 1.8 с; затем "hidden"

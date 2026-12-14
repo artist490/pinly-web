@@ -75,7 +75,7 @@ export function SaveControls({
   const large = size === "large";
   const mini = size === "mini";
   const triggerClass = mini
-    ? "flex h-11 w-11 items-center justify-center gap-0.5 rounded-full bg-surface text-foreground hover:bg-surface-hover"
+    ? "flex h-11 w-11 items-center justify-center gap-1 rounded-full bg-surface text-foreground hover:bg-surface-hover"
     : large
       ? "flex min-h-11 items-center gap-1 rounded-full bg-surface px-4 text-sm font-semibold text-foreground hover:bg-surface-hover"
       : "flex min-h-11 max-w-28 items-center gap-2 rounded-full bg-background/95 px-3 text-xs font-semibold text-foreground hover:bg-background";
@@ -223,7 +223,7 @@ function BoardMenu({ pin, large, onClose }: { pin: Pin; large: boolean; onClose:
                 className="flex min-h-11 w-full items-center gap-2 rounded-xl px-2 text-left text-sm hover:bg-surface-hover"
               >
                 <span
-                  className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${
+                  className={`grid h-5 w-5 shrink-0 place-items-center rounded-lg ${
                     checked ? "bg-accent-fill text-accent-on" : "bg-surface text-transparent"
                   }`}
                 >
@@ -277,7 +277,7 @@ function BoardMenu({ pin, large, onClose }: { pin: Pin; large: boolean; onClose:
                     className="flex min-h-11 w-full items-center gap-2 rounded-xl px-2 text-left text-sm hover:bg-surface-hover"
                   >
                     <span
-                      className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${
+                      className={`grid h-5 w-5 shrink-0 place-items-center rounded-lg ${
                         done ? "bg-accent-fill text-accent-on" : "bg-surface text-transparent"
                       }`}
                     >

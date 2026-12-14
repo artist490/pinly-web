@@ -152,11 +152,11 @@ function AuthorBlock({ pin }: { pin: Pin }) {
   );
 
   return (
-    <div className="flex min-w-0 items-center gap-2.5">
+    <div className="flex min-w-0 items-center gap-3">
       <Avatar name={pin.author} url={pin.authorAvatar ?? null} size={36} textSize="text-sm" />
       <div className="min-w-0 flex-1">
         {pin.userId ? (
-          <Link href={`/profile/${pin.userId}`} className="block hover:opacity-90">
+          <Link href={`/profile/${pin.userId}`} className="block min-h-10 py-0.5 hover:opacity-90">
             {name}
             {source}
           </Link>
@@ -299,7 +299,7 @@ export function PinDetail({ pin, related }: { pin: Pin; related: Pin[] }) {
           <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
             <Link
               href={categoryHref(pin.category)}
-              className="font-medium underline-offset-2 hover:text-foreground hover:underline"
+              className="inline-flex min-h-10 items-center font-medium underline-offset-2 hover:text-foreground hover:underline"
             >
               {pin.category}
             </Link>
@@ -328,12 +328,12 @@ export function PinDetail({ pin, related }: { pin: Pin; related: Pin[] }) {
             )}
           </p>
 
-          <ul className="mt-3 flex flex-wrap gap-1.5">
+          <ul className="mt-3 flex flex-wrap gap-2">
             {pin.tags.map((tag) => (
               <li key={tag}>
                 <Link
                   href={`/tag/${encodeURIComponent(tag)}`}
-                  className="flex min-h-9 items-center rounded-full bg-surface px-2.5 text-xs text-muted transition-colors hover:text-foreground"
+                  className="flex min-h-10 items-center rounded-full bg-surface px-3 text-xs text-muted transition-colors hover:text-foreground"
                 >
                   #{tag}
                 </Link>

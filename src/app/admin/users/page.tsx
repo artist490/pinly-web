@@ -72,10 +72,24 @@ function AdminUsersInner() {
   );
 
   useEffect(() => {
+    // Состояние меняется только в промис-колбэках: синхронный setState в
+    // эффекте даёт лишний рендер и нарушает react-hooks/set-state-in-effect.
     const controller = new AbortController();
-    void load(controller.signal);
+    apiAdminUsers({ q, status, sort, limit: PAGE_SIZE, offset }, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setUsers(res.items);
+        setTotal(res.total);
+        setError(null);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError("Не удалось загрузить пользователей.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoaded(true);
+      });
     return () => controller.abort();
-  }, [load]);
+  }, [q, status, sort, offset]);
 
   const act = async (user: AdminUser, action: AdminUserAction) => {
     if (busyId) return;

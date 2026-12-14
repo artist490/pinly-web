@@ -19,7 +19,7 @@ export function Footer() {
         </Link>
       </nav>
       <div className="flex items-center gap-4">
-        <span className="rounded-md border border-border px-1.5 py-0.5 font-semibold tabular-nums">16+</span>
+        <span className="rounded-lg border border-border px-1.5 py-0.5 font-semibold tabular-nums">16+</span>
       </div>
     </footer>
   );

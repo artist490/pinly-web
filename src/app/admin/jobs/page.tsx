@@ -69,10 +69,24 @@ function AdminJobsInner() {
   );
 
   useEffect(() => {
+    // Состояние меняется только в промис-колбэках: синхронный setState в
+    // эффекте даёт лишний рендер и нарушает react-hooks/set-state-in-effect.
     const controller = new AbortController();
-    void load(controller.signal);
+    apiAdminJobs({ status, limit: PAGE_SIZE, offset }, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setJobs(res.items);
+        setTotal(res.total);
+        setError(null);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError("Не удалось загрузить задачи.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoaded(true);
+      });
     return () => controller.abort();
-  }, [load]);
+  }, [status, offset]);
 
   const act = async (job: AdminJob, action: AdminJobAction) => {
     if (busyId) return;

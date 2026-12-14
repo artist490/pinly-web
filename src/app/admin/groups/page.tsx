@@ -48,10 +48,24 @@ export default function AdminGroupsPage() {
   );
 
   useEffect(() => {
+    // Состояние меняется только в промис-колбэках: синхронный setState в
+    // эффекте даёт лишний рендер и нарушает react-hooks/set-state-in-effect.
     const controller = new AbortController();
-    void load(controller.signal);
+    apiAdminGroups({ q, status, limit: PAGE_SIZE, offset }, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setGroups(res.items);
+        setTotal(res.total);
+        setError(null);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError("Не удалось загрузить группы.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoaded(true);
+      });
     return () => controller.abort();
-  }, [load]);
+  }, [q, status, offset]);
 
   const act = async (group: AdminGroup, action: AdminGroupAction) => {
     if (busyId) return;

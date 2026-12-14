@@ -94,7 +94,7 @@ export default function LoginPage() {
         <div className="flex justify-end">
           <Link
             href="/forgot-password"
-            className="inline-flex min-h-9 items-center text-sm font-semibold text-accent-strong hover:underline"
+            className="inline-flex min-h-10 items-center text-sm font-semibold text-accent-strong hover:underline"
           >
             Забыли пароль?
           </Link>

@@ -16,7 +16,7 @@ export async function PopularTags({ heading = "Популярные теги" }:
           <li key={tag}>
             <Link
               href={`/tag/${encodeURIComponent(tag)}`}
-              className="flex min-h-8 items-center rounded-full border border-border-soft bg-background px-3 py-1.5 text-sm text-muted hover:bg-surface"
+              className="flex min-h-10 items-center rounded-full border border-border-soft bg-background px-3.5 text-sm text-muted hover:bg-surface"
             >
               #{tag}
               <span className="ml-1.5 text-xs">{count}</span>
