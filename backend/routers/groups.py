@@ -3,14 +3,21 @@
 # /api/groups/mine объявлен раньше /api/groups/{group_id} — иначе «mine»
 # матчнулся бы как id группы.
 
+import json
 import sqlite3
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 
 from .. import groups, notifications, ratelimit
 from ..deps import current_user, optional_user
-from ..schemas import GroupCreateBody, GroupRoleBody, GroupUpdateBody, pin_card_json
+from ..schemas import (
+    MAX_PIN_DATA_BYTES,
+    GroupCreateBody,
+    GroupRoleBody,
+    GroupUpdateBody,
+    pin_card_json,
+)
 
 router = APIRouter()
 
@@ -103,7 +110,18 @@ async def group_pin_save(
     me: sqlite3.Row = Depends(current_user),
 ) -> dict:
     ratelimit.rate_limit(request, "group_pin", limit=200, window_s=3600.0)
-    card = pin_card_json(await request.json(), pin_id)
+    # Тело читаем сами и разбираем с перехватом: await request.json() на пустом
+    # или битом теле бросал JSONDecodeError — FastAPI отдавал 500, а uvicorn
+    # рвал соединение. Контракт тот же, что у досок: 413 на большое тело,
+    # 400 на невалидный JSON.
+    raw = await request.body()
+    if len(raw) > MAX_PIN_DATA_BYTES:
+        raise HTTPException(413, "pin_data too large")
+    try:
+        card = json.loads(raw)
+    except ValueError:
+        raise HTTPException(400, "invalid json")
+    card = pin_card_json(card, pin_id)
     groups.add_pin(me["id"], group_id, pin_id, card)
     notifications.notify_group_pin(me["id"], group_id, pin_id)
     return JSONResponse({"ok": True})

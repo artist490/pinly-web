@@ -104,6 +104,21 @@ def test_posting_requires_owner_or_poster(client, user, register):
     # контрактом, что доски и чаты
     assert client.put(url, json={"id": pin["id"]}, cookies=poster["cookies"]).status_code == 400
 
+    # Пустое и битое тело — это ошибка клиента (400), а не 500: раньше
+    # await request.json() бросал JSONDecodeError и рвал соединение.
+    assert (
+        client.put(
+            url, content=b"", headers={"content-type": "application/json"}, cookies=poster["cookies"]
+        ).status_code
+        == 400
+    )
+    assert (
+        client.put(
+            url, content=b"{oops", headers={"content-type": "application/json"}, cookies=poster["cookies"]
+        ).status_code
+        == 400
+    )
+
     # владелец может снимать право
     client.post(
         f"/api/groups/{group['id']}/members/{poster['id']}/role",
