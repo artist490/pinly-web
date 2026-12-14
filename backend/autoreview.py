@@ -20,7 +20,7 @@ import uuid
 
 import httpx
 
-from . import embeddings, imgproxy, moderation, pins, uploads
+from . import embeddings, imgproxy, local_moderation, moderation, pins, uploads
 from .db import connection
 from .nemotron import nemotron_enabled, nemotron_complete
 from .sslctx import shared_ssl_context
@@ -29,6 +29,9 @@ log = logging.getLogger("pinly.autoreview")
 
 # Порог: если верность модели (yes-вероятность) >= порога — скрыть пин.
 THRESHOLD = float(os.environ.get("AUTOREVIEW_THRESHOLD", "0.7"))
+# Локальная NSFW-модерация (int8-ONNX, offline). Порог вероятности nsfw.
+LOCAL_THRESHOLD = float(os.environ.get("LOCAL_MODERATION_THRESHOLD", "0.5"))
+REASON_NSFW = "offensive"
 
 MODERATION_PROMPT = (
     "Вы — модератор пиндоски. Оцените изображение и текст по трём шкалам от 0 до 1: "
@@ -48,9 +51,11 @@ REASON_BY_SIGNAL = {
 
 
 def autoreview_enabled() -> bool:
-    # ключ nemotron — отдельный, от вектора: nemotron отвечает за модерацию,
-    # векторный поиск — за эмбеддинги. Можно включить только модерацию.
-    return nemotron_enabled()
+    # авто-модерация включена, если есть хоть один эшелон: локальный NSFW
+    # классификатор (оффлайн, без ключа) ИЛИ nemotron (ключ CROWLLM_API_KEY).
+    # nemotron отвечает за spam/copyright и фолбэк offensive, локальная — за
+    # NSFW по картинке. Можно включить только один из них.
+    return nemotron_enabled() or local_moderation.enabled()
 
 
 # --- чтение картинки для модели (переиспользуется nemotron ниже) ---
@@ -169,13 +174,58 @@ def _apply(pin_id: str, verdicts: dict[str, float]) -> None:
         )
 
 
+# --- локальная NSFW-модерация (int8-ONNX, offline) ---
+
+
+def _local_decide(image_data: tuple[str, bytes] | None) -> float | None:
+    """Вероятность nsfw локальным классификатором (только картинка). None —
+    веса отсутствуют или инференс упал (тогда идём прежним nemotron-путём)."""
+    if not image_data or not local_moderation.enabled():
+        return None
+    _mime, data = image_data
+    if not data:
+        return None
+    try:
+        probs = local_moderation.classify_image_bytes(data)
+    except Exception:
+        log.exception("локальная модерация не сработала")
+        return None
+    if not probs:
+        return None
+    # классификатор бинарный: ключ 'nsfw' (или второй по списку класс)
+    keys = list(probs)
+    nsfw_key = "nsfw" if "nsfw" in probs else (keys[1] if len(keys) > 1 else keys[0])
+    return float(probs.get(nsfw_key, 0.0))
+
+
+def _apply_local(pin_id: str, nsfw: float) -> None:
+    """Сигнал offensive/NSFW перешёл локальный порог — скрыть пин и положить
+    жалобу в очередь с пометкой auto_review (как nemotron, reason=offensive)."""
+    with connection() as conn:
+        conn.execute("update pins set is_hidden = 1 where id = ?", (pin_id,))
+        conn.execute(
+            "insert into reports (id, reporter_id, target_type, target_id, reason,"
+            " status, created_at, auto_review, detail) values (?, NULL, 'pin', ?, ?,"
+            " 'open', ?, 1, ?)",
+            (
+                str(uuid.uuid4()),
+                pin_id,
+                REASON_NSFW,
+                time.time(),
+                f"локальная модерация: nsfw={nsfw:.2f}",
+            ),
+        )
+
+
 # --- точка входа ---
 
 
 async def review_pin(pin: dict) -> None:
     """Проверить свежеопубликованный пин. Вызывается из routers/pins после
-    создания и векторизации. Ошибки проглатываются: публикация важнее и не
-    должна падать из-за внешнего сервиса.
+    создания и векторизации. Локальный NSFW-классификатор (если веса есть)
+    дешевле и работает offline; nemotron — фолбэк для spam/copyright и когда
+    локальные веса отсутствуют. Ошибки проглатываются: публикация важнее и не
+    должна падать из-за модерации.
     """
     if not autoreview_enabled():
         return
@@ -188,9 +238,17 @@ async def review_pin(pin: dict) -> None:
         else:
             with connection() as conn:
                 image_data = _local_image_bytes(conn, pin_id)
-        verdicts = await _decide(pin, image_data)
-        if verdicts:
-            _apply(pin_id, verdicts)
+        # 1) локальный офлайн-классификатор (картинка) — быстрый первый эшелон
+        if image_data and image_data[1] and local_moderation.enabled():
+            nsfw = _local_decide(image_data)
+            if nsfw is not None and nsfw >= LOCAL_THRESHOLD:
+                _apply_local(pin_id, nsfw)
+                return
+        # 2) nemotron: spam/offensive/copyright по картинке+тексту (если ключ)
+        if nemotron_enabled():
+            verdicts = await _decide(pin, image_data)
+            if verdicts:
+                _apply(pin_id, verdicts)
     except Exception:
         # Авто-модерация не критична: публикация не падает из-за неё, но ошибку видно в логе.
         log.exception("auto-review failed for pin %s", pin.get("id"))
