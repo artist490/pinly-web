@@ -4,9 +4,7 @@
 # наружу в том и другом случае отдаётся одно поле url, а флаг external говорит
 # клиенту, есть ли у нас файл (и его ли удалять).
 
-import ipaddress
 import os
-import socket
 import sqlite3
 import time
 import urllib.parse
@@ -17,14 +15,13 @@ from fastapi import HTTPException
 
 from . import uploads
 from .db import connection
-from .images import FETCHER_USER_AGENT, detect_image_ext
-from .sslctx import shared_ssl_context
+from .fetching import fetch_capped, make_client
+from .images import detect_image_ext
 
 # ImgBB: бесплатный хостинг с разрешённым хотлинкинг-ом. Ключ держится на
 # бэкенде (IMGBB_API_KEY), клиенту показывается только признак «включено».
 IMGBB_UPLOAD_URL = "https://api.imgbb.com/1/upload"
 IMGBB_TIMEOUT_S = 60.0
-URL_FETCH_TIMEOUT_S = 20.0
 
 
 def external_hosting_enabled() -> bool:
@@ -54,116 +51,14 @@ def add_file(user_id: str, content: bytes, title: str, width: int, height: int, 
     return insert(user_id, title, width, height, filename)
 
 
-REDIRECT_STATUSES = {301, 302, 303, 307, 308}
-# Тот же потолок, что у загрузки файлом в интерфейсе (10 МБ): ответ хостинга
-# может быть любого размера, а читаем мы его в память одного воркера.
-MAX_URL_BYTES = 10 * 1024 * 1024
-MAX_REDIRECTS = 3
-
-
-def public_https(url: str) -> str:
-    """https + хост, который смотрит в публичный адрес.
-
-    Медиатека сознательно принимает ЛЮБОЙ хостинг (в этом её смысл для
-    пользователя), поэтому вместо allowlist проверяем, что адрес не внутренний:
-    127.0.0.0/8, 10/8, 172.16/12, 192.168/16, link-local 169.254 (в нём же
-    метаданные облаков) и IPv6-аналоги. Проверяем все ответы DNS, а не первый,
-    и порт обязан быть 443: другой порт того же «публичного» хоста легко ведёт
-    на внутренний сервис.
-    """
-    resolve(url)
-    return url
-
-
-def resolve(url: str) -> tuple[str, str, str]:
-    """Разобрать https-ссылку и проверить её адрес.
-
-    Возвращает (хост, IP для подключения, абсолютный адрес запроса). Соединяемся
-    именно с проверенным IP, а Host и SNI оставляем доменными — TLS-сертификат
-    и виртуальный хост остаются прежними, но DNS между проверкой и запросом
-    больше не участвует (иначе rebinding: первый ответ 1.2.3.4, второй 127.0.0.1).
-    """
-    try:
-        parts = urllib.parse.urlsplit(url)
-    except ValueError:
-        raise HTTPException(400, "bad url")
-    if parts.scheme != "https":
-        raise HTTPException(400, "url must be https")
-    host = parts.hostname or ""
-    if not host:
-        raise HTTPException(400, "bad url")
-    try:
-        port = parts.port or 443
-    except ValueError:
-        raise HTTPException(400, "bad url")
-    if port != 443:
-        raise HTTPException(400, "only port 443 is allowed")
-    try:
-        infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-    except (socket.gaierror, UnicodeError):
-        raise HTTPException(400, "host not resolved")
-    addresses: list[str] = []
-    for info in infos:
-        try:
-            ip = ipaddress.ip_address(info[4][0])
-        except ValueError:
-            raise HTTPException(400, "bad address")
-        if not ip.is_global:
-            raise HTTPException(400, "address not allowed")
-        addresses.append(ip.compressed)
-    if not addresses:
-        raise HTTPException(400, "host not resolved")
-    netloc = f"[{host}]" if ":" in host else host
-    path = parts.path or "/"
-    target = urllib.parse.urlunsplit(("https", netloc, path, parts.query, ""))
-    return host, addresses[0], target
-
-
-async def _fetch_capped(client: httpx.AsyncClient, url: str) -> bytes:
-    """Скачать с потоковым чтением и потолком в байтах."""
-    host, ip, target = resolve(url)
-    for _ in range(MAX_REDIRECTS + 1):
-        pinned = f"https://{ip}{urllib.parse.urlsplit(target).path}"
-        if urllib.parse.urlsplit(target).query:
-            pinned += "?" + urllib.parse.urlsplit(target).query
-        async with client.stream(
-            "GET",
-            pinned,
-            headers={"Host": host},
-            extensions={"sni_hostname": host},
-        ) as res:
-            if res.status_code in REDIRECT_STATUSES:
-                location = res.headers.get("location")
-                if not location:
-                    raise HTTPException(502, "redirect without location")
-                # редирект проверяется наравне с первым адресом: иначе один
-                # 302 уводит на 127.0.0.1:8000 и проверка не нужна
-                host, ip, target = resolve(urllib.parse.urljoin(target, location))
-                continue
-            if res.status_code >= 400:
-                raise HTTPException(502, f"upstream {res.status_code}")
-            content = bytearray()
-            async for chunk in res.aiter_bytes(64 * 1024):
-                content += chunk
-                if len(content) > MAX_URL_BYTES:
-                    raise HTTPException(413, "file too large")
-            return bytes(content)
-    raise HTTPException(400, "too many redirects")
-
-
 async def add_from_url(user_id: str, url: str, title: str, width: int, height: int) -> dict:
     """Забрать картинку по ссылке с любого хостинга в своё хранилище."""
     url = url.strip()
     # Wikimedia требует описательный UA с контактом (их robot policy):
     # маскировка под браузер получает 403, честный бот — 200
-    async with httpx.AsyncClient(
-        verify=shared_ssl_context(),
-        timeout=URL_FETCH_TIMEOUT_S,
-        follow_redirects=False,  # сопровождаем сами и проверяем каждый хоп
-        headers={"User-Agent": FETCHER_USER_AGENT},
-    ) as client:
+    async with make_client() as client:
         try:
-            content = await _fetch_capped(client, url)
+            content = await fetch_capped(client, url)
         except httpx.HTTPError:
             raise HTTPException(502, "could not fetch url")
     if not content:
