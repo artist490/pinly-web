@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { Pin } from "@/lib/pin";
 import { fetchFeedPage } from "@/lib/api/feed";
 import { MasonryGrid } from "@/components/ui/MasonryGrid";
+import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
 
 const MAX_VISIBLE = 300;
 
@@ -146,7 +147,8 @@ export function InfiniteFeed({
         <div className="py-16 text-center">
           {empty ?? (
             <>
-              <p className="text-muted">
+              <EmptyIllustration name="box" />
+              <p className="mt-3 text-muted">
                 Лента не заполнилась — источник картинок ничего не вернёт. Попробуйте
                 ещё раз или зайдите позже.
               </p>

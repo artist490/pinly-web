@@ -5,7 +5,8 @@
 
 import { useRouter } from "next/navigation";
 import type { MediaItem } from "@/lib/api/media";
-import { IconImage, IconPlus, IconTrash } from "@/components/ui/Icons";
+import { IconPlus, IconTrash } from "@/components/ui/Icons";
+import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
 
 export function MediaGrid({
   items,
@@ -23,7 +24,7 @@ export function MediaGrid({
   if (items.length === 0) {
     return (
       <div className="py-16 text-center text-muted">
-        <IconImage size={40} className="mx-auto" />
+        <EmptyIllustration name="box" />
         <p className="mt-3">Пока пусто. Загрузите первую картинку.</p>
       </div>
     );

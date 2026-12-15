@@ -3,6 +3,7 @@
 import type { RefObject } from "react";
 import { dayKey, MessageRow } from "@/components/chat/MessageRow";
 import type { Display } from "@/components/chat/useChatThread";
+import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
 
 export function MessageList({
   messages,
@@ -37,9 +38,12 @@ export function MessageList({
         </button>
       )}
       {messages !== null && messages.length === 0 && (
-        <p className="py-10 text-center text-sm text-muted">
-          Пока пусто. Напишите первое сообщение или отправьте пин.
-        </p>
+        <div className="py-10 text-center">
+          <EmptyIllustration name="chat" size="sm" />
+          <p className="mt-2 text-sm text-muted">
+            Пока пусто. Напишите первое сообщение или отправьте пин.
+          </p>
+        </div>
       )}
       {messages?.map((m) => {
         const key = dayKey(m.createdAt);

@@ -120,12 +120,15 @@ function NotificationSettings() {
 
 function DeleteAccount() {
   const { show } = useToast();
+  const { signOut } = useUser();
   const [open, setOpen] = useState(false);
   const router = useRouter();
 
   const confirm = async (password: string) => {
     try {
       await apiDeleteAccount(password);
+      // Сбрасываем локального пользователя, иначе шапка покажет удалённый аккаунт.
+      await signOut();
       show("Аккаунт удалён.");
       router.push("/");
       router.refresh();

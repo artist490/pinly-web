@@ -90,7 +90,7 @@ export function ThemeToggle() {
       onClick={() => applyMode(NEXT[mode])}
       aria-label={`${LABEL[mode]}. Нажмите, чтобы переключить`}
       title={LABEL[mode]}
-      className="grid h-11 w-11 place-items-center rounded-full bg-surface text-foreground hover:bg-surface-hover"
+      className="grid h-11 w-11 place-items-center rounded-full text-foreground hover:bg-surface-hover"
     >
       {mode === "light" && <IconSun />}
       {mode === "dark" && <IconMoon />}

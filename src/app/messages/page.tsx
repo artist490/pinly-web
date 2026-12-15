@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { Avatar } from "@/components/ui/Avatar";
 import { SignInGate } from "@/components/ui/SignInGate";
 import { IconMessage, IconPin } from "@/components/ui/Icons";
+import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
 import { apiChats, type ApiChat } from "@/lib/api/chats";
 import { onLive } from "@/lib/live";
 import { useUser } from "@/lib/state/session";
@@ -111,10 +112,13 @@ export default function MessagesPage() {
         <p className="py-10 text-center text-sm text-muted">Загрузка…</p>
       )}
       {chats !== null && chats.length === 0 && (
-        <p className="py-10 text-center text-sm text-muted">
-          Чатов пока нет. Откройте профиль пользователя и нажмите «Написать» —
-          или отправьте пин кнопкой «Отправить в сообщении».
-        </p>
+        <div className="py-10 text-center">
+          <EmptyIllustration name="chat" />
+          <p className="mt-3 text-sm text-muted">
+            Чатов пока нет. Откройте профиль пользователя и нажмите «Написать» —
+            или отправьте пин кнопкой «Отправить в сообщении».
+          </p>
+        </div>
       )}
       {chats !== null && chats.length > 0 && (
         <ul className="flex flex-col gap-1">

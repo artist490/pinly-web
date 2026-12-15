@@ -16,7 +16,7 @@ export function NavLinks() {
       aria-current={pathname === href ? "page" : undefined}
       className={`flex min-h-11 items-center rounded-full px-4 py-2 text-sm font-semibold transition-colors ${
         pathname === href
-          ? "bg-foreground text-background"
+          ? "bg-accent/15 text-accent-strong"
           : "text-foreground hover:bg-surface-hover"
       }`}
     >

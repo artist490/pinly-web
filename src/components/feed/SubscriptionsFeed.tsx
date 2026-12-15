@@ -10,7 +10,7 @@ import { apiSubscriptions } from "@/lib/api/social";
 import { MasonryGrid } from "@/components/ui/MasonryGrid";
 import { SkeletonGrid } from "@/components/ui/SkeletonGrid";
 import { PublicBoardCard } from "@/components/board/PublicBoardCard";
-import { IconUserPlus } from "@/components/ui/Icons";
+import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
 
 export function SubscriptionsFeed() {
   const [pins, setPins] = useState<Pin[]>([]);
@@ -55,9 +55,7 @@ export function SubscriptionsFeed() {
   if (failed || (pins.length === 0 && boards.length === 0)) {
     return (
       <div className="py-20 text-center">
-        <p className="grid place-items-center text-muted">
-          <IconUserPlus size={40} />
-        </p>
+        <EmptyIllustration name="board" />
         <p className="mx-auto mt-3 max-w-md text-muted">
           Здесь появятся пины и доски авторов, на которых вы подписаны. Подписка — на странице
           автора: откройте её по клику на имя под пином.

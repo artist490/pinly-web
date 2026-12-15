@@ -37,6 +37,21 @@
   --glass-border: color-mix(in srgb, var(--foreground) 10%, transparent);
   --glass-highlight: color-mix(in srgb, white 45%, transparent);
   --glass-blur: 18px;
+
+  /* Liquid glass: общие токены кнопок, бейджей и футера. Заливка выводится
+     из --background, поэтому тема переключается без отдельных значений. */
+  --lg-blur: 16px;
+  --lg-saturate: 140%;
+  --lg-fill: color-mix(in srgb, var(--background) 70%, transparent);
+  --lg-gloss: rgba(255, 255, 255, 0.1);
+  --lg-gloss-hover: rgba(255, 255, 255, 0.18);
+  --lg-edge: rgba(255, 255, 255, 0.14);
+  --lg-edge-hover: rgba(255, 255, 255, 0.26);
+  --lg-line: color-mix(in srgb, var(--foreground) 12%, transparent);
+  --lg-line-hover: color-mix(in srgb, var(--accent) 55%, transparent);
+  --lg-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  --lg-shadow-hover: 0 12px 30px rgba(0, 0, 0, 0.26);
+  --lg-on-accent: #07140f;
 }
 
 [data-theme="dark"] {
@@ -58,6 +73,8 @@
   --glass-bg-panel: var(--background);
   --glass-border: color-mix(in srgb, white 14%, transparent);
   --glass-highlight: color-mix(in srgb, white 12%, transparent);
+  --lg-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --lg-shadow-hover: 0 12px 30px rgba(0, 0, 0, 0.55);
 }
 
 @theme inline {
@@ -79,7 +96,7 @@
   --animate-rise: rise 260ms var(--motion-ease) both;
   --animate-pop: pop 180ms var(--motion-ease) both;
   --animate-sink: sink 160ms ease-in both;
-  --font-sans: var(--font-geist-sans);
+  --font-sans: "Onest Variable";
   /* Моноширинный не используется ни в одном компоненте —
      системный стек вместо отдельного веб-шрифта */
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -1479,5 +1496,735 @@ html[data-intro="on"] body {
     .masonry-grid {
       --masonry-col: round(down, calc((100cqw - 4rem) / 5), calc(20px / 60));
     }
+  }
+}
+
+/* --- Профиль: шапка, кнопки, карточки, вольер для кучи ---
+   Классы с префиксами profile- и pile- используются только на /profile/[id]:
+   правки интерфейса профиля не должны задевать остальные страницы. */
+
+/* Шапка профиля: ровная карточка с тонкой рамкой. Никаких декоративных
+   градиентов: акцент здесь только в кнопке «Редактировать профиль». */
+.profile-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  background: var(--surface-card);
+}
+
+@media (max-width: 639px) {
+  .profile-hero {
+    padding: 16px;
+  }
+}
+
+/* Кольцо вокруг аватара: тонкая нейтральная рамка, без свечения. */
+.profile-avatar-ring {
+  flex-shrink: 0;
+  padding: 3px;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+}
+
+.profile-avatar-ring > * {
+  border-radius: 9999px;
+}
+
+/* Кнопки профиля: одна форма на все действия, различаются только ролью.
+   Размер — 44 px по высоте (тап-цель из DESIGN.md), радиус — pill. */
+.profile-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 9999px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    transform 150ms var(--motion-ease),
+    background-color 150ms var(--motion-ease),
+    color 150ms var(--motion-ease),
+    filter 150ms var(--motion-ease),
+    opacity 150ms var(--motion-ease);
+}
+
+.profile-btn:disabled {
+  opacity: 0.5;
+}
+
+.profile-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.profile-btn-sm {
+  min-height: 40px;
+  padding: 0 16px;
+  font-size: 13px;
+}
+
+/* Главное действие: мятный liquid-glass CTA #2FBF9B с тёмным текстом
+   (контраст ≈8:1, белый на #2FBF9B не проходит AA). Общий с кнопкой «+». */
+.profile-btn-primary,
+.lg-cta {
+  background-color: var(--accent);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 58%);
+  color: var(--lg-on-accent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 8px 22px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+@media (hover: hover) {
+  .profile-btn-primary:hover:not(:disabled),
+  .lg-cta:hover:not(:disabled) {
+    filter: brightness(1.06);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.55),
+      0 10px 28px color-mix(in srgb, var(--accent) 42%, transparent);
+  }
+}
+
+/* Вторичные кнопки — liquid glass: преломление фона, блик и мягкая тень.
+   Hover усиливает блик и рамку, а не только меняет заливку. */
+.profile-btn-secondary,
+.profile-btn-quiet {
+  background-color: var(--lg-fill);
+  background-image: linear-gradient(180deg, var(--lg-gloss), transparent 60%);
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
+  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
+  color: var(--foreground);
+  border: 1px solid var(--lg-line);
+  box-shadow: inset 0 1px 0 var(--lg-edge), var(--lg-shadow);
+  transition:
+    transform 150ms var(--motion-ease),
+    background-color 150ms var(--motion-ease),
+    border-color 150ms var(--motion-ease),
+    box-shadow 150ms var(--motion-ease),
+    color 150ms var(--motion-ease),
+    opacity 150ms var(--motion-ease);
+}
+
+@media (hover: hover) {
+  .profile-btn-secondary:hover:not(:disabled),
+  .profile-btn-quiet:hover:not(:disabled) {
+    background-image: linear-gradient(180deg, var(--lg-gloss-hover), transparent 60%);
+    border-color: var(--lg-line-hover);
+    box-shadow: inset 0 1px 0 var(--lg-edge-hover), var(--lg-shadow-hover);
+  }
+}
+
+.profile-btn-ghost {
+  background: transparent;
+  color: var(--muted);
+}
+
+.profile-btn-ghost:hover:not(:disabled) {
+  background: var(--surface);
+  color: var(--foreground);
+}
+
+.profile-btn-danger {
+  background: transparent;
+  color: var(--muted);
+}
+
+.profile-btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+
+/* Заголовок секции с тонкой акцентной чертой: одна деталь, по которой видно,
+   что секции профиля — часть одной системы. */
+.profile-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.profile-title::before {
+  content: "";
+  width: 4px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--accent);
+}
+
+/* Единый ритм между секциями профиля. */
+.profile-section {
+  margin-top: 48px;
+}
+
+@media (max-width: 639px) {
+  .profile-section {
+    margin-top: 40px;
+  }
+}
+
+/* Карточка доски: спокойная поверхность; по ховеру чуть светлее и приподнимается. */
+.profile-board-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid transparent;
+  background: var(--surface-card);
+  transition:
+    transform 180ms var(--motion-ease),
+    background-color 180ms var(--motion-ease),
+    border-color 180ms var(--motion-ease),
+    box-shadow 180ms var(--motion-ease);
+}
+
+.profile-board-card:hover {
+  background: var(--surface-hover);
+  background-image: linear-gradient(180deg, var(--lg-gloss-hover), transparent 50%);
+  border-color: var(--accent);
+  transform: translateY(-2px);
+  box-shadow: inset 0 1px 0 var(--lg-edge-hover), var(--elev-card);
+}
+
+/* Коллаж чужой доски на профиле: тот же подъём, что у своих досок, но без
+   рамки — коллаж сам играет роль изображения карточки. */
+.profile-card-lift {
+  transition:
+    transform 180ms var(--motion-ease),
+    box-shadow 180ms var(--motion-ease);
+}
+
+.profile-card-lift:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--elev-card);
+}
+
+/* Текстовый счётчик на карточке доски: приглушённый, без плашки. */
+.profile-count {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Подсказка пустой доски: тусклая по умолчанию, ярче при наведении и фокусе. */
+.profile-board-hint {
+  display: inline-block;
+  font-size: 12px;
+  color: var(--muted);
+  transition:
+    color 180ms var(--motion-ease),
+    transform 180ms var(--motion-ease);
+}
+
+.profile-board-card:hover .profile-board-hint,
+.profile-board-card:focus-visible .profile-board-hint {
+  color: var(--accent-strong);
+  transform: translateX(4px);
+}
+
+.profile-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  border-radius: 9999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--accent-strong) 85%, var(--foreground));
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* Пустые состояния профиля: тихая рамка и иллюстрация с короткой фразой. */
+.profile-empty {
+  padding: 40px 16px;
+  text-align: center;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  background: var(--surface-card);
+}
+
+/* Иллюстрация пустого состояния: приглушена, чтобы не спорить с акцентной кнопкой. */
+.profile-empty-art {
+  opacity: 0.45;
+  filter: grayscale(0.4);
+}
+
+/* Цифры статистики: три плитки с крупным числом. */
+.profile-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--surface-card);
+}
+
+.profile-stat-value {
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--foreground);
+}
+
+.profile-stat-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* --- Сцена «Передышка» внизу профиля (Matter.js) ---
+   Полоса без рамки, фона и сетки; предметы стоят на линии пола в трёх слоях:
+   дальний декор (blur 3px, приглушён), средний — физика (верх растворяется
+   маской), передний — декор у краёв поверх кучи. Потолок физики начинается
+   под бейджем (top: 56px), поэтому куча не уходит под него и не перекрывает
+   контент. Слои прозрачны для кликов: события ловят только сами предметы.
+   Двигаются предметы только через transform, layout не пересчитывается. */
+
+.pile-stage {
+  position: relative;
+  height: 230px;
+  --pile-floor-gap: 20px;
+  margin-top: 24px;
+  overflow: hidden;
+  overflow-x: hidden;
+  isolation: isolate;
+}
+
+@media (max-width: 639px) {
+  .pile-stage {
+    height: 190px;
+  }
+}
+
+/* Свёрнутая сцена: остаётся только бейдж. */
+.pile-stage.is-collapsed {
+  height: 56px;
+}
+
+.pile-stage.is-collapsed .pile-layer,
+.pile-stage.is-collapsed .pile-decor {
+  display: none;
+}
+
+/* Общая «полоса» слоёв: от потолка под бейджем до пола сцены. */
+.pile-layer,
+.pile-decor {
+  position: absolute;
+  top: 56px;
+  right: 0;
+  /* Пол физики поднят над низом сцены: футер не перекрывает предметы. */
+  bottom: var(--pile-floor-gap, 0px);
+  left: 0;
+}
+
+/* Средний план: физика. Верхняя кромка растворяется, чтобы предметы не
+   обрывались жёсткой линией под бейджем. */
+.pile-layer {
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 40px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 40px);
+}
+
+/* Декор: только картинки, клики не ловят. */
+.pile-decor {
+  pointer-events: none;
+}
+
+.pile-decor img {
+  position: absolute;
+  height: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* Дальний план: размыт на 3px и приглушён, стоит за кучей. */
+.pile-decor-far {
+  z-index: 0;
+  filter: blur(3px);
+  opacity: 0.55;
+}
+
+/* Передний план: у самых краёв, поверх кучи, с мягкой тенью. */
+.pile-decor-near {
+  z-index: 2;
+}
+
+.pile-decor-near img {
+  filter: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.22));
+}
+
+/* Узкий экран: боковые фрукты уводим, куча и бейдж остаются. */
+@media (max-width: 639px) {
+  .pile-decor {
+    display: none;
+  }
+}
+
+/* Бейдж «Передышка»: компактная плавающая плашка над сценой. */
+.pile-badge {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  padding: 4px 4px 4px 12px;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent);
+  background-color: var(--lg-fill);
+  background-image: linear-gradient(180deg, var(--lg-gloss), transparent 70%);
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
+  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
+  box-shadow: inset 0 1px 0 var(--lg-edge), var(--lg-shadow);
+  transform: translateX(-50%);
+  transition:
+    border-color 180ms var(--motion-ease),
+    box-shadow 180ms var(--motion-ease);
+}
+
+@media (hover: hover) {
+  .pile-badge:hover {
+    border-color: var(--lg-line-hover);
+    box-shadow: inset 0 1px 0 var(--lg-edge-hover), var(--lg-shadow-hover);
+  }
+}
+
+.pile-badge-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.pile-badge-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--foreground);
+  white-space: nowrap;
+}
+
+.pile-badge-note {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 479px) {
+  .pile-badge-note {
+    display: none;
+  }
+}
+
+.pile-badge-clear {
+  border: 0;
+  display: inline-flex;
+  min-height: 26px;
+  align-items: center;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted, #666);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pile-badge-clear:hover:not(:disabled) {
+  color: var(--accent-strong, #0f7f66);
+  background: rgba(47, 191, 155, 0.12);
+}
+
+.pile-badge-clear:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.pile-badge-clear:focus-visible {
+  outline: 2px solid var(--accent, #2fbf9b);
+  outline-offset: 2px;
+}
+
+.pile-badge-toggle {
+  position: relative;
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--surface);
+  box-shadow: inset 0 1px 0 var(--lg-edge);
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms var(--motion-ease);
+}
+
+/* Тап-цель 44px при компактной кнопке: невидимое расширение по высоте. */
+.pile-badge-toggle::before {
+  content: "";
+  position: absolute;
+  inset: -6px -4px;
+}
+
+.pile-badge-toggle:hover {
+  background: var(--surface-hover);
+}
+
+.pile-badge-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Режим без анимации: спрайты лежат рядом, без физики. */
+.pile-layer-static {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 16px 14px;
+  flex-wrap: wrap;
+}
+
+.pile-layer-static .pile-item {
+  position: static;
+  width: 44px;
+  height: 44px;
+}
+
+.pile-item {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+  touch-action: none;
+  pointer-events: auto;
+  /* Перетаскивания нет: предмет нельзя «схватить», только удержать. */
+  cursor: default;
+  /* Мягкая тень отделяет предметы от сетки вольера в светлой теме. */
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.18));
+  will-change: transform;
+}
+
+/* Удержание: предмет «просится» размножаться — лёгкая подсветка. */
+.pile-item[data-holding] {
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.18)) brightness(1.08);
+}
+
+/* При prefers-reduced-motion PhysicsPile вообще не запускает физику (ни
+   кадра, ни дрожи), здесь глушим анимацию «лопа» на всякий случай. */
+@media (prefers-reduced-motion: reduce) {
+  .pile-pop {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+  
+/* ── Фоновый слой размноженных копий ─────────────────────────────────────
+   Растянут на весь вьюпорт через портал в body: position fixed + z-index -1
+   ставит слой НАД фоном страницы, но ПОД всем обычным контентом — карточки,
+   навбар и футер читаются как раньше. pointer-events: none: клики проходят
+   насквозь, интерактивны только предметы в вольере. overflow: hidden —
+   копии не создают горизонтальный скролл. */
+.pile-bg {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.pile-bg-item {
+  position: absolute;
+  display: block;
+  will-change: transform, opacity;
+}
+
+.pile-bg-item img {
+  display: block;
+  height: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
+  pointer-events: none;
+  transform: rotate(var(--rot, 0deg));
+  /* Медленный дрейф: у каждой копии свои амплитуда/фаза в переменных,
+     поэтому фон «дышит» без общих таймеров и без JS на кадр. */
+  animation: pile-bg-float var(--float-dur, 9s) ease-in-out var(--float-delay, 0s) infinite alternate;
+}
+
+@keyframes pile-bg-float {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: var(--float-x, 24px) var(--float-y, 30px);
+  }
+}
+
+/* Светлая тема: копии заметные, но не спорят с контентом. */
+.pile-bg-item {
+  opacity: 0.8;
+}
+
+/* Тёмная: приглушаем сильнее — цветные спрайты на тёмном фоне кричат. */
+[data-theme="dark"] .pile-bg-item {
+  opacity: 0.45;
+}
+
+/* Уход копии: лимит или кнопка «Очистить». */
+.pile-bg-item.is-leaving {
+  opacity: 0 !important;
+  transform: scale(0.55);
+  transition: opacity 460ms ease-out, transform 460ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Размножение — чистое движение: в режиме без анимации фона не бывает. */
+  .pile-bg {
+    display: none;
+  }
+  .pile-bg-item img {
+    animation: none;
+  }
+}
+
+.pile-pop {
+  position: absolute;
+  display: block;
+  border-radius: 9999px;
+  border: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  pointer-events: none;
+  animation: pile-pop 360ms var(--motion-ease) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes pile-pop {
+  from {
+    transform: scale(0.4);
+    opacity: 0.85;
+  }
+  to {
+    transform: scale(2);
+    opacity: 0;
+  }
+}
+
+/* Футер: стеклянная полоса на всю ширину. По умолчанию — светлое жидкое
+   стекло (светлая тема), тёмная тема переопределяет токены ниже. Между полом
+   сцены и футером есть margin и --pile-floor-gap, предметы не заходят под
+   полосу; z-index выше .pile-layer (1), а blur скрадывает края объектов. */
+.site-footer {
+  --footer-fill: rgba(246, 248, 247, 0.78);
+  --footer-border: rgba(17, 24, 21, 0.08);
+  --footer-highlight: rgba(255, 255, 255, 0.85);
+  --footer-text: #4d5751;
+  --footer-link: #2b332f;
+  --footer-link-hover: #15806a;
+  --footer-age-border: rgba(17, 24, 21, 0.1);
+  --footer-age-fill: rgba(255, 255, 255, 0.62);
+  --footer-age-highlight: rgba(255, 255, 255, 0.9);
+  --footer-solid: #f6f8f7;
+  --footer-fallback: rgba(246, 248, 247, 0.96);
+  position: relative;
+  z-index: 2;
+  margin-top: 24px;
+  border-top: 1px solid var(--footer-border);
+  background-color: var(--footer-fill);
+  -webkit-backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
+  backdrop-filter: blur(var(--lg-blur)) saturate(var(--lg-saturate));
+  box-shadow: inset 0 1px 0 var(--footer-highlight);
+  color: var(--footer-text);
+}
+
+/* Тёмная тема: прежняя глухая тёмная подложка и светлая типографика. */
+[data-theme="dark"] .site-footer {
+  --footer-fill: rgba(14, 17, 16, 0.72);
+  --footer-border: rgba(255, 255, 255, 0.1);
+  --footer-highlight: rgba(255, 255, 255, 0.06);
+  --footer-text: #c5cdc8;
+  --footer-link: #eef2ef;
+  --footer-link-hover: var(--accent);
+  --footer-age-border: rgba(255, 255, 255, 0.16);
+  --footer-age-fill: rgba(255, 255, 255, 0.04);
+  --footer-age-highlight: rgba(255, 255, 255, 0.14);
+  --footer-solid: #0e1110;
+  --footer-fallback: rgba(14, 17, 16, 0.94);
+}
+
+.site-footer-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  color: var(--footer-link);
+  transition: color 180ms var(--motion-ease);
+}
+
+@media (hover: hover) {
+  .site-footer-link:hover {
+    color: var(--footer-link-hover);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+}
+
+/* Бейдж возраста: деликатная стеклянная рамка в тон теме. */
+.site-footer-age {
+  display: inline-grid;
+  place-items: center;
+  min-width: 40px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--footer-age-border);
+  background-color: var(--footer-age-fill);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0) 70%);
+  box-shadow: inset 0 1px 0 var(--footer-age-highlight);
+  color: var(--footer-link);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .site-footer {
+    background-color: var(--footer-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Fallback без backdrop-filter: почти непрозрачный фон той же темы. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .site-footer {
+    background-color: var(--footer-fallback);
+  }
+
+  .profile-btn-secondary,
+  .profile-btn-quiet,
+  .pile-badge {
+    background-color: var(--background);
   }
 }

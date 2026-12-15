@@ -64,7 +64,7 @@ export function PasswordForm({ email }: { email: string }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="min-h-11 rounded-full px-3 text-xs text-muted hover:text-danger"
+        className={`profile-btn profile-btn-sm ${changed ? "profile-btn-ghost" : "profile-btn-secondary"}`}
       >
         {changed ? "Пароль изменён" : "Сменить пароль"}
       </button>
@@ -74,7 +74,7 @@ export function PasswordForm({ email }: { email: string }) {
   return (
     <form
       onSubmit={(e) => void submit(e)}
-      className="mt-2 w-full max-w-xs space-y-3 rounded-2xl bg-surface p-4"
+      className="w-full max-w-xs space-y-4 rounded-2xl bg-surface p-4"
     >
       <p className="text-sm font-semibold">Смена пароля</p>
       <input
@@ -82,35 +82,38 @@ export function PasswordForm({ email }: { email: string }) {
         value={oldPassword}
         onChange={(e) => setOldPassword(e.target.value)}
         placeholder="Старый пароль"
+        aria-label="Старый пароль"
         required
         autoComplete="current-password"
-        className="w-full rounded-2xl bg-background px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-accent/40"
+        className="h-11 w-full rounded-full bg-background px-4 text-sm outline-none placeholder:text-muted focus:ring-2 focus:ring-accent/40"
       />
       <input
         type="password"
         value={newPassword}
         onChange={(e) => setNewPassword(e.target.value)}
         placeholder="Новый пароль (от 8 символов)"
+        aria-label="Новый пароль"
         required
         minLength={8}
         autoComplete="new-password"
-        className="w-full rounded-2xl bg-background px-3 py-3 text-sm outline-none focus:ring-2 focus:ring-accent/40"
+        className="h-11 w-full rounded-full bg-background px-4 text-sm outline-none placeholder:text-muted focus:ring-2 focus:ring-accent/40"
       />
       <input
         type="password"
         value={repeat}
         onChange={(e) => setRepeat(e.target.value)}
         placeholder="Повторите новый пароль"
+        aria-label="Повторите новый пароль"
         required
         minLength={8}
         autoComplete="new-password"
-        className="w-full rounded-2xl bg-background px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-accent/40"
+        className="h-11 w-full rounded-full bg-background px-4 text-sm outline-none placeholder:text-muted focus:ring-2 focus:ring-accent/40"
       />
       <div className="flex gap-2">
         <button
           type="submit"
           disabled={busy}
-          className="flex-1 rounded-full bg-foreground py-3 text-sm font-semibold text-background disabled:opacity-50"
+          className="profile-btn profile-btn-primary flex-1"
         >
           {busy ? "Меняем…" : "Сменить пароль"}
         </button>
@@ -120,7 +123,7 @@ export function PasswordForm({ email }: { email: string }) {
             setOpen(false);
             setError(null);
           }}
-          className="rounded-full px-4 py-3 text-sm font-semibold text-muted hover:bg-surface-card"
+          className="profile-btn profile-btn-ghost"
         >
           Отмена
         </button>

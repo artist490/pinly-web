@@ -57,38 +57,40 @@ export function ProfileEditor({ onDone }: { onDone: () => void }) {
   };
 
   return (
-    <div className="mx-auto max-w-md px-4 py-10">
+    <div className="mx-auto max-w-md px-4 py-8">
       <h1 className="text-center text-2xl font-extrabold sm:text-3xl">Редактирование профиля</h1>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           save();
         }}
-        className="mt-8 space-y-4"
+        className="profile-hero mt-8"
       >
         <div className="flex flex-col items-center gap-2">
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            className="group relative grid h-20 w-20 place-items-center overflow-hidden rounded-full bg-foreground text-xl font-bold text-background"
-            aria-label="Сменить аватар"
-          >
-            {avatarPreview ? (
-              // eslint-disable-next-line @next/next/no-img-element -- локальный blob-превью
-              <img src={avatarPreview} alt="Аватар" className="h-full w-full object-cover" />
-            ) : avatarUrl ? (
-              <Image
-                src={avatarUrl}
-                alt="Аватар"
-                width={80}
-                height={80}
-                sizes="80px"
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <IconUser size={36} />
-            )}
-          </button>
+          <div className="profile-avatar-ring">
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              className="group relative grid h-20 w-20 place-items-center overflow-hidden rounded-full bg-foreground text-xl font-bold text-background transition-transform duration-150 ease-pop hover:brightness-110 active:scale-[0.98]"
+              aria-label="Сменить аватар"
+            >
+              {avatarPreview ? (
+                // eslint-disable-next-line @next/next/no-img-element -- локальный blob-превью
+                <img src={avatarPreview} alt="Аватар" className="h-full w-full object-cover" />
+              ) : avatarUrl ? (
+                <Image
+                  src={avatarUrl}
+                  alt="Аватар"
+                  width={80}
+                  height={80}
+                  sizes="80px"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <IconUser size={36} />
+              )}
+            </button>
+          </div>
           <span className="text-xs text-muted">JPG, PNG или WebP, до 3 МБ</span>
           <input
             ref={fileRef}
@@ -102,24 +104,17 @@ export function ProfileEditor({ onDone }: { onDone: () => void }) {
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Имя"
+          aria-label="Имя"
           maxLength={60}
-          className="w-full rounded-2xl bg-surface px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-accent/40"
+          className="h-11 w-full rounded-full bg-surface px-4 text-sm outline-none placeholder:text-muted focus:ring-2 focus:ring-accent/40"
         />
-        <p className="text-sm text-muted">{user?.email}</p>
+        <p className="text-center text-sm text-muted">{user?.email}</p>
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         <div className="flex gap-2">
-          <button
-            type="submit"
-            disabled={busy}
-            className="flex-1 rounded-full bg-accent-fill py-3 text-sm font-semibold text-accent-on hover:brightness-110 disabled:opacity-50"
-          >
+          <button type="submit" disabled={busy} className="profile-btn profile-btn-primary flex-1">
             {busy ? "Сохраняем…" : "Сохранить"}
           </button>
-          <button
-            type="button"
-            onClick={cancel}
-            className="rounded-full px-5 py-3 text-sm font-semibold text-muted hover:bg-surface"
-          >
+          <button type="button" onClick={cancel} className="profile-btn profile-btn-ghost">
             Отмена
           </button>
         </div>

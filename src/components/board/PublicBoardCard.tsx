@@ -9,13 +9,20 @@ import { pinCountLabel, boardPinCount } from "@/lib/plural";
 import { IconPin } from "@/components/ui/Icons";
 import { PinImage } from "@/components/feed/PinCard";
 
-export function PublicBoardCard({ board }: { board: PublicBoard }) {
+export function PublicBoardCard({
+  board,
+  className = "",
+}: {
+  board: PublicBoard;
+  /** Дополнительный класс: на профиле карточка получает профильный подъём. */
+  className?: string;
+}) {
   const preview = board.pins.slice(0, 3);
   return (
     <li>
       <Link
         href={`/board/${board.id}`}
-        className="block rounded-2xl bg-surface-card p-4 hover:bg-surface-hover"
+        className={`block rounded-2xl bg-surface-card p-4 hover:bg-surface-hover ${className}`}
       >
         <div className="flex aspect-[3/2] w-full overflow-hidden rounded-xl bg-surface">
           {preview.length === 0 ? (

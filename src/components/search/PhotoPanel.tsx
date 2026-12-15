@@ -8,15 +8,19 @@
 import type { Pin } from "@/lib/pin";
 import { MasonryGrid } from "@/components/ui/MasonryGrid";
 import { IconCamera } from "@/components/ui/Icons";
+import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
 import type { PhotoSearchState } from "@/components/search/usePhotoSearch";
 
 export function PhotoResults({ pins }: { pins: Pin[] | null }) {
   if (!pins) return null;
   if (pins.length === 0) {
     return (
-      <p className="py-8 text-center text-sm text-muted">
-        Похожего не нашлось — в индексе пока нет близких по картинке пинов.
-      </p>
+      <div className="py-8 text-center">
+        <EmptyIllustration name="search" size="sm" />
+        <p className="mt-2 text-sm text-muted">
+          Похожего не нашлось — в индексе пока нет близких по картинке пинов.
+        </p>
+      </div>
     );
   }
   return (

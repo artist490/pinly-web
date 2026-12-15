@@ -15,6 +15,7 @@ import { timeAgo } from "@/lib/time";
 import { Avatar } from "@/components/ui/Avatar";
 import { SignInGate } from "@/components/ui/SignInGate";
 import { IconBell, IconCheck, IconComment, IconFolder, IconHeart, IconImage, IconUserPlus } from "@/components/ui/Icons";
+import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
 
 // Текст действия — согласуется с мужским именем автора события по умолчанию,
 // как в RU-интерфейсах Pinterest/VK; пол автора серверу неизвестен.
@@ -222,9 +223,12 @@ export default function NotificationsPage() {
         <p className="py-10 text-center text-sm text-muted">Загрузка…</p>
       )}
       {items !== null && items.length === 0 && (
-        <p className="py-10 text-center text-sm text-muted">
-          Пока тихо. Публикуйте пины — лайки, сохранения и подписчики появятся здесь.
-        </p>
+        <div className="py-10 text-center">
+          <EmptyIllustration name="chat" />
+          <p className="mt-3 text-sm text-muted">
+            Пока тихо. Публикуйте пины — лайки, сохранения и подписчики появятся здесь.
+          </p>
+        </div>
       )}
       {items !== null && items.length > 0 && (
         <ul className="flex flex-col gap-2">

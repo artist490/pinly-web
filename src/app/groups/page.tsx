@@ -19,7 +19,7 @@ import { useUser } from "@/lib/state/session";
 import { useToast } from "@/components/ui/Toast";
 import { ConfirmDialog } from "@/components/ui/Confirm";
 import { SignInGate } from "@/components/ui/SignInGate";
-import { IconCompass } from "@/components/ui/Icons";
+import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
 
 function membersLabel(n: number) {
   return countLabel(n, "участник", "участника", "участников");
@@ -247,9 +247,7 @@ export default function GroupsPage() {
 
           {loaded && mine.length === 0 && foreignCatalog.length === 0 && (
             <div className="py-16 text-center">
-              <p className="grid place-items-center text-muted">
-                <IconCompass size={40} />
-              </p>
+              <EmptyIllustration name="box" />
               <p className="mt-3 text-muted">Групп пока нет — создайте первую.</p>
             </div>
           )}

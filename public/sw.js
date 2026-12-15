@@ -8,12 +8,14 @@
 //   • остальное API (/api/auth/* и т.д.) — только сеть: сессия и данные
 //     не должны подменяться кэшем.
 //
-// Версия OFFLINE_CACHE меняется при изменении состава префетча — старые
-// кэши удаляются при активации.
+// Версии кэшей меняются вместе: при активации новой версии SW старые кэши
+// удаляются. v2 — сброс накопившихся чанков, из-за которых ломалась
+// гидрация (пропадали кнопки шапки); в dev SW теперь не ставится вовсе
+// (см. src/components/ui/SwRegister.tsx).
 
-const OFFLINE_CACHE = "pinly:offline:v1";
-const STATIC_CACHE = "pinly:static:v1";
-const IMG_CACHE = "pinly:img:v1";
+const OFFLINE_CACHE = "pinly:offline:v2";
+const STATIC_CACHE = "pinly:static:v2";
+const IMG_CACHE = "pinly:img:v2";
 const OFFLINE_URL = "/offline";
 
 self.addEventListener("install", (event) => {

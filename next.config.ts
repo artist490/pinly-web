@@ -58,6 +58,8 @@ const BACKEND_EXACT = [
   "/api/ev",
   "/api/ev/summary",
   "/api/ev/board",
+  // Цифры по своим пинам на странице профиля
+  "/api/ev/author",
   "/api/img/download",
   "/api/feed/subscriptions",
 ];

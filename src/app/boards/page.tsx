@@ -13,7 +13,8 @@ import { useBoards } from "@/lib/state/boards";
 import { useUser } from "@/lib/state/session";
 import { track } from "@/lib/track";
 import { pinCountLabel, boardPinCount } from "@/lib/plural";
-import { IconFolder, IconLock, IconPin } from "@/components/ui/Icons";
+import { IconLock, IconPin } from "@/components/ui/Icons";
+import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
 
 function BoardThumb({ pin }: { pin: Pin }) {
   return (
@@ -182,9 +183,7 @@ export default function BoardsPage() {
 
       {ready && boards.length === 0 && (
         <div className="py-16 text-center">
-          <p className="grid place-items-center text-muted">
-            <IconFolder size={40} />
-          </p>
+          <EmptyIllustration name="board" />
           <p className="mt-3 text-muted">
             Досок пока нет. Создайте первую или сохраните пин из ленты.
           </p>

@@ -38,7 +38,7 @@ export function Header() {
     >
       <div className="mx-auto flex w-full max-w-shell-wide items-center gap-3 px-4 py-2">
         <Link href="/" aria-label="Pinly — на главную" className="flex min-h-11 shrink-0 items-center gap-2">
-          <LogoMark className="h-9 w-9 text-foreground" />
+          <LogoMark className="h-9 w-9 text-accent-strong" />
           <span className="hidden text-lg font-extrabold tracking-tight text-foreground sm:block">
             Pinly
           </span>
@@ -53,28 +53,35 @@ export function Header() {
         >
           <SearchSlot />
         </Suspense>
+        {/* Правая часть: навигация, затем утилиты (тема, сообщения, уведомления),
+            затем действия (создать пин, меню). Группы разделены по роли. */}
         <nav className="flex shrink-0 items-center gap-2 sm:gap-3">
           {/* На мобильном текстовой навигации нет: строка не вмещает
               логотип + поиск + две ссылки + три кнопки. Профили и доски
               доступны из меню пользователя, лента — по логотипу. */}
-          <div className="hidden items-center gap-3 sm:flex">
+          <div className="hidden items-center gap-1 sm:flex">
             <Suspense fallback={<div className="h-9 w-[168px]" aria-hidden />}>
               <NavLinks />
             </Suspense>
           </div>
-          <ThemeToggle />
-          <Suspense fallback={null}>
-            <MessagesLink />
-          </Suspense>
-          <Suspense fallback={null}>
-            <NotificationBell />
-          </Suspense>
-          <Suspense fallback={null}>
-            <CreateButton />
-          </Suspense>
-          <Suspense fallback={<div className="h-11 w-11" aria-hidden />}>
-            <UserMenu />
-          </Suspense>
+          <span aria-hidden className="mx-1 hidden h-6 w-px bg-border-soft sm:block" />
+          <div className="flex items-center gap-1">
+            <ThemeToggle />
+            <Suspense fallback={null}>
+              <MessagesLink />
+            </Suspense>
+            <Suspense fallback={null}>
+              <NotificationBell />
+            </Suspense>
+          </div>
+          <div className="flex items-center gap-2">
+            <Suspense fallback={null}>
+              <CreateButton />
+            </Suspense>
+            <Suspense fallback={<div className="h-11 w-11" aria-hidden />}>
+              <UserMenu />
+            </Suspense>
+          </div>
         </nav>
       </div>
     </LiquidGlass>

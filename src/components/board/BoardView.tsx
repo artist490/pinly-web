@@ -14,7 +14,8 @@ import { useUser } from "@/lib/state/session";
 import { apiBoardPublic, type PublicBoard } from "@/lib/api/boards";
 import { pinCountLabel, boardPinCount } from "@/lib/plural";
 import { copyToClipboard, nativeShare } from "@/lib/share";
-import { IconCompass, IconInbox, IconLock, IconPencil, IconShare } from "@/components/ui/Icons";
+import { IconCompass, IconLock, IconPencil, IconShare } from "@/components/ui/Icons";
+import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
 import { ConfirmDialog } from "@/components/ui/Confirm";
 import { MasonryGrid } from "@/components/ui/MasonryGrid";
 import { BoardStats } from "@/components/board/BoardStats";
@@ -285,9 +286,7 @@ export function BoardView({
 
         {pins.length === 0 && (
           <div className="py-16 text-center">
-            <p className="grid place-items-center text-muted">
-              <IconInbox size={40} />
-            </p>
+            <EmptyIllustration name="box" />
             <p className="mt-3 text-muted">Доска пуста — сохраните пины из ленты.</p>
             <Link
               href="/"
@@ -325,9 +324,7 @@ export function BoardView({
 
         {foreign.pins.length === 0 && (
           <div className="py-16 text-center">
-            <p className="grid place-items-center text-muted">
-              <IconInbox size={40} />
-            </p>
+            <EmptyIllustration name="box" />
             <p className="mt-3 text-muted">В доске пока нет пинов.</p>
           </div>
         )}

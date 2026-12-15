@@ -35,11 +35,11 @@ import { useToast } from "@/components/ui/Toast";
 import {
   IconCheck,
   IconCompass,
-  IconInbox,
   IconPencil,
   IconTrash,
   IconUserPlus,
 } from "@/components/ui/Icons";
+import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
 
 const ROLE_LABEL: Record<GroupRole, string> = {
   owner: "владелец",
@@ -360,9 +360,7 @@ export function GroupView({
 
       {pins.length === 0 ? (
         <div className="py-16 text-center">
-          <p className="grid place-items-center text-muted">
-            <IconInbox size={40} />
-          </p>
+          <EmptyIllustration name="box" />
           <p className="mt-3 text-muted">В группе пока нет пинов.</p>
           <Link
             href="/"

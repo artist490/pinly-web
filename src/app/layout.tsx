@@ -1,6 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
-import { GeistSans } from "geist/font/sans";
+// Onest — вариативный гротеск с кириллицей, мягче Geist и ближе к
+// дружелюбному характеру Pinly. Fontsource кладёт woff2 локально, поэтому
+// сборка не зависит от сети (в отличие от next/font/google).
+import "@fontsource-variable/onest";
 import { BoardsProvider } from "@/lib/state/boards";
 import { LikesProvider } from "@/lib/state/likes";
 import { UserProvider } from "@/lib/state/session";
@@ -55,11 +58,7 @@ export const viewport: Viewport = {
 // до гидрации — это ожидаемое расхождение, не баг.
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html
-      lang="ru"
-      className={`${GeistSans.variable} antialiased`}
-      suppressHydrationWarning
-    >
+    <html lang="ru" className="antialiased" suppressHydrationWarning>
       <head>
         {/* Тема до первой отрисовки: сохранённая или системная — без мигания.
             beforeInteractive, а не <script>: Next вставляет такой файл в head

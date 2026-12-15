@@ -1,36 +1,32 @@
 "use client";
 
-// Профиль: свой — со входом в редактор (имя, аватар), своими пинами и
-// удалением аккаунта (152-ФЗ); чужой — публичная страница (PublicProfile).
+// Профиль: свой — со входом в редактор (имя, аватар) и своими пинами;
+// чужой — публичная страница (PublicProfile). Смена пароля и удаление
+// аккаунта живут в настройках (/settings), здесь на них только ссылка.
 // Здесь только разбор, чей профиль показан, и содержимое своего.
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { Pin } from "@/lib/pin";
-import { apiDeleteAccount } from "@/lib/api/auth";
 import { apiUserPins } from "@/lib/api/social";
 import { useBoards } from "@/lib/state/boards";
 import { useUser } from "@/lib/state/session";
 import { boardPinCount, pinCountLabel } from "@/lib/plural";
-import { IconCompass, IconLock } from "@/components/ui/Icons";
+import { IconCompass, IconLock, IconPencil, IconPlus, IconSettings } from "@/components/ui/Icons";
 import { Avatar } from "@/components/ui/Avatar";
-import { DeleteAccountDialog } from "@/components/profile/DeleteAccountDialog";
 import { MasonryGrid } from "@/components/ui/MasonryGrid";
 import { AuthorStats } from "@/components/profile/AuthorStats";
 import { ProfileEditor } from "@/components/profile/ProfileEditor";
-import { PasswordForm } from "@/components/profile/PasswordForm";
 import { PublicProfile } from "@/components/profile/PublicProfile";
+import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
+import { PhysicsPile } from "@/components/profile/PhysicsPile";
 
 export function ProfileView({ id }: { id: string }) {
-  const { user, ready: userReady, enabled, signOut } = useUser();
+  const { user, ready: userReady, enabled } = useUser();
   const { boards, ready: boardsReady } = useBoards();
-  const router = useRouter();
   const isOwn = user?.id === id;
   const [ownPins, setOwnPins] = useState<Pin[]>([]);
   const [editing, setEditing] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
 
   // Свои загрузки — на профиле тоже должны быть видны.
   useEffect(() => {
@@ -71,94 +67,102 @@ export function ProfileView({ id }: { id: string }) {
 
   if (editing) return <ProfileEditor onDone={() => setEditing(false)} />;
 
-  // Ошибку (неверный пароль, сеть) показывает диалог; сюда долетает только
-  // успех, после которого страница уходит в ленту.
-  const removeAccount = async (password: string) => {
-    setBusy(true);
-    try {
-      await apiDeleteAccount(password);
-      await signOut();
-      setConfirmDelete(false);
-      router.push("/");
-      router.refresh();
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const nameShown = user.displayName || "Профиль";
 
   return (
+    <>
     <div className="mx-auto max-w-shell px-4 py-8">
-      <div className="flex items-center gap-4">
-        <Avatar name={nameShown} url={user.avatarUrl} size={64} textSize="text-lg" />
-        <div className="min-w-0">
-          <h1 className="text-2xl font-extrabold sm:text-3xl">{nameShown}</h1>
-          <p className="text-sm text-muted">{user.email}</p>
+      <header className="profile-hero">
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="profile-avatar-ring">
+            <Avatar name={nameShown} url={user.avatarUrl} size={64} textSize="text-lg" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-2xl font-extrabold sm:text-3xl">{nameShown}</h1>
+            <p className="mt-1 text-sm text-muted">{user.email}</p>
+          </div>
+          <div className="order-last flex w-full items-center gap-2 sm:order-none sm:w-auto">
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              className="profile-btn profile-btn-quiet flex-1 sm:flex-none"
+            >
+              <IconPencil size={16} />
+              Редактировать профиль
+            </button>
+            <Link
+              href="/settings"
+              aria-label="Настройки аккаунта"
+              title="Настройки аккаунта"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-border-soft text-muted transition-colors hover:bg-surface-hover hover:text-foreground"
+            >
+              <IconSettings size={18} />
+            </Link>
+          </div>
         </div>
-        <div className="ml-auto flex flex-col items-end gap-2">
-          <button
-            type="button"
-            onClick={() => setEditing(true)}
-            className="rounded-full bg-surface px-4 py-2 text-sm font-semibold hover:bg-surface"
-          >
-            Редактировать профиль
-          </button>
-          <button
-            type="button"
-            onClick={() => setConfirmDelete(true)}
-            disabled={busy}
-            className="min-h-11 rounded-full px-3 text-xs text-muted hover:text-danger"
-          >
-            Удалить аккаунт
-          </button>
-          <PasswordForm email={user.email} />
-        </div>
-      </div>
+      </header>
 
-      <h2 className="mt-10 text-lg font-bold">Мои доски</h2>
-      {!boardsReady && <p className="py-8 text-center text-sm text-muted">Загрузка…</p>}
-      {boardsReady && boards.length === 0 && (
-        <p className="py-8 text-muted">
-          Досок пока нет.{" "}
-          <Link href="/boards" className="text-accent-strong hover:underline">
-            Создать первую
-          </Link>
-        </p>
-      )}
-      {boardsReady && boards.length > 0 && (
-        <ul className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-          {boards.map((board) => (
-            <li key={board.id}>
-              <Link
-                href={`/board/${board.id}`}
-                className="block rounded-2xl bg-surface-card p-4 hover:bg-surface-hover"
-              >
-                <p className="flex items-center gap-2 truncate font-semibold">
-                  {board.title}
-                  {board.isSecret && <IconLock size={13} className="shrink-0 text-muted" />}
-                </p>
-                <p className="mt-1 text-sm text-muted">{pinCountLabel(boardPinCount(board))}</p>
+      <section className="profile-section">
+        <h2 className="profile-title">Мои доски</h2>
+        {!boardsReady && <p className="py-8 text-center text-sm text-muted">Загрузка…</p>}
+        {boardsReady && boards.length === 0 && (
+          <div className="profile-empty mt-4">
+            <EmptyIllustration name="board" size="sm" />
+            <p className="mt-2 text-muted">
+              Досок пока нет.{" "}
+              <Link href="/boards" className="font-semibold text-accent-strong hover:underline">
+                Создать первую
               </Link>
-            </li>
-          ))}
-        </ul>
-      )}
+            </p>
+          </div>
+        )}
+        {boardsReady && boards.length > 0 && (
+          <ul className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+            {boards.map((board) => {
+              const count = boardPinCount(board);
+              return (
+                <li key={board.id}>
+                  <Link href={`/board/${board.id}`} className="profile-board-card">
+                    <p className="flex items-center gap-2 truncate font-semibold">
+                      {board.title}
+                      {board.isSecret && <IconLock size={13} className="shrink-0 text-muted" />}
+                    </p>
+                    {count === 0 ? (
+                      <span className="profile-board-hint">Пока пусто · откройте, чтобы добавить</span>
+                    ) : (
+                      <span className="profile-count">{pinCountLabel(count)}</span>
+                    )}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
 
-      <AuthorStats />
+      <section className="profile-section">
+        <AuthorStats />
+      </section>
 
-      <section className="mt-10">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold">Мои пины</h2>
-          <Link
-            href="/pin/new"
-            className="rounded-full bg-surface px-4 py-2 text-sm font-semibold hover:bg-surface-card"
-          >
-            Загрузить пин
-          </Link>
+      <section className="profile-section">
+        <div className="flex items-center justify-between gap-4">
+          <h2 className="profile-title">Мои пины</h2>
+          {ownPins.length > 0 && (
+            <Link href="/pin/new" className="profile-btn profile-btn-primary profile-btn-sm">
+              <IconPlus size={16} />
+              Загрузить пин
+            </Link>
+          )}
         </div>
         {ownPins.length === 0 ? (
-          <p className="mt-3 text-muted">Своих пинов пока нет — загрузите первую картинку.</p>
+          <div className="profile-empty mt-4">
+            <EmptyIllustration name="box" size="sm" className="profile-empty-art" />
+            <p className="mt-2 text-muted">Своих пинов пока нет — загрузите первую картинку.</p>
+            <Link href="/pin/new" className="profile-btn profile-btn-primary profile-btn-sm mt-4">
+              <IconPlus size={16} />
+              Загрузить первый пин
+            </Link>
+          </div>
         ) : (
           <div className="mt-4">
             <MasonryGrid pins={ownPins} />
@@ -166,11 +170,8 @@ export function ProfileView({ id }: { id: string }) {
         )}
       </section>
 
-      <DeleteAccountDialog
-        open={confirmDelete}
-        onCancel={() => setConfirmDelete(false)}
-        onConfirm={removeAccount}
-      />
     </div>
+    <PhysicsPile />
+    </>
   );
 }

@@ -69,7 +69,7 @@ export function UserMenu() {
         aria-label="Меню пользователя"
         aria-haspopup="menu"
         aria-expanded={open}
-        className="grid h-11 w-11 place-items-center rounded-full bg-foreground text-background"
+        className="grid h-11 w-11 place-items-center rounded-full border border-border-soft text-foreground hover:bg-surface-hover"
       >
         <IconUser size={18} />
       </button>

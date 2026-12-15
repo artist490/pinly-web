@@ -9,7 +9,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { InfiniteFeed } from "@/components/feed/InfiniteFeed";
 import { CategoryChips } from "@/components/ui/CategoryChips";
-import { IconQuestion, IconSearch } from "@/components/ui/Icons";
+import { IconSearch } from "@/components/ui/Icons";
+import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
 import { PhotoDropZone, PhotoResults } from "@/components/search/PhotoPanel";
 import { PhotoSourceMenu } from "@/components/search/PhotoSourceMenu";
 import { SearchModeTabs } from "@/components/search/SearchModeTabs";
@@ -118,10 +119,8 @@ function SearchResults() {
               onCount={setShown}
               empty={
                 <>
-                  <p className="grid place-items-center text-muted">
-                    <IconQuestion size={32} />
-                  </p>
-                  <p className="mt-2 text-muted">
+                  <EmptyIllustration name="search" />
+                  <p className="mt-3 text-muted">
                     По запросу «{q}» ничего не нашлось. Попробуйте категорию или тег.
                   </p>
                   <Link
