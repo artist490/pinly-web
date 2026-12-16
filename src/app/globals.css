@@ -279,6 +279,10 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* Стековый контекст на body: без него фон body закрашивает z-index:-1
+     детей — подсветку body::before. Фон задан и на html, поэтому пропагации
+     на canvas нет, и по порядку отрисовки фон body ложится поверх них. */
+  isolation: isolate;
 }
 
 /* Видимый фокус у клавиатуры: без него вкладка в интерфейсе невидима.
@@ -1792,9 +1796,26 @@ html[data-intro="on"] body {
   height: 230px;
   --pile-floor-gap: 20px;
   margin-top: 24px;
-  overflow: hidden;
-  overflow-x: hidden;
-  isolation: isolate;
+  /* БЕЗ isolation: слой горки (.pile-mountain) должен уйти отрицательным
+     z-index в стековый контекст body — за контент страницы. Изолированная
+     сцена заперла бы его внутри себя, а z-index -1 на самой сцене делал
+     бы её неинтерактивной: клики перехватывал бы бокс main. По горизонтали
+     режем: декор у краёв нарочно вылезает за границы сцены. */
+  overflow-x: clip;
+}
+
+/* ── Слой горки ────────────────────────────────────────────────────────
+   Копии рендерятся сюда и уходят за контент страницы: видны только в
+   пустых местах без интерфейса. Растянут вверх на 1500px над сценой —
+   горка растёт. pointer-events: none — клики проходят насквозь. */
+.pile-mountain {
+  position: absolute;
+  top: -1556px; /* 1500px горки + 56px верх слоя сцены */
+  right: 0;
+  bottom: var(--pile-floor-gap, 0px);
+  left: 0;
+  z-index: -1;
+  pointer-events: none;
 }
 
 @media (max-width: 639px) {
@@ -1824,14 +1845,13 @@ html[data-intro="on"] body {
   left: 0;
 }
 
-/* Средний план: физика. Верхняя кромка растворяется, чтобы предметы не
-   обрывались жёсткой линией под бейджем. */
+/* Средний план: физика. Интерактивные «исходные» предметы живут здесь —
+   слой клипается по сцене, чтобы клики всегда попадали по полосе вольера.
+   Копии рендерятся в .pile-mountain за контентом. */
 .pile-layer {
   z-index: 1;
   overflow: hidden;
   pointer-events: none;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 40px);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 40px);
 }
 
 /* Декор: только картинки, клики не ловят. */
@@ -2006,8 +2026,8 @@ html[data-intro="on"] body {
 
 .pile-layer-static .pile-item {
   position: static;
-  width: 44px;
-  height: 44px;
+  width: 50px;
+  height: 50px;
 }
 
 .pile-item {
@@ -2023,9 +2043,23 @@ html[data-intro="on"] body {
   pointer-events: auto;
   /* Перетаскивания нет: предмет нельзя «схватить», только удержать. */
   cursor: default;
-  /* Мягкая тень отделяет предметы от сетки вольера в светлой теме. */
+  /* Мягкая тень отделяет предметы от сетки вольера в светлой теме.
+     Внимание: filter сам делает элемент слоем композитора, поэтому пока мир
+     бодрствует — тень на предметах (каждый слой нужен для дешёвого движения),
+     а когда все тела заснули, PhysicsPile вешает на слой .is-asleep: тень
+     переезжает на контейнер, сотни слоёв схлопываются в один. */
   filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.18));
-  will-change: transform;
+}
+
+/* Мир на полном покое: тень живёт на контейнерах, у предметов слоёв нет. */
+.pile-layer.is-asleep,
+.pile-mountain.is-asleep {
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.18));
+}
+
+.pile-layer.is-asleep .pile-item,
+.pile-mountain.is-asleep .pile-item {
+  filter: none;
 }
 
 /* Удержание: предмет «просится» размножаться — лёгкая подсветка. */
@@ -2043,74 +2077,11 @@ html[data-intro="on"] body {
 }
 
   
-/* ── Фоновый слой размноженных копий ─────────────────────────────────────
-   Растянут на весь вьюпорт через портал в body: position fixed + z-index -1
-   ставит слой НАД фоном страницы, но ПОД всем обычным контентом — карточки,
-   навбар и футер читаются как раньше. pointer-events: none: клики проходят
-   насквозь, интерактивны только предметы в вольере. overflow: hidden —
-   копии не создают горизонтальный скролл. */
-.pile-bg {
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.pile-bg-item {
-  position: absolute;
-  display: block;
-  will-change: transform, opacity;
-}
-
-.pile-bg-item img {
-  display: block;
-  height: auto;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-user-drag: none;
-  pointer-events: none;
-  transform: rotate(var(--rot, 0deg));
-  /* Медленный дрейф: у каждой копии свои амплитуда/фаза в переменных,
-     поэтому фон «дышит» без общих таймеров и без JS на кадр. */
-  animation: pile-bg-float var(--float-dur, 9s) ease-in-out var(--float-delay, 0s) infinite alternate;
-}
-
-@keyframes pile-bg-float {
-  from {
-    translate: 0 0;
-  }
-  to {
-    translate: var(--float-x, 24px) var(--float-y, 30px);
-  }
-}
-
-/* Светлая тема: копии заметные, но не спорят с контентом. */
-.pile-bg-item {
-  opacity: 0.8;
-}
-
-/* Тёмная: приглушаем сильнее — цветные спрайты на тёмном фоне кричат. */
-[data-theme="dark"] .pile-bg-item {
-  opacity: 0.45;
-}
-
-/* Уход копии: лимит или кнопка «Очистить». */
-.pile-bg-item.is-leaving {
-  opacity: 0 !important;
-  transform: scale(0.55);
-  transition: opacity 460ms ease-out, transform 460ms ease-out;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  /* Размножение — чистое движение: в режиме без анимации фона не бывает. */
-  .pile-bg {
-    display: none;
-  }
-  .pile-bg-item img {
-    animation: none;
-  }
-}
+/* ── Копия, рождённая удержанием ───────────────────────────────────────
+   Живёт в общем слое физики: appendChild ставит её последней в DOM, поэтому
+   свежая копия всегда рисуется поверх остальных предметов. Отдельной тени
+   у копии нет: drop-shadow на сотнях элементов — заметный расход
+   растеризации, а порядок отрисовки и так выделяет верхний слой. */
 
 .pile-pop {
   position: absolute;

@@ -6,15 +6,17 @@
 //
 // Перетаскивать предметы нельзя: курсор не «тащит» их, drag-логики нет
 // вовсе. Удержание — отдельная механика: держишь предмет ~250 мс, и он
-// начинает размножаться — каждые ~140 мс рядом рождается копия и уплывает
-// на фоновый слой, который растянут на весь экран позади контента профиля
-// (карточек, досок, пинов, навбара и футера). Быстрый клик без удержания —
-// только лёгкий отклик, никакого спавна.
+// начинает размножаться — каждые ~140 мс рядом рождается копия: настоящее
+// физическое тело, которое подбрасывается вверх и падает обратно поверх
+// кучи. Куча растёт горкой выше сцены: сцена лежит за контентом страницы
+// (z-index -1), поэтому горка видна только в пустых местах без интерфейса.
+// Быстрый клик без удержания — только лёгкий отклик, никакого спавна.
 //
-// Фоновый слой (pile-bg) — это position: fixed c z-index: -1 через портал в
-// body: он выше фона страницы, но ниже всего контента, клики не ловит
-// (pointer-events: none), а копии живут на чистом CSS (transition на входе +
-// медленный дрейф), поэтому сотни копий не трогают физику и FPS.
+// Копии живут в том же мире Matter.js и том же слое, что и исходные
+// предметы: appendChild ставит их последними в DOM, поэтому свежая копия
+// всегда рисуется поверх остальных. Лимита на копии нет: как только все
+// тела засыпают, шаг физики пропускается целиком, а спящие предметы не
+// получают ни пересчёта, ни записи transform — сотни копий не роняют кадр.
 //
 // Движок держим на fixed-step аккумуляторе: на 120 Гц физика не ускоряется,
 // а на 30 Гц не разваливается. Вне экрана и в фоне rAF останавливается,
@@ -78,14 +80,15 @@ const HOLD_START_MS = 250;
 // Интервал рождения копий, пока палец/мышь на предмете.
 const SPAWN_INTERVAL_MS = 140;
 // ── фоновый слой ──────────────────────────────────────────────────────────
-// Верхний лимит копий на фоне: дальше старые плавно заменяются новыми,
-// чтобы долгое удержание не съедало память и не роняло FPS.
-const BG_MAX = 120;
-// Границы размера копии на фоне (по большей стороне), px.
-const BG_SIZE_MIN = 26;
-const BG_SIZE_MAX = 110;
-// Отступ копий от краёв вьюпорта: без него крайние уходят под скроллбар.
-const BG_PADDING = 10;
+// Подброс новой копии: вверх и чуть вбок, чтобы она вылетела из стопки и
+// упала обратно на растущий холм. Разброс небольшой — копии складываются
+// в горку над точкой удержания, а не раскатываются по всему полу.
+// Скорости — в единицах Matter.js (px за шаг 60 Гц).
+const COPY_POP_VY = 2.6;
+const COPY_VX_SPREAD = 0.8;
+const COPY_SPIN = 0.08;
+// Копия рождается на предмет над источником: падает точно на вершину холма.
+const COPY_DROP = 1.2;
 
 type Item = {
   el: HTMLImageElement;
@@ -105,10 +108,16 @@ type Item = {
   spawnTimer: number | null;
   /** Короткий отклик на быстрый клик: плавный «пульс» без спавна. */
   pulseUntil: number;
+  /** Копия, рождённая удержанием: учитывается счётчиком «Убрать копии». */
+  isCopy: boolean;
+  /** В каком слое рисуется предмет: обычном или слое горки. */
+  host: HTMLElement;
+  /** Вертикальная добавка координат для слоя горки (см. pile-mountain). */
+  yShift: number;
+  /** У предмета сейчас есть слой композитора (will-change: transform). */
+  composited: boolean;
   lastTransform: string;
 };
-
-type BgCopy = { el: HTMLSpanElement; img: HTMLImageElement };
 
 export function PhysicsPile() {
   const layerRef = useRef<HTMLDivElement>(null);
@@ -119,7 +128,7 @@ export function PhysicsPile() {
   // без физики и размножения. Режим известен заранее, а не «null до проверки».
   const [reduced, setReduced] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [bgCount, setBgCount] = useState(0);
+  const [copyCount, setCopyCount] = useState(0);
 
   useEffect(() => {
     const layer = layerRef.current;
@@ -130,8 +139,9 @@ export function PhysicsPile() {
 
     const engine = Engine.create({
       enableSleeping: true,
-      positionIterations: 8,
-      velocityIterations: 6,
+      // Дефолтные итерации: с сотнями тел каждая лишняя итерация заметна.
+      positionIterations: 6,
+      velocityIterations: 4,
       constraintIterations: 2,
     });
     engine.gravity.y = 1;
@@ -147,104 +157,54 @@ export function PhysicsPile() {
     let replenishPending = false;
     let prev = performance.now();
     let acc = 0;
+    // Живые копии в куче: считает removeItem и спавн, кормит счётчик бейджа.
+    let copyAlive = 0;
 
-    // ── фоновый слой: fixed на весь вьюпорт, позади всего контента ─────────
-    // Портал в body, чтобы выйти из stacking-контекста сцены (isolation).
-    // z-index: -1 ставит слой над фоном страницы, но под всеми обычными
-    // элементами; pointer-events: none — клики проходят насквозь.
-    const bgHost = document.createElement("div");
-    bgHost.className = "pile-bg";
-    bgHost.setAttribute("aria-hidden", "true");
-    document.body.appendChild(bgHost);
-    const bgCopies: BgCopy[] = [];
-    let bgAlive = 0;
+    // Слой горки: копии рендерятся сюда — слой уходит отрицательным z-index
+    // за контент страницы, поэтому куча видна только в пустых местах без
+    // интерфейса. Исходные предметы остаются в обычном слое сцены и работают
+    // с кликами как раньше.
+    const mountain = document.createElement("div");
+    mountain.className = "pile-mountain";
+    mountain.setAttribute("aria-hidden", "true");
+    // Родитель слоя — секция сцены, она всегда есть к моменту эффекта.
+    layer.parentElement?.appendChild(mountain);
 
-    const bgLeave = (copy: BgCopy) => {
-      // Плавный уход: класс вешает прозрачность и уменьшение, DOM чистим после.
-      copy.el.classList.add("is-leaving");
-      const id = window.setTimeout(() => {
-        timers.delete(id);
-        copy.el.remove();
-      }, 500);
-      timers.add(id);
-    };
+    // Копии — полноценные тела в том же мире: рождаются из удерживаемого
+    // предмета, подбрасываются вверх и падают обратно поверх кучи. Свежая
+    // копия добавляется в конец слоя, поэтому рисуется поверх остальных.
 
-    const bgRemoveOldest = () => {
-      const oldest = bgCopies.shift();
-      if (oldest) bgLeave(oldest);
-      bgAlive = Math.max(0, bgAlive - 1);
-      setBgCount(bgAlive);
-    };
-
-    const bgClear = () => {
-      while (bgCopies.length) {
-        const copy = bgCopies.pop();
-        if (copy) bgLeave(copy);
+    const spawnPhysicsCopy = (source: Item) => {
+      const { x, y } = source.body.position;
+      // Переполненный солвер может выдать NaN у зажатого тела — вместо слома
+      // мира копия рождается сверху по центру и падает на горку как обычно.
+      const sx = Number.isFinite(x) ? x : W / 2;
+      const sy = Number.isFinite(y) ? y : -80;
+      // Вершина холма над точкой удержания: каждая копия падает на текущий
+      // верх кучи, поэтому горка растёт вверх, а не раскатывается по полу.
+      let hillTop = sy;
+      const reach = source.size * 2.2;
+      for (const it of items) {
+        const p = it.body.position;
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+        if (Math.abs(p.x - sx) < reach) {
+          const t = p.y - it.h / 2;
+          if (t < hillTop) hillTop = t;
+        }
       }
-      bgAlive = 0;
-      setBgCount(0);
-    };
-
-    const spawnBgCopy = (source: Item) => {
-      // Источник мог улететь за экран или слой скрыт — координаты пустые.
-      const rect = source.el.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-
-      // Лимит: вместо остановки спавна плавно заменяем самые старые копии —
-      // поток визуально не прерывается, память не растёт.
-      if (bgCopies.length >= BG_MAX) bgRemoveOldest();
-
-      const base = Math.min(
-        BG_SIZE_MAX,
-        Math.max(BG_SIZE_MIN, source.size * (0.75 + Math.random() * 0.5)),
-      );
-      const dim = dims.get(source.src) ?? { w: 1, h: 1 };
-      const ratio = dim.w / dim.h;
-      const vw = ratio >= 1 ? base : base * ratio;
-      const vh = ratio >= 1 ? base / ratio : base;
-
-      const vwFull = window.innerWidth;
-      const vhFull = window.innerHeight;
-      // Цель — случайная точка фона: копии заполняют весь экран, а не кучу.
-      const tx = BG_PADDING + Math.random() * Math.max(1, vwFull - vw - BG_PADDING * 2);
-      const ty = BG_PADDING + Math.random() * Math.max(1, vhFull - vh - BG_PADDING * 2);
-
-      const el = document.createElement("span");
-      el.className = "pile-bg-item";
-      el.style.left = `${tx}px`;
-      el.style.top = `${ty}px`;
-      // Старт: из точки удержания, крошечным и прозрачным — reflow ниже
-      // запускает плавный разлёт к целевой точке.
-      el.style.transform = `translate(${rect.left + rect.width / 2 - tx}px, ${
-        rect.top + rect.height / 2 - ty
-      }px) scale(0.25)`;
-      el.style.opacity = "0";
-
-      const img = document.createElement("img");
-      img.src = source.src;
-      img.alt = "";
-      img.draggable = false;
-      img.style.width = `${vw}px`;
-      img.style.height = `${vh}px`;
-      // Дрейф и наклон — на CSS-переменных: у каждой копии свои амплитуда,
-      // скорость и фаза, поэтому фон «дышит» без единого общего таймера.
-      img.style.setProperty("--rot", `${(Math.random() - 0.5) * 56}deg`);
-      img.style.setProperty("--float-x", `${(Math.random() - 0.5) * 72}px`);
-      img.style.setProperty("--float-y", `${(Math.random() - 0.5) * 88}px`);
-      img.style.setProperty("--float-dur", `${(6 + Math.random() * 6).toFixed(2)}s`);
-      img.style.setProperty("--float-delay", `-${(Math.random() * 6).toFixed(2)}s`);
-      el.appendChild(img);
-      bgHost.appendChild(el);
-
-      // Reflow — и копия перелетает из точки удержания на своё место фона.
-      void el.offsetWidth;
-      el.style.transition = "transform 760ms cubic-bezier(0.2, 0.7, 0.3, 1), opacity 480ms ease-out";
-      el.style.transform = "translate(0, 0) scale(1)";
-      el.style.opacity = "";
-
-      bgCopies.push({ el, img });
-      bgAlive += 1;
-      setBgCount(bgAlive);
+      const item = addItem({
+        src: source.src,
+        itemSize: source.size * (0.8 + Math.random() * 0.35),
+        x: sx + (Math.random() - 0.5) * source.size * 0.8,
+        y: Math.max(24, hillTop - source.size * COPY_DROP),
+        vx: (Math.random() - 0.5) * COPY_VX_SPREAD * 2,
+        vy: -COPY_POP_VY - Math.random() * 1.2,
+        spin: (Math.random() - 0.5) * COPY_SPIN * 2,
+        isCopy: true,
+      });
+      if (!item) return;
+      copyAlive += 1;
+      setCopyCount(copyAlive);
     };
 
     // Размеры вольера: физика живёт внутри него, а не в окне браузера.
@@ -268,16 +228,28 @@ export function PhysicsPile() {
       if (statics.length) Composite.remove(engine.world, statics);
       statics.length = 0;
       statics.push(
-        // Потолок: куча не взлетает выше сцены и не заходит на контент над ней.
-        Bodies.rectangle(W / 2, -30, W + 400, 60, { isStatic: true, friction: 0.6, restitution: 0 }),
+        // Потолка нет: подброшенная копия улетает выше сцены и свободно
+        // падает обратно (сверху её скрадывает маска слоя — это мягче рамки).
         Bodies.rectangle(W / 2, floorY + 30, W + 400, 60, { isStatic: true, friction: 0.9, restitution: 0 }),
-        Bodies.rectangle(-30, floorY / 2, 60, floorY + 600, { isStatic: true, friction: 0.4, restitution: 0 }),
-        Bodies.rectangle(W + 30, floorY / 2, 60, floorY + 600, { isStatic: true, friction: 0.4, restitution: 0 }),
+        // Боковые стены во всю высоту: без этого куча, выросшая выше стен,
+        // стекала бы вбок за вольер, и render() удалял убежавшие тела.
+        Bodies.rectangle(-30, (floorY - 20000) / 2, 60, floorY + 20000, { isStatic: true, friction: 0.4, restitution: 0 }),
+        Bodies.rectangle(W + 30, (floorY - 20000) / 2, 60, floorY + 20000, { isStatic: true, friction: 0.4, restitution: 0 }),
       );
       Composite.add(engine.world, statics);
     };
 
     const applyTransform = (item: Item, now: number) => {
+      // Спящий предмет не двигается: не перестраиваем и не пишем transform.
+      // Пульс быстрого клика — исключение: он меняет масштаб без физики.
+      const asleep = item.body.isSleeping && now >= item.pulseUntil;
+      // Слой композитора нужен только движущемуся предмету: уснул — сняли,
+      // проснулся — выдали. Постоянные слои у всей кучи дороги в композитинге.
+      if (item.composited === asleep) {
+        item.composited = !asleep;
+        item.el.style.willChange = asleep ? "auto" : "transform";
+      }
+      if (asleep && item.lastTransform) return;
       const { x, y } = item.body.position;
       const halfW = item.w / 2;
       const halfH = item.h / 2;
@@ -290,7 +262,7 @@ export function PhysicsPile() {
         // Живая дрожь удержания: предмет «просится» размножаться.
         scale += 0.05 + Math.sin(now / 20) * 0.03;
       }
-      const transform = `translate3d(${(x - halfW).toFixed(1)}px, ${(y - halfH).toFixed(
+      const transform = `translate3d(${(x - halfW).toFixed(1)}px, ${(y - halfH + item.yShift).toFixed(
         1,
       )}px, 0) rotate(${item.body.angle.toFixed(3)}rad) scale(${scale.toFixed(3)})`;
       if (transform !== item.lastTransform) {
@@ -304,6 +276,10 @@ export function PhysicsPile() {
       Composite.remove(engine.world, item.body);
       item.el.remove();
       items.delete(item);
+      if (item.isCopy) {
+        copyAlive = Math.max(0, copyAlive - 1);
+        setCopyCount(copyAlive);
+      }
     };
 
     const showPop = (x: number, y: number, itemSize: number) => {
@@ -346,6 +322,8 @@ export function PhysicsPile() {
       vx?: number;
       vy?: number;
       spin?: number;
+      /** Копия, рождённая удержанием: рисуется поверх и участвует в лимите. */
+      isCopy?: boolean;
     }): Item | null => {
       const { src, itemSize, x, y } = opts;
       const d = dims.get(src) ?? { w: 1, h: 1 };
@@ -356,22 +334,33 @@ export function PhysicsPile() {
       const bh = vh * 0.82;
 
       const el = document.createElement("img");
-      el.className = "pile-item";
+      el.className = opts.isCopy ? "pile-item pile-item-copy" : "pile-item";
       el.src = src;
       el.alt = "";
       el.draggable = false;
       el.style.width = `${vw}px`;
       el.style.height = `${vh}px`;
-      layer.appendChild(el);
+      // Смещение слоёв считаем по факту: верх горки на 1500px + 56px выше
+      // верха слоя сцены, но привязка к CSS-константам хрупкая.
+      const yShift = opts.isCopy
+        ? layer.getBoundingClientRect().top - mountain.getBoundingClientRect().top
+        : 0;
+      (opts.isCopy ? mountain : layer).appendChild(el);
 
       const body = Bodies.rectangle(x, y, bw, bh, {
-        restitution: 0.05,
-        friction: 0.7,
-        frictionStatic: 0.85,
+        // Слабый отскок: куча собирается живой, но без микродрожи, которая
+        // не даёт телам заснуть и держит слои композитора навсегда.
+        restitution: 0.02,
+        // Высокое трение и малая фаска: предметы меньше катятся, и куча
+        // складывается крутой горкой, а не расползается низким слоем.
+        friction: 0.95,
+        frictionStatic: 1.2,
         frictionAir: 0.015,
         density: 0.0012,
-        chamfer: { radius: Math.max(4, Math.min(bw, bh) * 0.28) },
-        sleepThreshold: 45,
+        chamfer: { radius: Math.max(3, Math.min(bw, bh) * 0.15) },
+        // Засыпание после ~0.4 с тишины: чем раньше мир уснёт, тем раньше
+        // слои схлопнутся в один контейнер с тенью.
+        sleepThreshold: 24,
       });
       Composite.add(engine.world, body);
       if (opts.vx || opts.vy) {
@@ -390,7 +379,12 @@ export function PhysicsPile() {
         holding: false,
         holdTimer: null,
         spawnTimer: null,
-        pulseUntil: 0,
+        // Копия при рождении коротко «пульсирует», как будто отрывается.
+        pulseUntil: opts.isCopy ? performance.now() + 320 : 0,
+        isCopy: opts.isCopy ?? false,
+        host: opts.isCopy ? mountain : layer,
+        yShift,
+        composited: false,
         lastTransform: "",
       };
       items.add(item);
@@ -417,10 +411,10 @@ export function PhysicsPile() {
         item.holdTimer = window.setTimeout(() => {
           item.holdTimer = null;
           if (!item.holding) return;
-          spawnBgCopy(item);
+          spawnPhysicsCopy(item);
           item.spawnTimer = window.setInterval(() => {
             if (!item.holding) return;
-            spawnBgCopy(item);
+            spawnPhysicsCopy(item);
           }, SPAWN_INTERVAL_MS);
         }, HOLD_START_MS);
       });
@@ -441,12 +435,24 @@ export function PhysicsPile() {
       return item;
     };
 
+    // Страховка на уровне окна: если pointerup до предмета не дошёл
+    // (потерянный capture, сворачивание окна, системный жест), удержание
+    // залипло бы навсегда — и спавнило бы копии без конца, не давая миру
+    // уснуть. Без «лопа»: это аварийный путь, а не клик.
+    const windowRelease = () => {
+      for (const held of items) {
+        if (held.holding) releaseHold(held, false);
+      }
+    };
+    window.addEventListener("pointerup", windowRelease, { passive: true });
+    window.addEventListener("blur", windowRelease);
+
     // Куча живёт у нижней кромки: предметы появляются в нижней трети экрана
     // и сразу оседают в стопку, а не сыплются сверху через всю страницу.
     const spawnBatch = (count: number) => {
       if (!spritesReady) return;
       const { W, floorY } = size();
-      const base = W < 640 ? 40 : 48;
+      const base = W < 640 ? 46 : 55;
       // Предметы падают в узкую полосу у середины пола: раскладывать их
       // ровным рядом вдоль всей ширины нельзя — это выглядит как витрина,
       // а не куча. Небольшой разброс оставляет место для естественной стопки.
@@ -520,7 +526,9 @@ export function PhysicsPile() {
       const { W, H } = size();
       for (const item of items) {
         const { x, y } = item.body.position;
-        if (y > H + 240 || y < -400 || x < -240 || x > W + 240) {
+        // Границы — только страховочные: стены во всю высоту и пол не дают
+        // телам покинуть мир, а горка может расти на тысячи пикселей вверх.
+        if (y > H + 4000 || y < -19900 || x < -2000 || x > W + 2000) {
           removeItem(item);
           continue;
         }
@@ -544,10 +552,23 @@ export function PhysicsPile() {
       raf = requestAnimationFrame(loop);
       acc += Math.min(now - prev, 50);
       prev = now;
+      // Мир на полном покое: все тела спят и никто ничего не держит — шаг
+      // физики пропускаем целиком. Спящие тела всё равно не двигаются,
+      // а Engine.update на сотнях тел сам по себе ест кадр.
+      const busy = Array.from(items).some((it) => !it.body.isSleeping);
+      // Сон мира: тень переезжает с предметов на контейнер — фильтр на
+      // каждом предмете держит по слою композитора, и пока мир спит, сотня
+      // таких слоёв заставляет композитор перерисовывать их каждый кадр.
+      if (layer.classList.contains("is-asleep") === busy) {
+        layer.classList.toggle("is-asleep", !busy);
+        mountain.classList.toggle("is-asleep", !busy);
+      }
       let steps = 0;
       while (acc >= STEP && steps < 3) {
-        stepPhysics();
-        Engine.update(engine, STEP);
+        if (busy) {
+          stepPhysics();
+          Engine.update(engine, STEP);
+        }
         acc -= STEP;
         steps++;
       }
@@ -597,21 +618,26 @@ export function PhysicsPile() {
     ro.observe(layer);
 
     start();
-    clearRef.current = bgClear;
+    clearRef.current = () => {
+      for (const item of Array.from(items)) {
+        if (item.isCopy) removeItem(item);
+      }
+    };
 
     return () => {
       dead = true;
       io.disconnect();
       ro.disconnect();
       stop();
+      window.removeEventListener("pointerup", windowRelease);
+      window.removeEventListener("blur", windowRelease);
       for (const item of items) {
         releaseHold(item, false);
       }
       for (const id of timers) window.clearTimeout(id);
       timers.clear();
-      bgClear();
-      bgHost.remove();
       items.clear();
+      mountain.remove();
       layer.replaceChildren();
       Composite.clear(engine.world, false, true);
       Engine.clear(engine);
@@ -655,18 +681,18 @@ export function PhysicsPile() {
         <span className="pile-badge-title">Передышка</span>
         {!collapsed && (
           <span className="pile-badge-note">
-            {reduced ? "анимация выключена" : "удерживайте предмет — копии уйдут на фон"}
+            {reduced ? "анимация выключена" : "удерживайте предмет — копия упадёт в кучу"}
           </span>
         )}
         {!reduced && (
           <button
             type="button"
             className="pile-badge-clear"
-            disabled={bgCount === 0}
+            disabled={copyCount === 0}
             onClick={() => clearRef.current()}
-            title="Убрать копии с фона"
+            title="Убрать копии из кучи"
           >
-            Очистить{bgCount > 0 ? ` (${bgCount})` : ""}
+            Убрать копии{copyCount > 0 ? ` (${copyCount})` : ""}
           </button>
         )}
         <button
