@@ -18,7 +18,7 @@
 // на открытие канала (ready/open) объявляем каналы заново — подписчики
 // догоняют одним запросом.
 
-export type LiveChannel = "notifications" | "chats";
+export type LiveChannel = "notifications" | "chats" | "pins";
 
 const PREFIX = "pinly:live:";
 const STREAM_URL = "/api/live";
@@ -60,7 +60,7 @@ let stream: EventSource | null = null;
 let watchers = 0;
 // Последний известный вид события по каналу: по нему решаем, кого будить,
 // если в payload пришёл новый kind (неизвестное — будим всё).
-const SERVER_KINDS: readonly LiveChannel[] = ["notifications", "chats"];
+const SERVER_KINDS: readonly LiveChannel[] = ["notifications", "chats", "pins"];
 
 function isChannel(value: unknown): value is LiveChannel {
   return typeof value === "string" && (SERVER_KINDS as readonly string[]).includes(value);

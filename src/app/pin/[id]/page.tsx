@@ -1,5 +1,7 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
+import { cookies } from "next/headers";
+import { SESSION_COOKIE } from "@/lib/server/backend";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { getPinById, getRelated } from "@/lib/server/feed";
@@ -21,7 +23,8 @@ async function PinContent({ params }: Props) {
   // connection() переводит рендер в серверный, без пререндера.
   await connection();
   const { id } = await params;
-  const pin = await getPinById(id);
+  const session = (await cookies()).get(SESSION_COOKIE)?.value ?? null;
+  const pin = await getPinById(id, session);
   if (!pin) notFound();
   const related = await getRelated(pin);
   const [w, h] = pinImageSize(pin);
@@ -57,7 +60,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // без connection() пререндер метаданных падает на нестабильном значении.
   await connection();
   const { id } = await params;
-  const pin = await getPinById(id);
+  const session = (await cookies()).get(SESSION_COOKIE)?.value ?? null;
+  const pin = await getPinById(id, session);
   if (!pin) return { title: "Пин не найден" };
   // og подписывает автора, когда описания нет — короткая строка вместо пустой
   return pageMetadata({

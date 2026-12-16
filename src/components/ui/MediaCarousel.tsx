@@ -28,6 +28,7 @@ export function MediaCarousel({
   cover,
   variant = "card",
   sizes,
+  unoptimized = false,
   priority = false,
   preload = false,
   rounded = "rounded-2xl",
@@ -40,6 +41,9 @@ export function MediaCarousel({
   cover: [number, number];
   variant?: "card" | "detail";
   sizes?: string;
+  // файл неопубликованного пина закрыт сессией владельца: оптимизатор
+  // next/image куки не имеет, картинку тянет браузер напрямую
+  unoptimized?: boolean;
   priority?: boolean;
   preload?: boolean;
   rounded?: string;
@@ -184,6 +188,7 @@ export function MediaCarousel({
                 priority={priority && i === 0}
                 preload={preload && i === 0}
                 variant={variant}
+                unoptimized={unoptimized}
                 broken={Boolean(broken[i])}
                 onBroken={() => markBroken(i)}
                 videoRef={(node) => {
@@ -201,6 +206,7 @@ export function MediaCarousel({
           priority={priority}
           preload={preload}
           variant={variant}
+          unoptimized={unoptimized}
           broken={Boolean(broken[0])}
           onBroken={() => markBroken(0)}
           videoRef={(node) => {
@@ -309,6 +315,7 @@ function Media({
   priority,
   preload,
   variant,
+  unoptimized = false,
   broken,
   onBroken,
   videoRef,
@@ -319,6 +326,7 @@ function Media({
   priority?: boolean;
   preload?: boolean;
   variant: "card" | "detail";
+  unoptimized?: boolean;
   broken: boolean;
   onBroken: () => void;
   videoRef: (node: HTMLVideoElement | null) => void;
@@ -346,6 +354,7 @@ function Media({
           preload={preload}
           fit={variant === "detail" ? "contain" : "cover"}
           fill
+          unoptimized={unoptimized}
           onError={onBroken}
         />
         {broken && (

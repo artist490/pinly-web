@@ -5,6 +5,43 @@
 
 import { MAX_SLIDES } from "@/lib/upload-limits";
 
+// Жизненный цикл пина с аккаунта: рождается в processing, публикуется
+// только после цензуры и обработки (backend/processing.py). У внешних
+// источников и старых пинов статуса нет — они и так публичны.
+export type PinStatus = "processing" | "published" | "rejected" | "needs_review" | "failed";
+
+export const PIN_STATUS_LABELS: Record<PinStatus, string> = {
+  processing: "Обрабатывается",
+  published: "Опубликован",
+  rejected: "Отклонён",
+  needs_review: "На проверке",
+  failed: "Ошибка обработки",
+};
+
+export type PinProcessingDetail = {
+  reason?: string;
+  error?: string;
+  verdict?: string;
+  maxNsfw?: number;
+  scores?: { file: string; nsfw: number }[];
+  [key: string]: unknown;
+};
+
+export type PinProcessingStep = {
+  step: string;
+  status: string;
+  detail?: PinProcessingDetail | null;
+  attempts?: number;
+  startedAt?: number | null;
+  finishedAt?: number | null;
+};
+
+export type PinProcessing = {
+  status: PinStatus;
+  error?: string | null;
+  steps: PinProcessingStep[];
+};
+
 export type Pin = {
   id: string;
   title: string;
@@ -35,6 +72,11 @@ export type Pin = {
   // Почему пин показан в ленте («новое на Pinly», «похоже на ваши
   // сохранения»). Ставит лента при сборке страницы; вне ленты поля нет.
   reason?: string;
+  // Отложенная публикация: статус пина с аккаунта и момент выхода на
+  // витрину. processing прикладывается только в /api/my-pins.
+  status?: PinStatus;
+  publishedAt?: number | null;
+  processing?: PinProcessing | null;
 };
 
 export type PinSlide = {

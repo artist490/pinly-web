@@ -114,7 +114,22 @@ create table if not exists pins (
   height      integer not null default 1200,
   file        text not null,
   is_hidden   integer not null default 0,
+  -- отложенная публикация (миграция 0008): processing|published|rejected|
+  -- needs_review|failed; published_at пуст, пока пин не вышел на витрину
+  status      text not null default 'published',
+  published_at real,
+  processing_error text,
   created_at  real not null
+);
+create table if not exists pin_processing_steps (
+  pin_id      text not null references pins(id) on delete cascade,
+  step        text not null,
+  status      text not null default 'queued',
+  detail      text,
+  attempts    integer not null default 0,
+  started_at  real,
+  finished_at real,
+  primary key (pin_id, step)
 );
 create index if not exists pins_user_idx on pins (user_id, created_at desc);
 create index if not exists pins_category_idx on pins (category, created_at desc);

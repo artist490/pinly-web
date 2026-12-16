@@ -61,7 +61,8 @@ def create_report(me_id: str, target_type: str, target_id: str, reason: str) -> 
             ).fetchone()["c"]
             if distinct >= HIDE_THRESHOLD:
                 visible = conn.execute(
-                    "select 1 from pins where id = ? and is_hidden = 0", (target_id,)
+                    "select 1 from pins where id = ? and status = 'published' and is_hidden = 0",
+                    (target_id,),
                 ).fetchone()
                 if visible is not None:
                     conn.execute("update pins set is_hidden = 1 where id = ?", (target_id,))
@@ -95,6 +96,7 @@ def report_json(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
             "title": pin_row["title"] if pin_row else None,
             "exists": pin_row is not None,
             "hidden": bool(pin_row["is_hidden"]) if pin_row else False,
+            "status": pins.status_of(pin_row) if pin_row else None,
         }
     elif row["target_type"] == "user":
         user = conn.execute(
@@ -167,9 +169,14 @@ def resolve_report(me_id: str, report_id: str, action: str) -> dict:
                 (banned,),
             )
         elif action == "dismiss" and report["auto_review"] and report["target_type"] == "pin":
-            # человек отверг вердикт машины — пин возвращается из скрытия,
-            # иначе авто-модерация была бы необратимой без правки базы
-            conn.execute("update pins set is_hidden = 0 where id = ?", (report["target_id"],))
+            # человек отверг вердикт машины — пин возвращается: снять и
+            # скрытие, и статус отклонения/проверки, иначе авто-цензура
+            # была бы необратимой без правки базы
+            conn.execute(
+                "update pins set is_hidden = 0, status = 'published', "
+                "published_at = coalesce(published_at, ?) where id = ?",
+                (time.time(), report["target_id"]),
+            )
         conn.execute("update reports set status = 'resolved' where id = ?", (report_id,))
         return {"ok": True}
 
@@ -212,13 +219,17 @@ def file_appeal(me_id: str, pin_id: str, text: str) -> dict:
         raise HTTPException(400, "invalid pin_id")
     text = (text or "").strip()[:1000]
     with connection() as conn:
-        pin = conn.execute("select user_id, is_hidden from pins where id = ?", (pin_id,)).fetchone()
+        pin = conn.execute(
+            "select user_id, is_hidden, status from pins where id = ?", (pin_id,)
+        ).fetchone()
         if pin is None:
             raise HTTPException(404, "pin not found")
         if pin["user_id"] != me_id:
             # чужой пин оспаривать нельзя: апелляция — право автора
             raise HTTPException(403, "not your pin")
-        if not pin["is_hidden"]:
+        # оспаривать можно и отклонённый цензурой пин: у него is_hidden=1
+        # выставляется тем же проходом, но статус — главное условие
+        if not pin["is_hidden"] and pins.status_of(pin) not in ("rejected", "needs_review"):
             raise HTTPException(400, "pin is not hidden")
         existing = conn.execute("select id from appeals where pin_id = ?", (pin_id,)).fetchone()
         if existing is not None:
@@ -243,7 +254,7 @@ def open_appeals(limit: int = 100) -> list[dict]:
 
 def appeal_json(conn: sqlite3.Connection, r: sqlite3.Row) -> dict:
     user = conn.execute("select display_name from users where id = ?", (r["user_id"],)).fetchone()
-    pin = conn.execute("select title, is_hidden from pins where id = ?", (r["pin_id"],)).fetchone()
+    pin = conn.execute("select title, is_hidden, status from pins where id = ?", (r["pin_id"],)).fetchone()
     return {
         "id": r["id"],
         "pinId": r["pin_id"],
@@ -268,7 +279,11 @@ def resolve_appeal(me_id: str, appeal_id: str, action: str) -> dict:
         if appeal["status"] != "open":
             raise HTTPException(409, "already resolved")
         if action == "restore":
-            conn.execute("update pins set is_hidden = 0 where id = ?", (appeal["pin_id"],))
+            conn.execute(
+                "update pins set is_hidden = 0, status = 'published', "
+                "published_at = coalesce(published_at, ?) where id = ?",
+                (time.time(), appeal["pin_id"]),
+            )
             # жалобы, по которым пин скрыт, больше не открыты: иначе порог
             # и очередь показывали бы нерелевантный сигнал
             conn.execute(

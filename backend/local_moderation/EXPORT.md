@@ -57,16 +57,17 @@ python -m backend.local_moderation classify photo.jpg
 
 ## 4. Как подключено
 
-`backend/autoreview.py` вызывает `local_moderation.classify_image_bytes` для
-обложки пина **до** nemotron: если NSFW-вероятность >= порога
-(`LOCAL_MODERATION_THRESHOLD`, по умолчанию 0.5) — пин мягко скрывается
-(`pins.is_hidden`) и в очередь `/api/admin/reports` падает жалоба с
+`backend/processing.py` вызывает `local_moderation.classify_image_bytes`
+для каждого изображения пина: если NSFW-вероятность >= порога
+(`LOCAL_MODERATION_THRESHOLD`, по умолчанию 0.5) — пин не публикуется
+(`status=rejected`) и в очередь `/api/admin/reports` падает жалоба с
 `auto_review=1`, reason=`offensive`, detail=`локальная модерация: nsfw=…`.
-Без весов (или при ошибке инференса) поведение прежнее: nemotron, если ключ
-`CROWLLM_API_KEY` задан, иначе никакой авто-модерации. Публикация не падает.
+Серая зона (`LOCAL_MODERATION_REVIEW_THRESHOLD`) уходит в `needs_review`.
+Без весов шаг цензуры пропускается; ошибка инференса — статус `failed`
+с кнопкой повтора у владельца. Внешних фолбэков у цензуры нет.
 
-Классификатор бинарный (sfw/nsfw) и читает только картинку — spam/copyright
-остаются на nemotron. Текст пина он не видит.
+Классификатор бинарный (sfw/nsfw) и читает только картинку. Текст пина
+он не видит: спам и копирайт ловит постпубликационная модерация.
 
 ## Лицензия
 

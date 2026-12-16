@@ -7,7 +7,7 @@ import type { Pin } from "@/lib/pin";
 
 export type AdminOverview = {
   users: { total: number; new7d: number; blocked: number; unverified: number };
-  pins: { total: number; new7d: number; hidden: number };
+  pins: { total: number; new7d: number; hidden: number; processing?: number };
   boards: { total: number };
   groups: { total: number; hidden: number };
   comments: { total: number; new7d: number };
@@ -57,6 +57,7 @@ export type AdminPin = Pin & {
   authorEmail: string | null;
   authorBlocked: boolean;
   isHidden: boolean;
+  processingError?: string | null;
   createdAt: number | null;
   commentsCount: number;
   reportsCount: number;

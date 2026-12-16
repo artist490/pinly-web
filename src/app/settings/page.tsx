@@ -37,6 +37,8 @@ const TYPE_LABELS: Array<{ type: string; label: string; hint: string }> = [
   { type: "useful", label: "Реакция «Полезно»", hint: "ваш пин отметили полезным" },
   { type: "group_pin", label: "Пины в ваших группах", hint: "в вашу группу добавили пин" },
   { type: "group_poster", label: "Права в группах", hint: "выдали право публиковать" },
+  { type: "pin_published", label: "Публикация пинов", hint: "пин прошёл проверку и опубликован" },
+  { type: "pin_rejected", label: "Отклонение пинов", hint: "пин не прошёл цензуру" },
   { type: "digest", label: "Дайджест на почту", hint: "раз в неделю: новое у ваших подписок" },
 ];
 

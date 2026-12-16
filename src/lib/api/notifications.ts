@@ -15,7 +15,9 @@ export type NotificationType =
   | "reply"
   | "comment_like"
   | "group_pin"
-  | "group_poster";
+  | "group_poster"
+  | "pin_published"
+  | "pin_rejected";
 
 export type NotificationItem = {
   id: string;

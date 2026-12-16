@@ -14,7 +14,7 @@ import { useUser } from "@/lib/state/session";
 import { timeAgo } from "@/lib/time";
 import { Avatar } from "@/components/ui/Avatar";
 import { SignInGate } from "@/components/ui/SignInGate";
-import { IconBell, IconCheck, IconComment, IconFolder, IconHeart, IconImage, IconUserPlus } from "@/components/ui/Icons";
+import { IconBell, IconCheck, IconComment, IconFlag, IconFolder, IconHeart, IconImage, IconUserPlus } from "@/components/ui/Icons";
 import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
 
 // Текст действия — согласуется с мужским именем автора события по умолчанию,
@@ -30,6 +30,9 @@ const ACTION: Record<NotificationType, string> = {
   comment_like: "оценил ваш комментарий",
   group_pin: "добавил пин в вашу группу",
   group_poster: "дал вам право публиковать в группе",
+  // системные: рендерятся без имени актора (актор — сам владелец)
+  pin_published: "Ваш пин опубликован",
+  pin_rejected: "Пин отклонён модерацией",
 };
 
 // Как часто перечитывается список; шаг того же порядка, что у сообщений.
@@ -99,6 +102,18 @@ function TypeIcon({ type }: { type: NotificationType }) {
           <IconUserPlus {...icon} />
         </span>
       );
+    case "pin_published":
+      return (
+        <span className={`${cls} bg-surface text-foreground`}>
+          <IconCheck {...icon} />
+        </span>
+      );
+    case "pin_rejected":
+      return (
+        <span className={`${cls} bg-surface text-danger`}>
+          <IconFlag {...icon} />
+        </span>
+      );
   }
 }
 
@@ -118,16 +133,22 @@ function Row({ item, unread }: { item: NotificationItem; unread: boolean }) {
         <TypeIcon type={item.type} />
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-2 text-sm">
-            <span className="shrink-0">
-              <Avatar
-                name={item.actor.name}
-                url={item.actor.avatarUrl}
-                size={22}
-                textSize="text-[11px]"
-              />
-            </span>
-            <span className="truncate font-semibold">{item.actor.name}</span>
-            <span className="truncate text-muted">{ACTION[item.type]}</span>
+            {item.type === "pin_published" || item.type === "pin_rejected" ? (
+              <span className="truncate font-semibold">{ACTION[item.type]}</span>
+            ) : (
+              <>
+                <span className="shrink-0">
+                  <Avatar
+                    name={item.actor.name}
+                    url={item.actor.avatarUrl}
+                    size={22}
+                    textSize="text-[11px]"
+                  />
+                </span>
+                <span className="truncate font-semibold">{item.actor.name}</span>
+                <span className="truncate text-muted">{ACTION[item.type]}</span>
+              </>
+            )}
           </p>
           {title && (
             <p className="mt-0.5 truncate text-sm text-muted">«{title}»</p>

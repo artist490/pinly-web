@@ -145,7 +145,9 @@ ROUTES = (
     ("POST", "/api/embeddings/image"),
     # выгрузка своих данных (152-ФЗ): файл-вложение, не JSON-ответ
     ("GET", "/api/auth/export"),
+    ("GET", "/api/my-pins"),
     ("GET", "/api/pin/{pin_id}"),
+    ("GET", "/api/pins/{pin_id}/processing"),
     ("GET", "/api/pin/{pin_id}/similar"),
     ("GET", "/api/pin/{pin_id}/comments"),
     ("GET", "/api/saves-count"),
@@ -194,6 +196,7 @@ ROUTES = (
     ("POST", "/api/pin/{pin_id}/comments"),
     ("POST", "/api/pins"),
     ("POST", "/api/pins/from-url"),
+    ("POST", "/api/pins/{pin_id}/retry-processing"),
     ("POST", "/api/reports"),
     ("POST", "/api/users/{user_id}/follow"),
     ("PUT", "/api/boards/{board_id}/pins/{pin_id}"),

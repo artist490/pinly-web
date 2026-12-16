@@ -27,6 +27,7 @@ import { MasonryGrid } from "@/components/ui/MasonryGrid";
 import { OwnerControls } from "@/components/pin/OwnerControls";
 import { ACTION_BUTTON, PinActions } from "@/components/pin/PinActions";
 import { ReactionBar } from "@/components/pin/ReactionBar";
+import { PinProcessingProgress } from "@/components/pin/PinProcessingProgress";
 import { ReportButton } from "@/components/report/ReportButton";
 import { SaveControls } from "@/components/pin/SaveControls";
 import { IconArrowLeft, IconComment, IconHeart, IconMore } from "@/components/ui/Icons";
@@ -239,8 +240,15 @@ export function PinDetail({ pin, related }: { pin: Pin; related: Pin[] }) {
   // Показ страницы пина — главный вход с поиска и из мессенджеров. Без него
   // индексируемые страницы оставались единственными, о которых ничего не известно.
   useEffect(() => {
-    track.pinView(pin.id);
-  }, [pin.id]);
+    // неопубликованный пин — не показ: счётчик вида ему до публикации не нужен
+    if (!pin.status || pin.status === "published") track.pinView(pin.id);
+  }, [pin.id, pin.status]);
+
+  // Страница ещё не опубликованного своего пина — трекер обработки вместо
+  // обычного пина: публичной части у него пока нет.
+  if (pin.status && pin.status !== "published") {
+    return <PinProcessingProgress pin={pin} />;
+  }
 
   return (
     // pb-24 на мобильном — место под нижнюю панель: текст описания больше

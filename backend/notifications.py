@@ -34,6 +34,10 @@ PREF_TYPES = (
     "comment_like",
     "group_pin",
     "group_poster",
+    # системные итоги обработки своего пина (processing.py): актор — сам
+    # владелец, текст не называет автора действия
+    "pin_published",
+    "pin_rejected",
     # еженедельное письмо «новое у ваших подписок» (backend/digest.py):
     # единственный тип, который уходит на почту, а не в приложение
     "digest",
@@ -169,6 +173,44 @@ def notify_group_pin(actor_id: str, group_id: str, pin_id: str) -> None:
         if owner is None:
             return
         _notify(conn, owner["owner_id"], actor_id, "group_pin", pin_id)
+
+
+def _notify_system(recipient_id: str, ntype: str, pin_id: str) -> None:
+    """Уведомление владельцу о его пине от самой системы: обычный _notify
+    подавляет «себе», а здесь событие без чужого актора (публикация,
+    отклонение цензурой) — получатель и адресат совпадают по смыслу.
+    Настройки уведомлений уважаем так же, как в _notify."""
+    if len(pin_id) > MAX_PIN_ID_LEN:
+        return
+    with connection() as conn:
+        if not _wants(conn, recipient_id, ntype):
+            return
+        conn.execute(
+            "insert into notifications (id, user_id, actor_id, type, pin_id, created_at) "
+            "values (?, ?, ?, ?, ?, ?)",
+            (str(uuid.uuid4()), recipient_id, recipient_id, ntype, pin_id, time.time()),
+        )
+        conn.execute(
+            "delete from notifications where user_id = ? and id not in "
+            "(select id from notifications where user_id = ? order by created_at desc limit ?)",
+            (recipient_id, recipient_id, MAX_KEEP),
+        )
+    push.notify_user(recipient_id, recipient_id, ntype, pin_id)
+    live.publish(recipient_id, "notifications")
+
+
+def notify_pin_published(pin_id: str) -> None:
+    with connection() as conn:
+        owner = pins.owner_id_of(conn, pin_id)
+    if owner is not None:
+        _notify_system(owner, "pin_published", pin_id)
+
+
+def notify_pin_rejected(pin_id: str) -> None:
+    with connection() as conn:
+        owner = pins.owner_id_of(conn, pin_id)
+    if owner is not None:
+        _notify_system(owner, "pin_rejected", pin_id)
 
 
 def notify_group_poster(owner_id: str, recipient_id: str) -> None:

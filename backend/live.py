@@ -45,7 +45,7 @@ _subscribers: dict[str, list[tuple[asyncio.AbstractEventLoop, asyncio.Queue]]] =
 # --- виды событий (kind в payload) ---
 # Список закрытый: клиент подписан на каналы, а не разбирает произвольные
 # строки. Новый вид события добавляется здесь и в src/lib/live.ts.
-KINDS = ("notifications", "chats")
+KINDS = ("notifications", "chats", "pins")
 
 
 def subscribe(user_id: str) -> asyncio.Queue:

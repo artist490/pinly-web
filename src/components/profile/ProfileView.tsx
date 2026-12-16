@@ -8,7 +8,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { Pin } from "@/lib/pin";
-import { apiUserPins } from "@/lib/api/social";
+import { apiMyPins } from "@/lib/api/pins";
+import { onLive } from "@/lib/live";
 import { useBoards } from "@/lib/state/boards";
 import { useUser } from "@/lib/state/session";
 import { boardPinCount, pinCountLabel } from "@/lib/plural";
@@ -28,12 +29,13 @@ export function ProfileView({ id }: { id: string }) {
   const [ownPins, setOwnPins] = useState<Pin[]>([]);
   const [editing, setEditing] = useState(false);
 
-  // Свои загрузки — на профиле тоже должны быть видны.
+  // Свои загрузки — на профиле тоже должны быть видны. Берём /api/my-pins:
+  // там и обрабатывающиеся пины со статусом (публичный список их прячет).
   useEffect(() => {
     if (!isOwn) return;
     const controller = new AbortController();
     let cancelled = false;
-    apiUserPins(id, controller.signal)
+    apiMyPins(controller.signal)
       .then((pins) => {
         if (!cancelled) setOwnPins(pins);
       })
@@ -45,6 +47,16 @@ export function ProfileView({ id }: { id: string }) {
       controller.abort();
     };
   }, [isOwn, id]);
+
+  // Обработка закончилась в другой вкладке — сетка и бейджи обновляются сами.
+  useEffect(() => {
+    if (!isOwn) return;
+    return onLive("pins", () => {
+      apiMyPins()
+        .then(setOwnPins)
+        .catch(() => undefined);
+    });
+  }, [isOwn]);
 
   // Чужой профиль грузится сам внутри PublicProfile.
   if (!userReady) {
@@ -146,7 +158,14 @@ export function ProfileView({ id }: { id: string }) {
 
       <section className="profile-section">
         <div className="flex items-center justify-between gap-4">
-          <h2 className="profile-title">Мои пины</h2>
+          <h2 className="profile-title">
+            Мои пины{" "}
+            {ownPins.some((p) => p.status && p.status !== "published") && (
+              <span className="ml-1 align-middle text-xs font-semibold text-muted">
+                · {ownPins.filter((p) => p.status && p.status !== "published").length} в обработке
+              </span>
+            )}
+          </h2>
           {ownPins.length > 0 && (
             <Link href="/pin/new" className="profile-btn profile-btn-primary profile-btn-sm">
               <IconPlus size={16} />

@@ -94,7 +94,9 @@ def test_pin_deletion_cleans_notifications(client, user, register):
     pin = upload(user, content=PNG).json()["pin"]
     other = _other(client, register)
     client.put(f"/api/likes/{pin['id']}", cookies=other["cookies"])
-    assert client.get("/api/notifications", cookies=user["cookies"]).json()["unread"] == 1
+    # + системное pin_published от обработки при загрузке: проверяем лайк
+    data = client.get("/api/notifications", cookies=user["cookies"]).json()
+    assert any(i["type"] == "like" and i["pin"]["id"] == pin["id"] for i in data["items"])
 
     client.delete(f"/api/pins/{pin['id']}", cookies=user["cookies"])
     assert client.get("/api/notifications", cookies=user["cookies"]).json()["items"] == []
@@ -105,4 +107,7 @@ def test_count_endpoint_matches_list(client, user, register):
     pin = upload(user, content=PNG).json()["pin"]
     other = _other(client, register)
     client.post(f"/api/users/{user['id']}/follow", cookies=other["cookies"])
-    assert client.get("/api/notifications/count", cookies=user["cookies"]).json()["unread"] == 1
+    listed = client.get("/api/notifications", cookies=user["cookies"]).json()
+    counted = client.get("/api/notifications/count", cookies=user["cookies"]).json()["unread"]
+    # счётчик совпадает со списком (в нём также pin_published от загрузки)
+    assert counted == listed["unread"] >= 2

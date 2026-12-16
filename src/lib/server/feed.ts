@@ -520,12 +520,14 @@ async function buildFeedPage(opts: {
 // Один пин: свой (id "up-…"), деталь внешнего источника или мок. Обёрнут в
 // React.cache(): generateMetadata и контент страницы просят один и тот же пин
 // в одном запросе, без обёртки он тянулся бы дважды (и кэш сохранений тоже).
-async function loadPinById(id: string): Promise<Pin | undefined> {
+async function loadPinById(id: string, session?: string | null): Promise<Pin | undefined> {
   const { source, rest } = splitId(id);
 
   if (source === UPLOAD_SOURCE) {
-    // бэкенд недоступен — undefined, и страница честно отдаст 404
-    return (await backendJson<Pin>(`/api/pin/${id}`, { timeoutMs: 3000 })) ?? undefined;
+    // бэкенд недоступен — undefined, и страница честно отдаст 404.
+    // Сессия пробрасывается, чтобы владелец видел свой необработанный пин
+    // (трекер), а гость по-прежнему получал 404 до публикации.
+    return (await backendJson<Pin>(`/api/pin/${id}`, { timeoutMs: 3000, session })) ?? undefined;
   }
 
   const loader = DETAIL_LOADERS[source];

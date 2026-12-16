@@ -25,7 +25,7 @@ RATE_WINDOW_S = 3600.0
 QUERIES = {
     # пин, скрытый модерацией, из публичной карты исчезает: страница отдаёт 404
     "pins": (
-        "select id, created_at from pins where (is_hidden = 0 or is_hidden is null) "
+        "select id, created_at from pins where status = 'published' and (is_hidden = 0 or is_hidden is null) "
         "order by created_at desc",
         "/pin/",
     ),

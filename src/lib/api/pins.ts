@@ -1,6 +1,6 @@
 // Свои пины (backend/pins.py).
 
-import type { Pin } from "@/lib/pin";
+import type { Pin, PinProcessing } from "@/lib/pin";
 import { requestJson, requestMultipart } from "@/lib/api/http";
 
 export type NewPinForm = {
@@ -67,6 +67,30 @@ export async function apiUpdatePin(
     body: JSON.stringify(patch),
   });
   return data.pin;
+}
+
+// Трекер отложенной публикации: состояние шагов обработки своего пина.
+// Отдаёт и карточку пина — превью на странице доступно владельцу до публикации.
+export type PinProcessingPayload = PinProcessing & { pin: Pin };
+
+export async function apiGetPinProcessing(
+  pinId: string,
+  signal?: AbortSignal,
+): Promise<PinProcessingPayload> {
+  return requestJson<PinProcessingPayload>(`/api/pins/${pinId}/processing`, { signal });
+}
+
+/** Повторный проход после ошибки обработки (статус failed). */
+export async function apiRetryPinProcessing(pinId: string): Promise<PinProcessingPayload> {
+  return requestJson<PinProcessingPayload>(`/api/pins/${pinId}/retry-processing`, {
+    method: "POST",
+  });
+}
+
+/** Свои пины в любом статусе — профиль владельца. */
+export async function apiMyPins(signal?: AbortSignal): Promise<Pin[]> {
+  const data = await requestJson<{ pins: Pin[] }>("/api/my-pins", { signal });
+  return data.pins;
 }
 
 export async function apiDeletePin(pinId: string): Promise<void> {

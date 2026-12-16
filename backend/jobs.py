@@ -85,43 +85,14 @@ async def _vectorize(payload: dict) -> None:
         await pins.vectorize(pin)
 
 
-@handler("autoreview")
-async def _autoreview(payload: dict) -> None:
-    from . import autoreview
+@handler("process_pin")
+async def _process_pin(payload: dict) -> None:
+    """Отложенная публикация: цензура и векторизация одним проходом
+    (backend/processing.py). Отдельные autoreview/alt в цепочке больше
+    нет; vectorize выше остался для ручных переиндексаций."""
+    from . import processing
 
-    pin = await _load_card(payload["pinId"])
-    if pin is not None:
-        await autoreview.review_pin(pin)
-
-
-@handler("alt")
-async def _alt(payload: dict) -> None:
-    """Alt-описание картинки от ИИ (доступность и SEO). Пишется один раз:
-    пусто в базе — значит описания нет, и модель отвечает. Без ключа или при
-    сбое провайдера задача просто выполняется без результата."""
-    from . import autoreview, nemotron, pins
-
-    pin_id = payload["pinId"]
-    if not nemotron.nemotron_enabled():
-        return
-    with connection() as conn:
-        row = pins.row_by_id(conn, pin_id)
-        if row is None or (row["alt"] if "alt" in row.keys() else ""):
-            return
-        image = autoreview._local_image_bytes(conn, pin_id)
-        if image is None and row["source_url"]:
-            image = await autoreview._remote_image_bytes(row["source_url"])
-    if image is None:
-        return
-    mime, data = image
-    caption = await nemotron.nemotron_caption(data, mime, row["category"])
-    if not caption:
-        return
-    with connection() as conn:
-        conn.execute(
-            "update pins set alt = ? where id = ? and alt = ''",
-            (caption.strip()[:300], pin_id),
-        )
+    await processing.run_pin_processing(payload["pinId"])
 
 
 # --- постановка и выполнение ---

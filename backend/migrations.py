@@ -163,6 +163,31 @@ MIGRATIONS: list[Migration] = [
             "create index if not exists pins_created_idx on pins (created_at desc)",
         ),
     ),
+    Migration(
+        "0008-pin-processing",
+        "отложенная публикация: статус пина и шаги обработки (prepare, "
+        "локальная цензура, векторизация)",
+        (
+            # default 'published' — существующие пины уже на витрине, миграция
+            # не должна уводить их в обработку; новые вставляет pins.create_*
+            # явно со статусом processing
+            "alter table pins add column status text not null default 'published'",
+            "alter table pins add column published_at real",
+            "alter table pins add column processing_error text",
+            "update pins set published_at = created_at where published_at is null",
+            "create table if not exists pin_processing_steps ("
+            "  pin_id      text not null references pins(id) on delete cascade,"
+            "  step        text not null,"  # prepare | moderation_local | embeddings
+            "  status      text not null default 'queued',"  # queued|running|done|skipped|failed
+            "  detail      text,"
+            "  attempts    integer not null default 0,"
+            "  started_at  real,"
+            "  finished_at real,"
+            "  primary key (pin_id, step)"
+            ")",
+            "create index if not exists pins_status_idx on pins (status, created_at desc)",
+        ),
+    )
 ]
 
 

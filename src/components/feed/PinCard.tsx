@@ -6,7 +6,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { memo, useState } from "react";
-import { pinImageSize, pinImageUrl, pinSlides, type Pin } from "@/lib/pin";
+import { PIN_STATUS_LABELS, pinImageSize, pinImageUrl, pinSlides, type Pin } from "@/lib/pin";
 import { MediaCarousel } from "@/components/ui/MediaCarousel";
 import { SaveControls } from "@/components/pin/SaveControls";
 
@@ -49,6 +49,9 @@ export function PinImage({
   // картинку на своей стороне и вернул бы 504). Внутренние пути /api/img и
   // /api/uploads оптимизируются — это и есть основная экономия трафика.
   const external = src.startsWith("http");
+  // Неопубликованный пин: файл отдаётся только сессии владельца, а у
+  // серверного оптимизатора куки нет — превью владельца грузит браузер сам.
+  const ownerGated = Boolean(pin.status && pin.status !== "published");
   const ratio = { aspectRatio: `${w} / ${h}` };
 
   // Никаких цветных заглушек: битая картинка — это отсутствие картинки.
@@ -72,7 +75,7 @@ export function PinImage({
         width={w}
         height={h}
         sizes={sizes}
-        unoptimized={external}
+        unoptimized={external || ownerGated}
         preload={preload}
         fetchPriority={priority || preload ? "high" : undefined}
         loading={preload || priority ? "eager" : "lazy"}
@@ -117,6 +120,7 @@ export const PinCard = memo(function PinCard({
                 листаются свайпом, точками и стрелками, видео играет тихо. */}
             <MediaCarousel
               slides={pinSlides(pin)}
+              unoptimized={Boolean(pin.status && pin.status !== "published")}
               alt={pin.alt || pin.title}
               cover={pinImageSize(pin)}
               sizes={CARD_SIZES}
@@ -143,13 +147,28 @@ export const PinCard = memo(function PinCard({
         </span>
       ) : null}
 
+      {/* Статус отложенной публикации: виден только владельцу в его сетке,
+          в публичной ленте таких пинов нет. Отклонённые/ошибочные — красным. */}
+      {pin.status && pin.status !== "published" ? (
+        <span
+          className={`pointer-events-none absolute left-2 top-2 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+            pin.status === "rejected" || pin.status === "failed"
+              ? "bg-danger text-white"
+              : "bg-background/85 text-foreground"
+          }`}
+        >
+          {PIN_STATUS_LABELS[pin.status]}
+        </span>
+      ) : null}
+
       {/* Действия: только по ховеру или фокусу клавиатурой (иначе
           «Сохранить» недостижим). Кликабельна сама кнопка, а не слой целиком:
           pointer-events на всём слое превращал наведённую мышью карточку в
           заглушку, и клик по картинке не открывал пин. */}
       <div className="pointer-events-none absolute inset-0 rounded-2xl opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
         <div className="pointer-events-auto absolute right-2 top-2" onClick={(e) => e.preventDefault()}>
-          <SaveControls pin={pin} />
+          {/* в доску неопубликованный пин не сохраняем: снапшот карточки светился бы раньше цензуры */}
+          {!pin.status || pin.status === "published" ? <SaveControls pin={pin} /> : null}
         </div>
         <p className="absolute inset-x-3 bottom-3 truncate text-sm font-semibold text-white drop-shadow">
           {pin.title}

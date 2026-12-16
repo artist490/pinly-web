@@ -11,7 +11,6 @@ import { CATEGORIES } from "@/data/mock-pins";
 import { apiMediaList } from "@/lib/api/media";
 import { apiCreatePin, apiCreatePinFromUrl } from "@/lib/api/pins";
 import { isStatus } from "@/lib/api/http";
-import { useBoards } from "@/lib/state/boards";
 import { useUser } from "@/lib/state/session";
 import { PinDropzone } from "@/components/pin/PinDropzone";
 import { usePinMedia } from "@/components/pin/usePinMedia";
@@ -29,14 +28,12 @@ export default function NewPinPage() {
 function NewPinInner() {
   const router = useRouter();
   const { user, ready, enabled } = useUser();
-  const { boards, togglePin } = useBoards();
   const searchParams = useSearchParams();
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState<string>(CATEGORIES[0] ?? "");
   const [tags, setTags] = useState("");
-  const [boardId, setBoardId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -163,7 +160,8 @@ function NewPinInner() {
               sizes: slides.map((slide) => ({ width: slide.width, height: slide.height })),
               ...common,
             });
-      if (boardId) togglePin(boardId, published);
+      // Доски здесь не предлагаем: пин до публикации виден только владельцу,
+      // а снапшот карточки в доске светился бы раньше цензуры.
       // Публикация прошла — черновик больше не нужен: иначе при следующем
       // заходе форма предложила бы восстановить уже опубликованный текст.
       flushDraft();
@@ -228,22 +226,6 @@ function NewPinInner() {
             placeholder="Теги через запятую: кухня, светлое дерево"
             className="w-full rounded-2xl bg-surface px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-accent/40"
           />
-          <label className="text-xs font-semibold text-muted">
-            Сохранить в доску
-            <select
-              value={boardId}
-              onChange={(e) => setBoardId(e.target.value)}
-              className="mt-1 w-full rounded-2xl bg-surface px-4 py-3 text-sm font-normal text-foreground outline-none focus:ring-2 focus:ring-accent/40"
-            >
-              <option value="">— не сохранять —</option>
-              {boards.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.title}
-                </option>
-              ))}
-            </select>
-          </label>
-
           {error && <p role="alert" className="text-sm text-danger">{error}</p>}
 
           <button
@@ -251,7 +233,7 @@ function NewPinInner() {
             disabled={busy}
             className="mt-2 w-full rounded-full bg-foreground py-3 text-sm font-semibold text-background hover:brightness-110 disabled:opacity-50"
           >
-            {busy ? "Публикуем…" : "Опубликовать"}
+            {busy ? "Отправляем…" : "Отправить на проверку"}
           </button>
         </div>
       </form>

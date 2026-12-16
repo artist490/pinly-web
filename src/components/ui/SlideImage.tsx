@@ -18,6 +18,7 @@ export function SlideImage({
   preload = false,
   fit = "cover",
   fill = false,
+  unoptimized = false,
   className = "w-full",
   onError,
 }: {
@@ -34,6 +35,9 @@ export function SlideImage({
   // fill — высота уже зарезервирована родителем (карусель стоит в коробке
   // с пропорцией обложки); своя aspect-ratio-коробка тогда не нужна.
   fill?: boolean;
+  // неопубликованные пины: файл закрыт сессией владельца, у серверного
+  // оптимизатора куки нет — картинку тянет сам браузер
+  unoptimized?: boolean;
   className?: string;
   onError?: () => void;
 }) {
@@ -61,7 +65,7 @@ export function SlideImage({
       {...(fill ? {} : { width, height })}
       fill={fill}
       sizes={sizes}
-      unoptimized={external}
+      unoptimized={external || unoptimized}
       preload={preload}
       fetchPriority={priority || preload ? "high" : undefined}
       loading={preload || priority ? "eager" : "lazy"}

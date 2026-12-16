@@ -1,15 +1,15 @@
 # Маршруты пинов: /api/pins*, /api/uploads/*, /api/user-pins, /api/saves-count.
 
 import json
-import logging
 import sqlite3
 
 from anyio import to_thread
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 
-from .. import boards, erasure, jobs, nemotron, pins, ratelimit, uploads
-from ..deps import current_user
+from .. import boards, erasure, jobs, pins, processing, ratelimit, uploads
+from ..db import connection
+from ..deps import current_user, optional_user
 from ..schemas import PinFromUrlBody, PinUpdateBody
 
 router = APIRouter()
@@ -20,6 +20,15 @@ IMMUTABLE_HEADERS = {
     # угадывать тип и исполнять его как HTML/SVG
     "X-Content-Type-Options": "nosniff",
 }
+
+
+def _fresh_pin(pin_id: str, fallback: dict) -> dict:
+    """Карточка заново из базы после постановки process_pin: в inline-режиме
+    (тесты) задача уже отработала к этому моменту, и ответ обязан нести
+    итоговый статус, а не снимок на момент создания."""
+    with connection() as conn:
+        row = pins.row_by_id(conn, pin_id)
+        return pins.pin_json(conn, row) if row is not None else fallback
 
 
 def declared_sizes(raw: str, count: int) -> list[dict]:
@@ -91,35 +100,12 @@ async def pins_create(
         for name in names:
             uploads.discard(name)
         raise
-    # векторизация и авто-модерация ушли из запроса в очередь (jobs.py):
-    # публикация больше не ждёт внешних API. Пин с отрицательным вердиктом
-    # скрывается воркером и уходит в очередь жалоб с пометкой авто.
-    await jobs.enqueue("vectorize", {"pinId": pin["id"]})
-    await jobs.enqueue("autoreview", {"pinId": pin["id"]}, delay_s=1.0)
-    # alt-описание картинки — после авто-модерации: скрытый пин в описании не нуждается
-    await jobs.enqueue("alt", {"pinId": pin["id"]}, delay_s=5.0)
-
-    # nemotron: предложить заголовок и теги (черновик, пользователь правит перед публикацией)
-    if nemotron.nemotron_enabled() and not pin.get("source_url"):
-        try:
-            from ..db import connection as _conn_ctx
-
-            with _conn_ctx() as _conn:
-                _row = pins.row_by_id(_conn, pin["id"])
-            if _row and _row["file"]:
-                _path = uploads.location(_row["file"])
-                if _path.exists():
-                    _mime = uploads.media_type(_row["file"])
-                    _data = _path.read_bytes()
-                    _caption = await nemotron.nemotron_caption(_data, _mime, pin.get("category", ""))
-                    _tags = await nemotron.nemotron_tags(_data, _mime, pin.get("description", ""))
-                    if _caption:
-                        pin["suggestedTitle"] = _caption.strip()
-                    if _tags:
-                        pin["suggestedTags"] = _tags.strip()
-        except Exception:
-            logging.getLogger("pinly.pins").exception("nemotron hints failed for pin %s", pin.get("id"))
-
+    # отложенная публикация: один проход process_pin в очереди (jobs.py) —
+    # цензура локальной моделью, затем векторизация; внешних сервисов в
+    # цепочке нет. Пин до вердикта невидим всем, кроме владельца.
+    if pins.processing_enabled():
+        await jobs.enqueue("process_pin", {"pinId": pin["id"]})
+        pin = _fresh_pin(pin["id"], pin)
     return {"pin": pin}
 
 
@@ -130,14 +116,67 @@ async def pins_create_from_url(
 ) -> dict:
     ratelimit.rate_limit(request, "pin", limit=30, window_s=3600.0)
     pin = pins.create_from_url(user["id"], body)
-    await jobs.enqueue("vectorize", {"pinId": pin["id"]})
-    await jobs.enqueue("autoreview", {"pinId": pin["id"]}, delay_s=1.0)
-    await jobs.enqueue("alt", {"pinId": pin["id"]}, delay_s=5.0)
+    if pins.processing_enabled():
+        await jobs.enqueue("process_pin", {"pinId": pin["id"]})
+        pin = _fresh_pin(pin["id"], pin)
     return {"pin": pin}
 
 
+@router.get("/api/my-pins")
+def my_pins_list(
+    status: str | None = None, limit: int = 50, user: sqlite3.Row = Depends(current_user)
+) -> dict:
+    """Свои пины в любом статусе — профиль владельца и его счётчики.
+    Публичная лента и чужой профиль сюда не ходят: там только published."""
+    page = min(max(limit, 1), 100)
+    wanted = status if status in pins.PIN_STATUSES else None
+    with connection() as conn:
+        rows = pins.pins_of_user_any(conn, user["id"], page, wanted)
+        cards = pins.cards(conn, rows)
+        for card, row in zip(cards, rows):
+            if pins.status_of(row) != "published":
+                card["processing"] = processing.status_payload(conn, row["id"])
+    return {"pins": cards}
+
+
+def _own_processing(pin_id: str, user: sqlite3.Row) -> dict:
+    """Трекер обработки и сама карточка — строго владельцу; чужой или
+    отсутствующий пин одинаково 404, существование чужих не подтверждаем."""
+    with connection() as conn:
+        row = pins.row_by_id(conn, pin_id)
+        if row is None or row["user_id"] != user["id"]:
+            raise HTTPException(404, "pin not found")
+        payload = processing.status_payload(conn, pin_id)
+        return {"pin": pins.pin_json(conn, row), **(payload or {})}
+
+
+@router.get("/api/pins/{pin_id}/processing")
+def pin_processing(pin_id: str, user: sqlite3.Row = Depends(current_user)) -> dict:
+    return _own_processing(pin_id, user)
+
+
+@router.post("/api/pins/{pin_id}/retry-processing")
+async def pin_retry_processing(pin_id: str, user: sqlite3.Row = Depends(current_user)) -> dict:
+    """Повторный проход после failed: шаги с нуля, статус снова processing."""
+    with connection() as conn:
+        row = pins.row_by_id(conn, pin_id)
+        if row is None or row["user_id"] != user["id"]:
+            raise HTTPException(404, "pin not found")
+        if pins.status_of(row) != "failed":
+            raise HTTPException(409, "pin is not failed")
+        conn.execute(
+            "update pins set status = 'processing', processing_error = '' where id = ?",
+            (pin_id,),
+        )
+        pins.reset_processing_steps(conn, pin_id)
+    await jobs.enqueue("process_pin", {"pinId": pin_id})
+    return _own_processing(pin_id, user)
+
+
 @router.get("/api/uploads/{name}")
-def uploads_get(name: str) -> FileResponse:
+def uploads_get(
+    name: str, user: sqlite3.Row | None = Depends(optional_user)
+) -> FileResponse:
     """Отдать файл хранилища.
 
     Диапазон по байтам нужен видео: без `Range` плеер не умеет перемотку, а
@@ -147,6 +186,14 @@ def uploads_get(name: str) -> FileResponse:
     """
     if not uploads.FILENAME_RE.match(name) or not uploads.exists(name):
         raise HTTPException(404, "not found")
+    # гейт отложенной публикации: файл пина, который ещё не опубликован,
+    # отдаётся только его владельцу. Файлы без пина (аватар, медиатека)
+    # публичны как прежде; опубликованные — тоже.
+    with connection() as conn:
+        owner_pin = pins.pin_by_filename(conn, name)
+    if owner_pin is not None and owner_pin["status"] != "published":
+        if user is None or user["id"] != owner_pin["user_id"]:
+            raise HTTPException(404, "not found")
     return FileResponse(
         uploads.location(name),
         media_type=uploads.media_type(name),
@@ -192,10 +239,11 @@ async def pins_update(
     pin_id: str, body: PinUpdateBody, user: sqlite3.Row = Depends(current_user)
 ) -> dict:
     pin = pins.update(user["id"], pin_id, body)
-    await jobs.enqueue("vectorize", {"pinId": pin["id"]})  # текст мог измениться
-    # …и мог стать нарушением: правка текста проходит ту же проверку,
-    # что и публикация (обход через «создать чисто, потом дописать»)
-    await jobs.enqueue("autoreview", {"pinId": pin["id"]}, delay_s=1.0)
+    # правка возвращает пин в обработку (см. pins.update): повторный проход
+    # цензуры и векторизации, обхода «дописал после публикации» нет
+    if pins.processing_enabled():
+        await jobs.enqueue("process_pin", {"pinId": pin_id})
+        pin = _fresh_pin(pin_id, pin)
     return {"pin": pin}
 
 

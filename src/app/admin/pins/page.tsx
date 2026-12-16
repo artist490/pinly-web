@@ -19,7 +19,18 @@ const STATUS_OPTIONS = [
   { value: "all", label: "Все" },
   { value: "visible", label: "Видимые" },
   { value: "hidden", label: "Скрытые" },
+  { value: "processing", label: "Обрабатываются" },
+  { value: "needs_review", label: "На проверке" },
+  { value: "rejected", label: "Отклонённые" },
+  { value: "failed", label: "Ошибки" },
 ] as const;
+
+const PIN_STATUS_LABELS: Record<string, string> = {
+  processing: "обрабатывается",
+  needs_review: "на проверке",
+  rejected: "отклонён",
+  failed: "ошибка обработки",
+};
 
 const SORT_OPTIONS = [
   { value: "created", label: "Сначала новые" },
@@ -135,6 +146,11 @@ function AdminPinsInner() {
                   {pin.title || pin.id}
                 </Link>
                 {pin.isHidden && <Badge tone="danger">скрыт</Badge>}
+                {pin.status && pin.status !== "published" && (
+                  <Badge tone={pin.status === "rejected" || pin.status === "failed" ? "danger" : "muted"}>
+                    {PIN_STATUS_LABELS[pin.status] ?? pin.status}
+                  </Badge>
+                )}
                 {pin.reportsCount > 0 && <Badge tone="danger">{countLabel(pin.reportsCount, "жалоба", "жалобы", "жалоб")}</Badge>}
                 {pin.authorBlocked && <Badge>автор заблокирован</Badge>}
               </p>

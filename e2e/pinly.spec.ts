@@ -579,7 +579,7 @@ test("заголовок пина не разрывает блок структ�
   await open(page, "/pin/new");
   await page.setInputFiles('input[type="file"]', { name: "x.png", mimeType: "image/png", buffer: png });
   await page.getByPlaceholder("Название").fill(payload);
-  await page.getByRole("button", { name: "Опубликовать" }).click();
+  await page.getByRole("button", { name: "Отправить на проверку" }).click();
   await expect(page).toHaveURL(/\/pin\/up-[0-9a-f]{32}$/);
 
   // ни одного «лишнего» узла из payload: экранирование обязано остаться в тексте
@@ -861,7 +861,7 @@ test("пин с видео и слайдами листается и не лом
   // пин, ещё не зная пропорций второго слайда
   await expect(page.getByText("0:01")).toBeVisible();
   await page.getByPlaceholder("Название").fill("Слайд-шоу с видео");
-  await page.getByRole("button", { name: "Опубликовать" }).click();
+  await page.getByRole("button", { name: "Отправить на проверку" }).click();
   await expect(page).toHaveURL(/\/pin\/up-[a-f0-9]{32}$/);
   const pinId = page.url().split("/").pop() as string;
 

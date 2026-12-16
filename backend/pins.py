@@ -34,6 +34,47 @@ from .images import is_allowed_img_host
 from .schemas import PinFromUrlBody, PinUpdateBody
 
 
+# Отложенная публикация (docs/pin-processing-plan.md): новый пин рождается
+# в processing и становится виден только после шагов обработки. Флаг —
+# аварийный откат: при PINLY_PROCESSING_ENABLED=0 пины сразу published
+# и пайплайн не ставится (колонки мигранта при этом остаются).
+def processing_enabled() -> bool:
+    return os.environ.get("PINLY_PROCESSING_ENABLED", "") != "0"
+
+
+PIN_STATUSES = ("processing", "published", "rejected", "needs_review", "failed")
+
+
+def status_of(row: sqlite3.Row) -> str:
+    """Статус пина; строки до миграции 0008 читаются как published."""
+    if "status" in row.keys() and row["status"] in PIN_STATUSES:
+        return row["status"]
+    return "published"
+
+
+def init_processing_steps(conn: sqlite3.Connection, pin_id: str) -> None:
+    """Шаги обработки свежего пина. prepare уже выполнен синхронно при
+    сохранении файла (нормализация/постер), поэтому сразу done."""
+    if not processing_enabled():
+        return
+    now = time.time()
+    conn.executemany(
+        "insert or replace into pin_processing_steps"
+        " (pin_id, step, status, started_at, finished_at) values (?, ?, ?, ?, ?)",
+        [
+            (pin_id, "prepare", "done", now, now),
+            (pin_id, "moderation_local", "queued", None, None),
+            (pin_id, "embeddings", "queued", None, None),
+        ],
+    )
+
+
+def reset_processing_steps(conn: sqlite3.Connection, pin_id: str) -> None:
+    """Сбросить шаги на новом проходе (правка пина, retry после failed)."""
+    conn.execute("delete from pin_processing_steps where pin_id = ?", (pin_id,))
+    init_processing_steps(conn, pin_id)
+
+
 def pin_json(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
     """Карточка одного пина: профиль автора и оба счётчика."""
     return build_cards(conn, [row])[0]
@@ -88,6 +129,12 @@ def build_cards(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[dict]
                 "likes": like_counts[row["id"]],
                 "saves": save_counts[row["id"]],
                 "sourceUrl": source,
+                "status": status_of(row),
+                "publishedAt": (
+                    int(row["published_at"] * 1000)
+                    if "published_at" in row.keys() and row["published_at"]
+                    else None
+                ),
                 # пустой массив = пин без носителей (внешний, созданный до
                 # функции слайдов): клиент тогда живёт на sourceUrl
                 "slides": slides_map.get(row["id"], []),
@@ -101,11 +148,15 @@ def row_by_id(conn: sqlite3.Connection, pin_id: str) -> sqlite3.Row | None:
 
 
 def visible_clause(alias: str = "") -> str:
-    """Пин, скрытый модерацией, не существует ни в одной выборке: страница
-    отдаёт 404, лента и поиск его не показывают. Решение обратимо — строка
-    и файлы остаются на месте, в отличие от стирания."""
-    column = f"{alias}.is_hidden" if alias else "is_hidden"
-    return f"({column} = 0 or {column} is null)"
+    """Публично виден только опубликованный и не скрытый модерацией пин.
+    Обрабатывающийся/отклонённый пин не существует ни в одной выборке:
+    страница отдаёт 404, лента и поиск его не показывают. Исключение —
+    владелец (get_user_pin с viewer_id), ему виден статус своего пина."""
+    prefix = f"{alias}." if alias else ""
+    return (
+        f"({prefix}status = 'published' "
+        f"and ({prefix}is_hidden = 0 or {prefix}is_hidden is null))"
+    )
 
 
 def owner_id(pin_id: str) -> str | None:
@@ -125,14 +176,20 @@ def count_of_user(conn: sqlite3.Connection, user_id: str) -> int:
     ).fetchone()["c"]
 
 
-def get_user_pin(pin_id: str) -> dict | None:
+def get_user_pin(pin_id: str, viewer_id: str | None = None) -> dict | None:
     if not pin_id.startswith("up-"):
         return None
     with connection() as conn:
-        row = conn.execute(
-            f"select * from pins where id = ? and {visible_clause()}", (pin_id,)
-        ).fetchone()
-        return pin_json(conn, row) if row else None
+        row = row_by_id(conn, pin_id)
+        if row is None:
+            return None
+        if status_of(row) == "published" and not row["is_hidden"]:
+            return pin_json(conn, row)
+        # владелец видит свой обрабатывающийся/отклонённый пин: превью
+        # страницы, трекер обработки и апелляцию без неё не показать
+        if viewer_id and row["user_id"] == viewer_id and status_of(row) != "published":
+            return pin_json(conn, row)
+        return None
 
 
 def recent_user_pins(category: str | None = None, limit: int = 6) -> list[dict]:
@@ -232,6 +289,43 @@ def pins_of_user(conn: sqlite3.Connection, user_id: str, limit: int | None = Non
     return conn.execute(query, args).fetchall()
 
 
+def pins_of_user_any(
+    conn: sqlite3.Connection,
+    user_id: str,
+    limit: int | None = None,
+    status: str | None = None,
+) -> list[sqlite3.Row]:
+    """Свои пины в любом статусе — только для профиля владельца (/api/my-pins).
+    Публичные выборки ходят через pins_of_user и видят лишь published."""
+    query = "select * from pins where user_id = ?"
+    args: list = [user_id]
+    if status in PIN_STATUSES:
+        query += " and status = ?"
+        args.append(status)
+    query += " order by created_at desc"
+    if limit is not None:
+        query += " limit ?"
+        args.append(limit)
+    return conn.execute(query, args).fetchall()
+
+
+def pin_by_filename(conn: sqlite3.Connection, name: str) -> sqlite3.Row | None:
+    """Пин по имени файла на диске (обложка или носитель): нужен гейту
+    /api/uploads, чтобы файл неопубликованного пина не отдавался гостям.
+    Файлы без пина (аватар, медиатека) сюда не попадают — None."""
+    row = conn.execute(
+        "select id as pin_id, user_id, status from pins where file = ? limit 1", (name,)
+    ).fetchone()
+    if row is not None:
+        return row
+    return conn.execute(
+        "select p.id as pin_id, p.user_id, p.status from pins p "
+        "join pin_slides s on s.pin_id = p.id "
+        "where s.file = ? or s.poster = ? limit 1",
+        (name, name),
+    ).fetchone()
+
+
 def clean_tags(raw: str) -> list[str]:
     tags = [t.strip().lstrip("#") for t in (raw or "").split(",")]
     return [t for t in tags if t][:8]
@@ -286,10 +380,11 @@ def create_media(
 
     pin_id = f"up-{uuid.uuid4().hex}"
     now = time.time()
+    gated = processing_enabled()
     with connection() as conn:
         conn.execute(
-            "insert into pins (id, user_id, title, description, category, tags, width, height, file, created_at) "
-            "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "insert into pins (id, user_id, title, description, category, tags, width, height, file, status, published_at, created_at) "
+            "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 pin_id,
                 user_id,
@@ -300,9 +395,12 @@ def create_media(
                 max(1, min(cover["width"] or 800, 20000)),
                 max(1, min(cover["height"] or 1200, 20000)),
                 cover_file,
+                "processing" if gated else "published",
+                None if gated else now,
                 now,
             ),
         )
+        init_processing_steps(conn, pin_id)
         slides.add(conn, pin_id, items)
         row = row_by_id(conn, pin_id)
         pin = pin_json(conn, row)
@@ -326,10 +424,12 @@ def create_from_url(user_id: str, body: PinFromUrlBody) -> dict:
         raise HTTPException(400, "host not allowed")
 
     pin_id = f"up-{uuid.uuid4().hex}"
+    gated = processing_enabled()
+    now = time.time()
     with connection() as conn:
         conn.execute(
-            "insert into pins (id, user_id, title, description, category, tags, width, height, file, source_url, created_at) "
-            "values (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)",
+            "insert into pins (id, user_id, title, description, category, tags, width, height, file, source_url, status, published_at, created_at) "
+            "values (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)",
             (
                 pin_id,
                 user_id,
@@ -340,9 +440,12 @@ def create_from_url(user_id: str, body: PinFromUrlBody) -> dict:
                 max(1, min(body.width, 20000)),
                 max(1, min(body.height, 20000)),
                 url,
-                time.time(),
+                "processing" if gated else "published",
+                None if gated else now,
+                now,
             ),
         )
+        init_processing_steps(conn, pin_id)
         row = row_by_id(conn, pin_id)
         pin = pin_json(conn, row)
     return pin
@@ -364,6 +467,26 @@ def update(user_id: str, pin_id: str, body: PinUpdateBody) -> dict:
             "update pins set title = ?, description = ?, category = ?, tags = ? where id = ?",
             (title, description, category, tags, pin_id),
         )
+        if processing_enabled():
+            # правка = новый проход обработки: пин уходит с витрины до вердикта,
+            # иначе «создал чистое, дописал плохое» обходило цензуру. Ручное
+            # скрытие админом (published + is_hidden) не сбрасываем — иначе
+            # правка возвращала бы скрытый пин на витрину. published_at
+            # сохраняем: лента не должна скакать из-за правки текста.
+            previous = status_of(row)
+            if previous in ("rejected", "needs_review", "failed"):
+                # авто-скрытие этих статусов правкой не удерживается:
+                # повторная обработка решает сама
+                conn.execute(
+                    "update pins set status = 'processing', processing_error = '', is_hidden = 0 where id = ?",
+                    (pin_id,),
+                )
+            else:
+                conn.execute(
+                    "update pins set status = 'processing', processing_error = '' where id = ?",
+                    (pin_id,),
+                )
+            reset_processing_steps(conn, pin_id)
         updated = row_by_id(conn, pin_id)
         return pin_json(conn, updated)
 

@@ -89,6 +89,8 @@ async def _message(conn, user_id: str, actor_id: str, ntype: str, pin_id: str | 
     quotes = f" «{pin_title[:40]}»" if pin_title else ""
 
     texts = {
+        "pin_published": f"Ваш пин опубликован{quotes}",
+        "pin_rejected": f"Пин отклонён модерацией{quotes}",
         "like": f"{name} нравится ваш пин{quotes}",
         "save": f"{name} сохранил ваш пин{quotes}",
         "comment": f"{name} прокомментировал ваш пин{quotes}",

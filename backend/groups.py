@@ -231,6 +231,12 @@ def add_pin(me_id: str, group_id: str, pin_id: str, card: str) -> None:
         _require_group(conn, group_id)
         if not _can_post(role_of(conn, group_id, me_id)):
             raise HTTPException(403, "posting not allowed")
+        # свой пин добавляется в группу только после публикации: снапшот
+        # карточки в group_pins иначе светился бы до цензуры. Внешних пинов
+        # (нет строки в pins) гейт не касается — как и раньше.
+        own = conn.execute("select status from pins where id = ?", (pin_id,)).fetchone()
+        if own is not None and own["status"] != "published":
+            raise HTTPException(400, "pin is not published")
         conn.execute(
             "insert into group_pins (group_id, pin_id, pin_data, added_by, added_at) "
             "values (?, ?, ?, ?, ?) "

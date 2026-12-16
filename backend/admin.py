@@ -116,6 +116,9 @@ def overview() -> dict:
             conn, "select count(*) as c from pins where created_at >= ?", (now - 7 * day_s,)
         )
         pins_hidden = _count(conn, "select count(*) as c from pins where is_hidden = 1")
+        pins_processing = _count(
+            conn, "select count(*) as c from pins where status in ('processing', 'needs_review')"
+        )
         boards_total = _count(conn, "select count(*) as c from boards")
         groups_total = _count(conn, "select count(*) as c from communities")
         groups_hidden = _count(
@@ -146,7 +149,7 @@ def overview() -> dict:
         top_pins_rows = conn.execute(
             "select p.id as id, p.title as title, count(l.user_id) as likes "
             "from pins p left join likes l on l.pin_id = p.id "
-            "where (p.is_hidden = 0 or p.is_hidden is null) "
+            "where p.status = 'published' and (p.is_hidden = 0 or p.is_hidden is null) "
             "group by p.id order by likes desc, p.created_at desc limit 5"
         ).fetchall()
         top_authors_rows = conn.execute(
@@ -173,7 +176,12 @@ def overview() -> dict:
             "blocked": users_blocked,
             "unverified": users_unverified,
         },
-        "pins": {"total": pins_total, "new7d": pins_new_7d, "hidden": pins_hidden},
+        "pins": {
+            "total": pins_total,
+            "new7d": pins_new_7d,
+            "hidden": pins_hidden,
+            "processing": pins_processing,
+        },
         "boards": {"total": boards_total},
         "groups": {"total": groups_total, "hidden": groups_hidden},
         "comments": {"total": comments_total, "new7d": comments_new_7d},
@@ -371,6 +379,10 @@ def _admin_pin_json(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
         "authorEmail": author["email"] if author else None,
         "authorBlocked": bool(author["is_blocked"]) if author else False,
         "isHidden": bool(row["is_hidden"]) if "is_hidden" in row.keys() else False,
+        "status": pins.status_of(row),
+        "processingError": (
+            row["processing_error"] if "processing_error" in row.keys() else ""
+        ) or None,
         "createdAt": _ms(row["created_at"]),
         "commentsCount": _count(
             conn, "select count(*) as c from comments where pin_id = ?", (row["id"],)
@@ -398,7 +410,9 @@ def list_pins(q: str = "", status: str = "all", sort: str = "created", limit: in
         for row in rows:
             if status == "hidden" and not row["is_hidden"]:
                 continue
-            if status == "visible" and row["is_hidden"]:
+            if status == "visible" and (row["is_hidden"] or pins.status_of(row) != "published"):
+                continue
+            if status in pins.PIN_STATUSES and pins.status_of(row) != status:
                 continue
             if wanted and not (
                 wanted in row["title"].lower()
@@ -423,7 +437,13 @@ def pin_action(actor: sqlite3.Row, pin_id: str, action: str) -> dict:
         if action == "hide":
             conn.execute("update pins set is_hidden = 1 where id = ?", (pin_id,))
         elif action == "unhide":
-            conn.execute("update pins set is_hidden = 0 where id = ?", (pin_id,))
+            # вернуть = опубликовать: у отклонённого/проверяемого пина одного
+            # снятия is_hidden мало, статус тоже надо вернуть в published
+            conn.execute(
+                "update pins set is_hidden = 0, status = 'published', "
+                "published_at = coalesce(published_at, ?) where id = ?",
+                (time.time(), pin_id),
+            )
             # открытые жалобы на возвращённый пин гасим: иначе порог снова
             # скроет его при следующей жалобе (как в resolve_appeal)
             conn.execute(

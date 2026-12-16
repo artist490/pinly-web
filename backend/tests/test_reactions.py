@@ -79,6 +79,9 @@ def test_reaction_notifies_owner_once_and_not_self(client, user, register):
     react(client, other_user, pin_id, "useful")
 
     items = client.get("/api/notifications", cookies=user["cookies"]).json()["items"]
-    types = sorted(i["type"] for i in items)
+    # реакции от другого пользователя — по одному уведомлению на тип;
+    # pin_published загрузки от системы в выборку реакций не входит
+    reactions = [i for i in items if i["type"] in ("inspired", "useful")]
+    types = sorted(i["type"] for i in reactions)
     assert types == ["inspired", "useful"]
-    assert all(i["actor"]["id"] == other.json()["user"]["id"] for i in items)
+    assert all(i["actor"]["id"] == other.json()["user"]["id"] for i in reactions)

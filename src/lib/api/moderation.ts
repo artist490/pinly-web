@@ -73,6 +73,14 @@ export async function apiAdminAppeals(signal?: AbortSignal): Promise<AdminAppeal
   return data.appeals;
 }
 
+/** Апелляция автора на отклонённый/скрытый пин. */
+export async function apiFileAppeal(pinId: string, text: string): Promise<void> {
+  await requestJson("/api/appeals", {
+    method: "POST",
+    body: JSON.stringify({ pin_id: pinId, text }),
+  });
+}
+
 /** Вердикт по апелляции: restore — пин возвращается, keep — скрытие остаётся. */
 export async function apiResolveAppeal(appealId: string, action: AppealAction): Promise<void> {
   await requestJson(`/api/admin/appeals/${encodeURIComponent(appealId)}/resolve`, {

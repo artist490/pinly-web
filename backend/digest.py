@@ -49,7 +49,7 @@ def collect(days: int = 7, per_user_limit: int = 3) -> list[dict]:
                 "join follows f on f.followee_id = p.user_id "
                 "join users a on a.id = p.user_id "
                 "where f.follower_id = ? and p.created_at > ? "
-                "and (p.is_hidden = 0 or p.is_hidden is null) "
+                "and p.status = 'published' and (p.is_hidden = 0 or p.is_hidden is null) "
                 "order by p.created_at desc limit ?",
                 (user["id"], since, per_user_limit),
             ).fetchall()

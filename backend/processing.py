@@ -1,0 +1,272 @@
+# Оркестратор отложенной публикации пина (docs/pin-processing-plan.md).
+#
+# Один проход process_pin вместо трёх независимых задач: шаги обработки
+# идут по порядку, каждый пишет строку в pin_processing_steps, и только
+# после цензуры пин становится публичным. Внешних вызовов в цепочке нет:
+# цензура — локальный NSFW-классификатор, векторизация — локальный ruCLIP
+# (или EMBED_API, если так настроен бэкенд эмбеддингов).
+#
+# Шаги:
+#   prepare          — выполнен синхронно при загрузке (normalize/постер),
+#                      строка создаётся в pins.create_* сразу в done;
+#   moderation_local — гейт: nsfw >= THRESHOLD → rejected, серая зона →
+#                      needs_review, модели нет → skipped (публикация дальше),
+#                      ошибка инференса → failed (fail-closed, retry владельца);
+#   embeddings       — не гейтит: vectors для поиска/похожих. Упал — пин
+#                      публикуется без векторов, шаг помечается failed.
+#
+# Терминальные статусы (published/rejected/needs_review) повторный проход
+# не двигает: их меняет только человек (админ/апелляция). failed чинит
+# retry-эндпоинт владельца.
+
+import json
+import logging
+import os
+import time
+import uuid
+
+from . import autoreview, live, local_moderation, notifications, pins
+from .db import connection
+
+log = logging.getLogger("pinly.processing")
+
+THRESHOLD = float(os.environ.get("LOCAL_MODERATION_THRESHOLD", "0.5"))
+REVIEW_THRESHOLD = float(os.environ.get("LOCAL_MODERATION_REVIEW_THRESHOLD", "0.35"))
+
+STEPS = ("prepare", "moderation_local", "embeddings")
+
+
+def _ms(value: float | None) -> int | None:
+    return int(value * 1000) if value else None
+
+
+def status_payload(conn, pin_id: str) -> dict | None:
+    """Состояние обработки для трекера владельца: статус пина + шаги."""
+    row = pins.row_by_id(conn, pin_id)
+    if row is None:
+        return None
+    steps = []
+    for step_row in conn.execute(
+        "select * from pin_processing_steps where pin_id = ? "
+        "order by case step when 'prepare' then 1 when 'moderation_local' then 2 "
+        "else 3 end",
+        (pin_id,),
+    ).fetchall():
+        detail = None
+        if step_row["detail"]:
+            try:
+                detail = json.loads(step_row["detail"])
+            except ValueError:
+                detail = {"raw": step_row["detail"]}
+        steps.append(
+            {
+                "step": step_row["step"],
+                "status": step_row["status"],
+                "detail": detail,
+                "attempts": step_row["attempts"],
+                "startedAt": _ms(step_row["started_at"]),
+                "finishedAt": _ms(step_row["finished_at"]),
+            }
+        )
+    return {
+        "status": pins.status_of(row),
+        "error": (row["processing_error"] if "processing_error" in row.keys() else "") or None,
+        "steps": steps,
+    }
+
+
+def _set_step(conn, pin_id: str, step: str, status: str, detail: dict | None = None, *, start: bool = False, finish: bool = False) -> None:
+    now = time.time()
+    sets = ["status = ?"]
+    args: list = [status]
+    if detail is not None:
+        sets.append("detail = ?")
+        args.append(json.dumps(detail, ensure_ascii=False))
+    if start:
+        sets.append("started_at = ?")
+        args.append(now)
+        sets.append("attempts = attempts + 1")
+    if finish:
+        sets.append("finished_at = ?")
+        args.append(now)
+    args.append(pin_id)
+    args.append(step)
+    conn.execute(
+        f"update pin_processing_steps set {', '.join(sets)} where pin_id = ? and step = ?",
+        args,
+    )
+
+
+def _ensure_steps(conn, pin_id: str) -> None:
+    """Пин без строк шагов (создан до включения гейта) — завести заново."""
+    count = conn.execute(
+        "select count(*) as c from pin_processing_steps where pin_id = ?", (pin_id,)
+    ).fetchone()["c"]
+    if not count:
+        pins.reset_processing_steps(conn, pin_id)
+
+
+async def _moderate(conn, pin_id: str) -> tuple[str, dict]:
+    """Шаг цензуры. Возвращает (verdict, detail): pass|rejected|needs_review|failed."""
+    if not local_moderation.enabled():
+        return "pass", {"reason": "disabled"}
+    images = await autoreview.slide_images(conn, pin_id)
+    if not images:
+        # классифицировать нечего: видео без постера или внешняя картинка
+        # не скачалась. Блокировать такое время fail-closed — значит вешать
+        # легитимные пины на инфраструктурной мелочи; постмодерация по
+        # жалобам остаётся страховкой.
+        return "pass", {"reason": "no_classifiable_image"}
+    scores = []
+    try:
+        for name, mime, data in images:
+            nsfw = autoreview._local_decide((mime, data))
+            if nsfw is None:
+                raise RuntimeError("локальная модель не вернула оценку")
+            scores.append({"file": name, "nsfw": round(float(nsfw), 4)})
+    except Exception as exc:
+        log.exception("moderation failed for pin %s", pin_id)
+        return "failed", {"error": str(exc)[:500], "scores": scores}
+    worst = max(s["nsfw"] for s in scores)
+    detail = {"scores": scores, "maxNsfw": worst, "threshold": THRESHOLD}
+    if worst >= THRESHOLD:
+        return "rejected", {**detail, "verdict": "rejected"}
+    if REVIEW_THRESHOLD < worst:
+        return "needs_review", {**detail, "verdict": "needs_review", "reviewThreshold": REVIEW_THRESHOLD}
+    return "pass", detail
+
+
+async def _embed(conn, pin_id: str) -> tuple[str, dict]:
+    """Шаг векторизации; результат публикации не определяет."""
+    if not pins.embeddings_enabled():
+        return "skipped", {"reason": "disabled"}
+    try:
+        row = pins.row_by_id(conn, pin_id)
+        if row is None:
+            return "skipped", {"reason": "pin gone"}
+        card = pins.pin_json(conn, row)
+        await pins.vectorize(card)
+        indexed = pins.vector_store.vector_of(pin_id) is not None
+        if not indexed:
+            return "failed", {"error": "векторы не построены"}
+        return "done", {"indexed": True}
+    except Exception as exc:
+        log.exception("embeddings step failed for pin %s", pin_id)
+        return "failed", {"error": str(exc)[:500]}
+
+
+def _report(conn, pin_id: str, detail_text: str) -> None:
+    """Жалоба системы в существующую очередь админа (auto_review=1):
+    админ решает, как раньше при авто-скрытии."""
+    conn.execute(
+        "insert into reports (id, reporter_id, target_type, target_id, reason,"
+        " status, created_at, auto_review, detail) values (?, NULL, 'pin', ?, ?,"
+        " 'open', ?, 1, ?)",
+        (str(uuid.uuid4()), pin_id, "offensive", time.time(), detail_text),
+    )
+
+
+def _finish(pin_id: str, verdict: str, detail: dict, error: str = "") -> str | None:
+    """Финальное решение одной транзакцией. Возвращает владельца для
+    уведомления после коммита (live-события шлются вне транзакции)."""
+    now = time.time()
+    with connection() as conn:
+        row = pins.row_by_id(conn, pin_id)
+        if row is None:
+            return None
+        owner_id = row["user_id"]
+        worst = detail.get("maxNsfw")
+        if verdict == "rejected":
+            conn.execute(
+                "update pins set status = 'rejected', is_hidden = 1, processing_error = ? where id = ?",
+                (f"Отклонено цензурой: nsfw={worst}", pin_id),
+            )
+            _report(conn, pin_id, f"локальная модерация: nsfw={worst}")
+        elif verdict == "needs_review":
+            conn.execute(
+                "update pins set status = 'needs_review', is_hidden = 1, processing_error = ? where id = ?",
+                (f"Сомнительное содержание, нужна проверка модератора: nsfw={worst}", pin_id),
+            )
+            _report(conn, pin_id, f"локальная модерация (серая зона): nsfw={worst}")
+        elif verdict == "failed":
+            conn.execute(
+                "update pins set status = 'failed', processing_error = ? where id = ?",
+                (error or "обработка не справилась", pin_id),
+            )
+        else:
+            conn.execute(
+                "update pins set status = 'published', processing_error = '', "
+                "published_at = coalesce(published_at, ?) where id = ?",
+                (now, pin_id),
+            )
+    return owner_id
+
+
+async def run_pin_processing(pin_id: str) -> None:
+    """Полный проход по пину. Удаление пина на любом шаге — не ошибка:
+    задача просто завершается, как прежние обработчики jobs."""
+    try:
+        with connection() as conn:
+            row = pins.row_by_id(conn, pin_id)
+            if row is None:
+                return
+            if pins.status_of(row) in ("published", "rejected", "needs_review"):
+                return
+            _ensure_steps(conn, pin_id)
+
+        with connection() as conn:
+            _set_step(conn, pin_id, "moderation_local", "running", start=True)
+        # классификацию делаем на отдельном коротком соединении: _moderate
+        # только читает, запись шага после неё — уже следующей транзакцией
+        with connection() as conn:
+            verdict, detail = await _moderate(conn, pin_id)
+
+        step_status = {"pass": "done", "rejected": "failed", "needs_review": "failed", "failed": "failed"}[verdict]
+        if verdict == "pass" and detail.get("reason"):
+            step_status = "skipped"
+        with connection() as conn:
+            _set_step(conn, pin_id, "moderation_local", step_status, detail, finish=True)
+
+        if verdict == "pass":
+            with connection() as conn:
+                _set_step(conn, pin_id, "embeddings", "running", start=True)
+            with connection() as conn:
+                emb_status, emb_detail = await _embed(conn, pin_id)
+            with connection() as conn:
+                _set_step(conn, pin_id, "embeddings", emb_status, emb_detail, finish=True)
+        else:
+            with connection() as conn:
+                _set_step(
+                    conn, pin_id, "embeddings", "skipped",
+                    {"reason": "moderation verdict"}, finish=True,
+                )
+
+        error = ""
+        if verdict == "failed":
+            error = detail.get("error") or "цензура не выполнилась"
+        owner_id = _finish(pin_id, verdict, detail, error)
+        if owner_id is None:
+            return
+        if verdict == "pass":
+            notifications.notify_pin_published(pin_id)
+        elif verdict == "rejected":
+            notifications.notify_pin_rejected(pin_id)
+        live.publish(owner_id, "pins", pinId=pin_id)
+    except Exception:
+        # обработчик в jobs с ретраями — внешняя сетка безопасности; здесь
+        # фиксируем состояние, чтобы владелец видел failed, а не вечный running
+        log.exception("pin processing crashed for %s", pin_id)
+        try:
+            with connection() as conn:
+                conn.execute(
+                    "update pins set status = 'failed', processing_error = 'обработка прервалась' "
+                    "where id = ? and status = 'processing'",
+                    (pin_id,),
+                )
+                conn.execute(
+                    "update pin_processing_steps set status = 'failed', finished_at = ? "
+                    "where pin_id = ? and status = 'running'",
+                    (time.time(), pin_id),
+                )
+        except Exception:
+            log.exception("could not mark pin %s failed", pin_id)
