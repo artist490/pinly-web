@@ -80,6 +80,7 @@ ROUTES = (
     ("DELETE", "/api/messages/{message_id}"),
     ("DELETE", "/api/pins/{pin_id}"),
     ("DELETE", "/api/users/{user_id}/follow"),
+    ("DELETE", "/api/wbchat/link"),
     ("GET", "/api/auth/me"),
     # вход по QR-коду (backend/qrlogin.py): картинка и опрос состояния
     ("GET", "/api/auth/qr/{token}/image.svg"),
@@ -132,6 +133,8 @@ ROUTES = (
     ("POST", "/api/devices/remove"),
     ("GET", "/api/notifications"),
     ("GET", "/api/notifications/count"),
+    # привязка WB Chat-бота: статус, одноразовый код, отвязка
+    ("GET", "/api/wbchat/status"),
     # живой канал: SSE-поток событий одного человека (backend/live.py)
     ("GET", "/api/live"),
     # настройки уведомлений: какие типы включены (отсутствие строки = включён)
@@ -193,6 +196,7 @@ ROUTES = (
     ("POST", "/api/media/external"),
     ("POST", "/api/media/url"),
     ("POST", "/api/notifications/read-all"),
+    ("POST", "/api/wbchat/link-code"),
     ("POST", "/api/pin/{pin_id}/comments"),
     ("POST", "/api/pins"),
     ("POST", "/api/pins/from-url"),

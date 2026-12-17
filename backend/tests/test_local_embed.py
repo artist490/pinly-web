@@ -160,6 +160,56 @@ def test_store_records_model_dim_and_version(tmp_path, monkeypatch):
     assert store.count("image") == 1 and store.count("text") == 0
 
 
+def test_upsert_centers_new_vector_when_index_is_centered():
+    """Новый вектор в центрированном индексе центрируется тем же средним:
+    сырой вектор иначе сравнивался бы с запросом по чужой шкале."""
+    store = embeddings.VectorStore()
+    mean = [0.1] * 512
+    store.means = {"image": mean}
+    raw = [1.0] + [0.0] * 511
+    store.upsert({"id": "up-new"}, raw, "image")
+    stored = store.vector_of("up-new", "image")
+    assert stored == pytest.approx(embeddings.center_vector(raw, mean))
+    assert stored != raw
+    # вида со средним нет — вектор остаётся сырым (индекс ещё не центрирован)
+    store.upsert({"id": "up-raw"}, raw, "text")
+    assert store.vector_of("up-raw", "text") == raw
+
+
+def test_add_centering_is_idempotent():
+    """Повторный прогон индекса без --reset не вычитает среднее второй раз."""
+    rng = np.random.default_rng(11)
+    store = embeddings.VectorStore()
+    store.items = [
+        {"pin": {"id": f"up-{i}"}, "vector": rng.normal(0.5, 0.1, 512).tolist(), "kind": "image"}
+        for i in range(3)
+    ]
+    embeddings.add_centering(store)
+    centered = [it["vector"][:] for it in store.items]
+    means = store.means["image"][:]
+    embeddings.add_centering(store)
+    assert store.means["image"] == means
+    for before, item in zip(centered, store.items):
+        assert item["vector"] == pytest.approx(before)
+
+
+def test_update_pin_refreshes_snapshot_without_touching_vector():
+    """Поиск по фото отдаёт карточку из индекса — снимок обязан обновляться
+    после публикации, а вектор при этом не трогаем."""
+    store = embeddings.VectorStore()
+    store.items = [
+        {
+            "pin": {"id": "up-1", "status": "processing"},
+            "vector": [0.1, 0.2],
+            "kind": "image",
+        }
+    ]
+    assert store.update_pin({"id": "up-1", "status": "published"}) is True
+    assert store.items[0]["pin"]["status"] == "published"
+    assert store.items[0]["vector"] == [0.1, 0.2]
+    assert store.update_pin({"id": "up-missing"}) is False
+
+
 def test_store_discards_foreign_model(tmp_path, monkeypatch):
     monkeypatch.setattr(embeddings, "STORE_PATH", tmp_path / "vectors.json")
     # иначе load() уйдёт в настоящий shared/vectors.seed.json репозитория

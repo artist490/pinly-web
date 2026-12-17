@@ -1,0 +1,11 @@
+{
+  "model": "chuykovma/russian-spam-classifier-ru-onnx",
+  "source": "https://huggingface.co/chuykovma/russian-spam-classifier-ru-onnx",
+  "license": "not specified upstream",
+  "base": "cointegrated/rubert-tiny2",
+  "max_length": 512,
+  "id2label": {
+    "0": "ham",
+    "1": "spam"
+  }
+}

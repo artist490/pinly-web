@@ -40,6 +40,8 @@ const BACKEND_PREFIXES = [
   "/api/uploads",
   "/api/users",
   "/api/notifications",
+  // привязка WB Chat-бота: код из /settings и статус чата
+  "/api/wbchat",
   // SSE-поток живых событий: обязательно через прокси, иначе EventSource
   // с 3000-го порта смотрит в Next-роут и получает 404
   "/api/live",
@@ -51,6 +53,11 @@ const BACKEND_PREFIXES = [
   "/api/reports",
   "/api/admin",
   "/api/groups",
+  // push-токены устройств нативного приложения (POST /api/devices*) и
+  // апелляции отклонённых пинов: без прокси приложение получает 404,
+  // хотя на бэкенде роуты есть.
+  "/api/devices",
+  "/api/appeals",
 ];
 
 const BACKEND_EXACT = [
@@ -62,6 +69,12 @@ const BACKEND_EXACT = [
   "/api/ev/author",
   "/api/img/download",
   "/api/feed/subscriptions",
+  // Нативное приложение ходит в те же роуты напрямую по LAN-адресу сайта:
+  // без этих точных путей его «свои пины» и счётчики пустые (404).
+  "/api/my-pins",
+  "/api/user-pins",
+  "/api/saves-count",
+  "/api/taste/pins",
 ];
 
 function toBackend(backend: string, path: string) {
@@ -173,6 +186,11 @@ const nextConfig: NextConfig = {
         toBackend(backend, "/api/pin/:pid/comments"),
         toBackend(backend, "/api/pin/:pid/reactions"),
         toBackend(backend, "/api/pin/:pid/reactions/:kind"),
+        // Деталь своего пина и «похожие пины» нужны приложению так же,
+        // как комментарии: раньше rewrite их не покрывал, и блок похожих
+        // пинов в приложении всегда был пуст (404).
+        toBackend(backend, "/api/pin/:pid/similar"),
+        toBackend(backend, "/api/pin/:pid"),
       ],
     };
   },

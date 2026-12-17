@@ -1,0 +1,13 @@
+{
+  "model": "cointegrated/rubert-tiny-toxicity",
+  "source": "https://huggingface.co/onnx-community/rubert-tiny-toxicity-ONNX",
+  "license": "MIT",
+  "max_length": 512,
+  "id2label": {
+    "0": "non-toxic",
+    "1": "insult",
+    "2": "obscenity",
+    "3": "threat",
+    "4": "dangerous"
+  }
+}

@@ -2,7 +2,7 @@
 // Для демо-масштаба (сотни–тысячи пинов) JSON + полный перебор с
 // косинусной близостью быстрее и проще любой векторной БД.
 
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Pin } from "@/lib/pin";
 import { EMBEDDING_MODEL } from "@/lib/server/providers/embeddings";
@@ -39,35 +39,61 @@ type Store = {
 };
 
 let memory: Store | null = null;
+// Отпечаток файла (mtime + размер), из которого собран memory: Python пишет
+// vectors.json при обработке нового пина и реиндексации, и Next обязан
+// увидеть изменения без перезапуска.
+let memoryStamp: string | null = null;
 
 function emptyStore(): Store {
   return { version: STORE_VERSION, model: EMBEDDING_MODEL.name, dim: EMBEDDING_MODEL.dim, items: [] };
 }
 
-async function readStore(path: string): Promise<Store | null> {
+type StoreRead = { store: Store | null; stamp: string | null; broken: boolean };
+
+async function readStore(path: string): Promise<StoreRead> {
   try {
-    const parsed = JSON.parse(await readFile(path, "utf8")) as Partial<Store>;
-    const compatible =
-      parsed.version === STORE_VERSION &&
-      parsed.model === EMBEDDING_MODEL.name &&
-      parsed.dim === EMBEDDING_MODEL.dim;
-    return compatible ? (parsed as Store) : null;
+    const [text, info] = await Promise.all([readFile(path, "utf8"), stat(path)]);
+    const stamp = `${info.mtimeMs}:${info.size}`;
+    try {
+      const parsed = JSON.parse(text) as Partial<Store>;
+      const compatible =
+        parsed.version === STORE_VERSION &&
+        parsed.model === EMBEDDING_MODEL.name &&
+        parsed.dim === EMBEDDING_MODEL.dim;
+      return { store: compatible ? (parsed as Store) : null, stamp, broken: false };
+    } catch {
+      // файл на месте, но не разобрался — вероятно, идёт запись
+      return { store: null, stamp: null, broken: true };
+    }
   } catch {
-    return null;
+    return { store: null, stamp: null, broken: false }; // файла нет
   }
 }
 
 export async function loadStore(): Promise<Store> {
-  if (memory) return memory;
   // Порядок: локальный кэш → сид из shared/. Пустой кэш (свежая база без
   // пинов) не должен прятать сид, поэтому «непустой» проверяется явно.
   const local = await readStore(STORE_PATH);
-  if (local && local.items.length > 0) {
-    memory = local;
+  if (local.store && local.store.items.length > 0) {
+    if (!memory || memoryStamp !== local.stamp) {
+      memory = local.store;
+      memoryStamp = local.stamp;
+    }
+    return memory;
+  }
+  if (local.broken && memory) {
+    // файл временно не читается — отдаём последний удачный снимок,
+    // а не пустой индекс
     return memory;
   }
   const seed = await readStore(SEED_PATH);
-  memory = seed && seed.items.length > 0 ? seed : (local ?? emptyStore());
+  if (seed.store && seed.store.items.length > 0) {
+    memory = seed.store;
+    memoryStamp = null;
+    return memory;
+  }
+  memory = local.store ?? emptyStore();
+  memoryStamp = local.store ? local.stamp : null;
   return memory;
 }
 

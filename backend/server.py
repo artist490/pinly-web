@@ -28,7 +28,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
 from .db import DATA_DIR, DB_PATH, WEB_ROOT, connection, init_db
-from . import jobs, mail, ratelimit
+from . import jobs, mail, ratelimit, wbchat, wbbot
 from .embeddings import store
 from .routers import auth, boards, chats, events, feed as feed_routes
 from .routers import (
@@ -43,6 +43,7 @@ from .routers import (
     mealdb,
     notifications,
     pins as pins_routes,
+    wbchat as wbchat_routes,
 )
 from .routers import moderation, seo, social, tags
 from .routers import admin as admin_routes
@@ -141,6 +142,15 @@ def warm_models() -> None:
             log.info("прогрев: NSFW-классификатор готов")
         except Exception:
             log.exception("прогрев NSFW не удался")
+    # Текстовая модерация (мат, спам, фишинг-ссылки): три маленькие ONNX-модели.
+    from . import local_text_moderation
+
+    if local_text_moderation.enabled():
+        try:
+            local_text_moderation.warmup()
+            log.info("прогрев: текстовая модерация готова")
+        except Exception:
+            log.exception("прогрев текстовой модерации не удался")
     # Переводчик: греем только ru-en - он нужен каждому поиску с русским
     # запросом (внешние API англоязычные). en-ru остаётся ленивым: латинские
     # запросы редки, а 50 МБ RAM пусть лежат до первого такого.
@@ -183,8 +193,21 @@ async def lifespan(_app: FastAPI):
     worker = None
     if jobs.enabled() and not jobs.inline():
         worker = asyncio.create_task(jobs.worker_loop())
+    # WB Chat-бот: long polling в фоне, без публичного вебхука. Флаг без
+    # токена — не ошибка запуска, но канал не работает: пишем в лог.
+    chat_bot = None
+    if wbchat.enabled():
+        chat_bot = asyncio.create_task(wbbot.run_loop())
+    elif os.environ.get("PINLY_WBCHAT_ENABLED") == "1":
+        log.warning("WB Chat-бот: PINLY_WBCHAT_ENABLED=1, но токен не задан — канал выключен")
     log.info("pinly backend ready (data dir %s)", DATA_DIR)
     yield
+    if chat_bot is not None:
+        chat_bot.cancel()
+        try:
+            await chat_bot
+        except asyncio.CancelledError:
+            pass
     if worker is not None:
         worker.cancel()
         # даём воркеру корректно выйти: отмена всплывает в нём как CancelledError
@@ -324,6 +347,7 @@ def create_app() -> FastAPI:
     app.include_router(chats.router)  # /api/chats*, /api/messages/*
     app.include_router(mealdb.router)  # /api/mealdb/* — прокси TheMealDB
     app.include_router(notifications.router)  # /api/notifications*
+    app.include_router(wbchat_routes.router)  # /api/wbchat* — привязка WB Chat-бота
     app.include_router(live_routes.router)  # /api/live — SSE-поток событий человека
     app.include_router(devices.router)  # /api/devices* — токены push-устройств
     app.include_router(tags.router)  # /api/tags/* — тренды и страницы тегов

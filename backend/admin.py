@@ -19,7 +19,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from . import accounts, erasure, groups, jobs, mail, pins
+from . import accounts, erasure, groups, jobs, local_text_moderation, mail, pins
 from .db import DATA_DIR, DB_PATH, WEB_ROOT, connection
 from .embeddings import embeddings_status, store as vector_store
 from .nemotron import nemotron_enabled
@@ -687,6 +687,7 @@ def system_info() -> dict:
             "textVectors": vector_store.count("text"),
         },
         "nemotron": {"enabled": nemotron_enabled()},
+        "textModeration": local_text_moderation.status(),
         "jobs": {
             "enabled": jobs.enabled(),
             "inline": jobs.inline(),

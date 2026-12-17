@@ -64,6 +64,7 @@ def init_processing_steps(conn: sqlite3.Connection, pin_id: str) -> None:
         [
             (pin_id, "prepare", "done", now, now),
             (pin_id, "moderation_local", "queued", None, None),
+            (pin_id, "moderation_text", "queued", None, None),
             (pin_id, "embeddings", "queued", None, None),
         ],
     )
@@ -488,7 +489,12 @@ def update(user_id: str, pin_id: str, body: PinUpdateBody) -> dict:
                 )
             reset_processing_steps(conn, pin_id)
         updated = row_by_id(conn, pin_id)
-        return pin_json(conn, updated)
+        card = pin_json(conn, updated)
+    if processing_enabled():
+        # пока пин перепроверяется, в векторном индексе не должно оставаться
+        # прошлой версии: обработка добавит свежие векторы и обновит снимок
+        forget_vectors([pin_id])
+    return card
 
 
 def deletable(user_id: str, pin_id: str) -> sqlite3.Row:
@@ -541,6 +547,29 @@ def forget_vectors(pin_ids: list[str]) -> None:
         vector_store.save()
     except OSError:
         pass
+
+
+def sync_vector_snapshot(pin_id: str) -> None:
+    """Догнать снимок карточки в векторном индексе после смены статуса.
+
+    Векторизация идёт до публикации (карточка в индексе рождается со статусом
+    processing), а поиск по фото отдаёт карточку прямо из индекса. После
+    вердикта обновляем снимок; неопубликованный пин из индекса убираем,
+    чтобы старый снимок не светился в выдаче. Ошибки файла не критичны."""
+    try:
+        with connection() as conn:
+            row = row_by_id(conn, pin_id)
+            if row is None:
+                vector_store.remove(pin_id)
+            elif status_of(row) == "published":
+                vector_store.update_pin(pin_json(conn, row))
+            else:
+                vector_store.remove(pin_id)
+                vector_store.save()
+                return
+            vector_store.save()
+    except OSError:
+        log.exception("vector snapshot sync failed for pin %s", pin_id)
 
 
 async def vectorize(pin: dict) -> None:

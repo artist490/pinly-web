@@ -3,15 +3,19 @@
 # Один проход process_pin вместо трёх независимых задач: шаги обработки
 # идут по порядку, каждый пишет строку в pin_processing_steps, и только
 # после цензуры пин становится публичным. Внешних вызовов в цепочке нет:
-# цензура — локальный NSFW-классификатор, векторизация — локальный ruCLIP
-# (или EMBED_API, если так настроен бэкенд эмбеддингов).
+# цензура — локальные NSFW- и текстовый классификаторы, векторизация —
+# локальный ruCLIP (или EMBED_API, если так настроен бэкенд эмбеддингов).
 #
 # Шаги:
 #   prepare          — выполнен синхронно при загрузке (normalize/постер),
 #                      строка создаётся в pins.create_* сразу в done;
-#   moderation_local — гейт: nsfw >= THRESHOLD → rejected, серая зона →
-#                      needs_review, модели нет → skipped (публикация дальше),
-#                      ошибка инференса → failed (fail-closed, retry владельца);
+#   moderation_local — гейт по картинке: nsfw >= THRESHOLD → rejected,
+#                      серая зона → needs_review, модели нет → skipped
+#                      (публикация дальше), ошибка инференса → failed
+#                      (fail-closed, retry владельца);
+#   moderation_text  — гейт по тексту пина: мат/оскорбления, спам, фишинг
+#                      в ссылках → rejected + жалоба auto_review в админку;
+#                      весов нет → skipped; ошибка → failed (fail-closed);
 #   embeddings       — не гейтит: vectors для поиска/похожих. Упал — пин
 #                      публикуется без векторов, шаг помечается failed.
 #
@@ -19,13 +23,14 @@
 # не двигает: их меняет только человек (админ/апелляция). failed чинит
 # retry-эндпоинт владельца.
 
+import asyncio
 import json
 import logging
 import os
 import time
 import uuid
 
-from . import autoreview, live, local_moderation, notifications, pins
+from . import autoreview, live, local_moderation, local_text_moderation, notifications, pins, wbchat
 from .db import connection
 
 log = logging.getLogger("pinly.processing")
@@ -33,7 +38,7 @@ log = logging.getLogger("pinly.processing")
 THRESHOLD = float(os.environ.get("LOCAL_MODERATION_THRESHOLD", "0.5"))
 REVIEW_THRESHOLD = float(os.environ.get("LOCAL_MODERATION_REVIEW_THRESHOLD", "0.35"))
 
-STEPS = ("prepare", "moderation_local", "embeddings")
+STEPS = ("prepare", "moderation_local", "moderation_text", "embeddings")
 
 
 def _ms(value: float | None) -> int | None:
@@ -49,7 +54,7 @@ def status_payload(conn, pin_id: str) -> dict | None:
     for step_row in conn.execute(
         "select * from pin_processing_steps where pin_id = ? "
         "order by case step when 'prepare' then 1 when 'moderation_local' then 2 "
-        "else 3 end",
+        "when 'moderation_text' then 3 else 4 end",
         (pin_id,),
     ).fetchall():
         detail = None
@@ -136,6 +141,47 @@ async def _moderate(conn, pin_id: str) -> tuple[str, dict]:
     return "pass", detail
 
 
+async def _moderate_text(conn, pin_id: str) -> tuple[str, dict]:
+    """Текстовый гейт: мат/оскорбления, спам и фишинг-ссылки пина."""
+    if not local_text_moderation.enabled():
+        return "pass", {"reason": "disabled"}
+    row = pins.row_by_id(conn, pin_id)
+    if row is None:
+        return "pass", {"reason": "pin gone"}
+    tags: list = []
+    try:
+        tags = json.loads(row["tags"]) if row["tags"] else []
+    except (TypeError, ValueError):
+        tags = []
+    parts = [
+        row["title"] or "",
+        row["description"] or "",
+        " ".join(str(t) for t in tags),
+        row["category"] or "",
+    ]
+    text = ". ".join(part for part in parts if part)
+    try:
+        # инференс трёх маленьких ONNX-моделей уводим с event loop.
+        # source_url сюда не передаём: хост картинки уже проверен по
+        # allowlist (images.ALLOWED_IMG_HOSTS), а не пользовательская ссылка
+        assessment = await asyncio.to_thread(local_text_moderation.assess, text, None)
+    except Exception as exc:
+        log.exception("text moderation failed for pin %s", pin_id)
+        return "failed", {"error": str(exc)[:500]}
+    if assessment.get("verdict") == "rejected":
+        return "rejected", assessment
+    return "pass", assessment
+
+
+def _step_status(verdict: str, detail: dict) -> str:
+    status = {"pass": "done", "rejected": "failed", "needs_review": "failed", "failed": "failed"}[
+        verdict
+    ]
+    if verdict == "pass" and detail.get("reason"):
+        return "skipped"
+    return status
+
+
 async def _embed(conn, pin_id: str) -> tuple[str, dict]:
     """Шаг векторизации; результат публикации не определяет."""
     if not pins.embeddings_enabled():
@@ -155,18 +201,27 @@ async def _embed(conn, pin_id: str) -> tuple[str, dict]:
         return "failed", {"error": str(exc)[:500]}
 
 
-def _report(conn, pin_id: str, detail_text: str) -> None:
+def _report(conn, pin_id: str, detail_text: str, reason: str = "offensive") -> None:
     """Жалоба системы в существующую очередь админа (auto_review=1):
     админ решает, как раньше при авто-скрытии."""
     conn.execute(
         "insert into reports (id, reporter_id, target_type, target_id, reason,"
         " status, created_at, auto_review, detail) values (?, NULL, 'pin', ?, ?,"
         " 'open', ?, 1, ?)",
-        (str(uuid.uuid4()), pin_id, "offensive", time.time(), detail_text),
+        (str(uuid.uuid4()), pin_id, reason, time.time(), detail_text),
     )
 
 
-def _finish(pin_id: str, verdict: str, detail: dict, error: str = "") -> str | None:
+def _finish(
+    pin_id: str,
+    verdict: str,
+    detail: dict,
+    error: str = "",
+    *,
+    report_reason: str = "offensive",
+    message: str = "",
+    report_text: str = "",
+) -> str | None:
     """Финальное решение одной транзакцией. Возвращает владельца для
     уведомления после коммита (live-события шлются вне транзакции)."""
     now = time.time()
@@ -177,17 +232,24 @@ def _finish(pin_id: str, verdict: str, detail: dict, error: str = "") -> str | N
         owner_id = row["user_id"]
         worst = detail.get("maxNsfw")
         if verdict == "rejected":
+            summary = message or f"Отклонено цензурой: nsfw={worst}"
             conn.execute(
                 "update pins set status = 'rejected', is_hidden = 1, processing_error = ? where id = ?",
-                (f"Отклонено цензурой: nsfw={worst}", pin_id),
+                (summary, pin_id),
             )
-            _report(conn, pin_id, f"локальная модерация: nsfw={worst}")
+            _report(conn, pin_id, report_text or f"локальная модерация: nsfw={worst}", report_reason)
         elif verdict == "needs_review":
+            summary = message or f"Сомнительное содержание, нужна проверка модератора: nsfw={worst}"
             conn.execute(
                 "update pins set status = 'needs_review', is_hidden = 1, processing_error = ? where id = ?",
-                (f"Сомнительное содержание, нужна проверка модератора: nsfw={worst}", pin_id),
+                (summary, pin_id),
             )
-            _report(conn, pin_id, f"локальная модерация (серая зона): nsfw={worst}")
+            _report(
+                conn,
+                pin_id,
+                report_text or f"локальная модерация (серая зона): nsfw={worst}",
+                report_reason,
+            )
         elif verdict == "failed":
             conn.execute(
                 "update pins set status = 'failed', processing_error = ? where id = ?",
@@ -219,15 +281,47 @@ async def run_pin_processing(pin_id: str) -> None:
         # классификацию делаем на отдельном коротком соединении: _moderate
         # только читает, запись шага после неё — уже следующей транзакцией
         with connection() as conn:
-            verdict, detail = await _moderate(conn, pin_id)
-
-        step_status = {"pass": "done", "rejected": "failed", "needs_review": "failed", "failed": "failed"}[verdict]
-        if verdict == "pass" and detail.get("reason"):
-            step_status = "skipped"
+            img_verdict, img_detail = await _moderate(conn, pin_id)
         with connection() as conn:
-            _set_step(conn, pin_id, "moderation_local", step_status, detail, finish=True)
+            _set_step(
+                conn,
+                pin_id,
+                "moderation_local",
+                _step_status(img_verdict, img_detail),
+                img_detail,
+                finish=True,
+            )
 
-        if verdict == "pass":
+        final_verdict, final_detail = img_verdict, img_detail
+        final_source = "image"
+        if img_verdict == "pass":
+            with connection() as conn:
+                _set_step(conn, pin_id, "moderation_text", "running", start=True)
+            with connection() as conn:
+                text_verdict, text_detail = await _moderate_text(conn, pin_id)
+            with connection() as conn:
+                _set_step(
+                    conn,
+                    pin_id,
+                    "moderation_text",
+                    _step_status(text_verdict, text_detail),
+                    text_detail,
+                    finish=True,
+                )
+            final_verdict, final_detail = text_verdict, text_detail
+            final_source = "text"
+        else:
+            with connection() as conn:
+                _set_step(
+                    conn,
+                    pin_id,
+                    "moderation_text",
+                    "skipped",
+                    {"reason": "moderation verdict"},
+                    finish=True,
+                )
+
+        if final_verdict == "pass":
             with connection() as conn:
                 _set_step(conn, pin_id, "embeddings", "running", start=True)
             with connection() as conn:
@@ -242,15 +336,54 @@ async def run_pin_processing(pin_id: str) -> None:
                 )
 
         error = ""
-        if verdict == "failed":
-            error = detail.get("error") or "цензура не выполнилась"
-        owner_id = _finish(pin_id, verdict, detail, error)
+        report_reason = "offensive"
+        message = ""
+        report_text = ""
+        if final_verdict == "failed":
+            if final_source == "text":
+                error = final_detail.get("error") or "текстовая модерация не выполнилась"
+            else:
+                error = final_detail.get("error") or "цензура не выполнилась"
+        elif final_verdict == "rejected":
+            if final_source == "image":
+                worst = final_detail.get("maxNsfw")
+                message = f"Отклонено цензурой: nsfw={worst}"
+                report_text = f"локальная модерация: nsfw={worst}"
+            else:
+                summary = str(final_detail.get("summary") or "нарушение правил текста")
+                message = f"Отклонено текстовой модерацией: {summary}"
+                report_text = f"текстовая модерация: {summary}"
+                report_reason = str(final_detail.get("reportReason") or "spam")
+        elif final_verdict == "needs_review":
+            worst = final_detail.get("maxNsfw")
+            message = f"Сомнительное содержание, нужна проверка модератора: nsfw={worst}"
+            report_text = f"локальная модерация (серая зона): nsfw={worst}"
+
+        owner_id = _finish(
+            pin_id,
+            final_verdict,
+            final_detail,
+            error,
+            report_reason=report_reason,
+            message=message,
+            report_text=report_text,
+        )
         if owner_id is None:
             return
-        if verdict == "pass":
+        # снимок карточки в векторном индексе (векторизация шла до публикации
+        # со статусом processing) догоняет финальный статус пина
+        pins.sync_vector_snapshot(pin_id)
+        if final_verdict == "pass":
             notifications.notify_pin_published(pin_id)
-        elif verdict == "rejected":
+        elif final_verdict == "rejected":
             notifications.notify_pin_rejected(pin_id)
+        # авто-модерация кладёт жалобу в очередь (см. _report) — владельцу
+        # полезно узнать о ней сразу, а не при следующем /admin
+        if final_verdict in ("rejected", "needs_review"):
+            wbchat.notify_admins(
+                f"Авто-модерация: пин {pin_id}\n{message or report_text or final_verdict}",
+                {"inline_keyboard": [[{"text": "Открыть жалобы", "callback_data": "adm:reports"}]]},
+            )
         live.publish(owner_id, "pins", pinId=pin_id)
     except Exception:
         # обработчик в jobs с ретраями — внешняя сетка безопасности; здесь
@@ -268,5 +401,6 @@ async def run_pin_processing(pin_id: str) -> None:
                     "where pin_id = ? and status = 'running'",
                     (time.time(), pin_id),
                 )
+            pins.sync_vector_snapshot(pin_id)
         except Exception:
             log.exception("could not mark pin %s failed", pin_id)

@@ -48,6 +48,13 @@ os.environ["PINLY_JOBS_INLINE"] = "1"
 os.environ["RUCLIP_THREADS"] = "1"
 os.environ["MODERATION_THREADS"] = "1"
 os.environ["TRANSLATE_THREADS"] = "1"
+# WB Chat-бот в тестах выключен: .env.local может содержать боевой токен, и
+# load_dotenv (setdefault) иначе подхватил бы его в тестовый прогон — тесты
+# начали бы ходить в сеть и видеть включённый канал. Тесты канала включают
+# его сами через monkeypatch.setenv.
+os.environ["PINLY_WBCHAT_ENABLED"] = "0"
+os.environ["PINLY_WBCHAT_BOT_TOKEN"] = ""
+os.environ["PINLY_WBCHAT_BOT_NAME"] = ""
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

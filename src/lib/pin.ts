@@ -24,6 +24,29 @@ export type PinProcessingDetail = {
   verdict?: string;
   maxNsfw?: number;
   scores?: { file: string; nsfw: number }[];
+  summary?: string;
+  reportReason?: string;
+  violations?: {
+    type: string;
+    score: number;
+    label?: string;
+    url?: string;
+    host?: string;
+    signals?: string[];
+  }[];
+  skipped?: string[];
+  toxicity?: Record<string, number> | null;
+  spam?: { spam: number; ham: number } | null;
+  phishing?: {
+    urls?: {
+      url: string;
+      normalized: string;
+      phishing: number;
+      suspicious?: string[];
+      trusted?: boolean;
+    }[];
+    max?: number;
+  } | null;
   [key: string]: unknown;
 };
 

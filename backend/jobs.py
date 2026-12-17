@@ -122,6 +122,32 @@ async def enqueue(kind: str, payload: dict | None = None, delay_s: float = 0.0) 
     return job_id
 
 
+def enqueue_sync(kind: str, payload: dict | None = None, delay_s: float = 0.0) -> str | None:
+    """Поставить задачу из синхронного кода, где нет работающей петли.
+
+    Sync-маршруты FastAPI выполняются в пуле потоков, и await здесь не
+    сделать. В обычном режиме строка пишется в jobs сразу (то же, что
+    делает enqueue), в тестовом inline — обработчик выполняется asyncio.run.
+    Вызывать только вне открытой транзакции: запись в jobs из другого
+    соединения ждёт коммита и упрётся в busy_timeout.
+    """
+    if not enabled():
+        return None
+    job = {"kind": kind, "payload": json.dumps(payload or {}), "attempts": 0}
+    if inline():
+        asyncio.run(_run_job(job))
+        return None
+    job_id = uuid.uuid4().hex
+    now = time.time()
+    with connection() as conn:
+        conn.execute(
+            "insert into jobs (id, kind, payload, status, run_at, created_at, updated_at) "
+            "values (?, ?, ?, 'queued', ?, ?, ?)",
+            (job_id, kind, job["payload"], now + delay_s, now, now),
+        )
+    return job_id
+
+
 async def _run_job(job: dict) -> None:
     kind = job["kind"]
     fn = _handlers.get(kind)

@@ -83,7 +83,12 @@ def test_upload_processing_until_job_then_published(client, user, no_inline, mon
         f"/api/pins/{pin['id']}/processing", cookies=user["cookies"]
     ).json()
     steps = {s["step"]: s["status"] for s in track["steps"]}
-    assert steps == {"prepare": "done", "moderation_local": "queued", "embeddings": "queued"}
+    assert steps == {
+        "prepare": "done",
+        "moderation_local": "queued",
+        "moderation_text": "queued",
+        "embeddings": "queued",
+    }
 
     assert _drain() >= 1
     row = _pin_row(pin["id"])
@@ -94,6 +99,8 @@ def test_upload_processing_until_job_then_published(client, user, no_inline, mon
     ).json()
     steps = {s["step"]: s["status"] for s in track["steps"]}
     assert steps["moderation_local"] == "skipped"
+    # текст пина «Тест» чистый — текстовая модерация прошла
+    assert steps["moderation_text"] in ("done", "skipped")
     assert client.get(f"/api/pin/{pin['id']}").status_code == 200
     assert client.get(pin["sourceUrl"]).status_code == 200
 

@@ -217,15 +217,18 @@ def test_group_hide_unhide_delete(client, user):
 def test_comment_delete_cascades(client, user, register):
     pin = upload(user, content=PNG).json()["pin"]
     other = _other(client, register)
+    # текст уникальный: «верхний» встречается в test_comments.py, а база
+    # общая на xdist-воркеры — поиск в админке ловил бы чужие строки
+    top_text = "админский верхний"
     top_id = client.post(
-        f"/api/pin/{pin['id']}/comments", json={"text": "верхний"}, cookies=other["cookies"]
+        f"/api/pin/{pin['id']}/comments", json={"text": top_text}, cookies=other["cookies"]
     ).json()["id"]
     client.post(
         f"/api/pin/{pin['id']}/comments",
         json={"text": "ответ", "parent_id": top_id}, cookies=user["cookies"],
     )
 
-    listed = client.get("/api/admin/comments", params={"q": "верхний"}, cookies=user["cookies"]).json()
+    listed = client.get("/api/admin/comments", params={"q": top_text}, cookies=user["cookies"]).json()
     assert listed["total"] == 1
     assert listed["comments"][0]["author"]["id"] == other["id"]
 
@@ -276,7 +279,7 @@ def test_system_info_has_no_secrets(client, user):
     data = client.get("/api/admin/system", cookies=user["cookies"]).json()
     assert set(data) == {
         "env", "ownerConfigured", "mail", "embeddings", "nemotron",
-        "jobs", "storage", "migrations", "rateLimitDisabled",
+        "textModeration", "jobs", "storage", "migrations", "rateLimitDisabled",
     }
     assert data["migrations"] >= 1
     assert data["storage"]["dbBytes"] > 0

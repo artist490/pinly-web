@@ -14,7 +14,7 @@ import sqlite3
 import time
 import uuid
 
-from . import live, pins, push
+from . import live, pins, push, wbchat
 from .db import connection
 from .schemas import MAX_PIN_ID_LEN
 
@@ -78,21 +78,26 @@ def _wants(conn: sqlite3.Connection, user_id: str, ntype: str) -> bool:
     return True if row is None else bool(row["enabled"])
 
 
-def _notify(conn: sqlite3.Connection, recipient_id: str, actor_id: str, ntype: str, pin_id: str | None) -> None:
+def _notify(conn: sqlite3.Connection, recipient_id: str, actor_id: str, ntype: str, pin_id: str | None) -> tuple[str, str, str, str | None] | None:
     """Положить уведомление: себе — никогда, непрочитанный дубликат того же
     события — не плодим (лайк-анлайк-лайк не спамит). Выключенный в настройках
-    тип не создаётся вовсе."""
+    тип не создаётся вовсе.
+
+    Возвращает данные для внешних каналов (push, WB Chat, SSE) — их зовёт
+    _deliver ПОСЛЕ коммита транзакции: иначе запись задачи очереди в другое
+    соединение упрётся в открытую транзакцию SQLite.
+    """
     if recipient_id == actor_id or pin_id is not None and len(pin_id) > MAX_PIN_ID_LEN:
-        return
+        return None
     if not _wants(conn, recipient_id, ntype):
-        return
+        return None
     dup = conn.execute(
         "select 1 from notifications where user_id = ? and actor_id = ? and type = ? "
         "and ifnull(pin_id, '') = ifnull(?, '') and read = 0",
         (recipient_id, actor_id, ntype, pin_id),
     ).fetchone()
     if dup is not None:
-        return
+        return None
     conn.execute(
         "insert into notifications (id, user_id, actor_id, type, pin_id, created_at) "
         "values (?, ?, ?, ?, ?, ?)",
@@ -103,9 +108,16 @@ def _notify(conn: sqlite3.Connection, recipient_id: str, actor_id: str, ntype: s
         "(select id from notifications where user_id = ? order by created_at desc limit ?)",
         (recipient_id, recipient_id, MAX_KEEP),
     )
-    # пуш на телефон — вслед за уведомлением, задачей очереди (push.py):
-    # сеть и retry не в запросе, выключенный тип сюда не доходит
+    return recipient_id, actor_id, ntype, pin_id
+
+
+def _deliver(recipient_id: str, actor_id: str, ntype: str, pin_id: str | None) -> None:
+    """Внешние каналы уведомления: пуш на телефон, WB Chat, живые вкладки.
+    Вызывается после коммита уведомления в БД."""
+    # пуш на телефон — задачей очереди (push.py): сеть и retry не в запросе
     push.notify_user(recipient_id, actor_id, ntype, pin_id)
+    # WB Chat-бот — тем же путём, если чат привязан (wbchat.py)
+    wbchat.notify_user(recipient_id, actor_id, ntype, pin_id)
     # Открытые вкладки получателя — сразу, не ждя тика опроса (см. live.py).
     # Сигнал без данных: клиент перечитает список и счётчик обычным GET,
     # поэтому формат уведомления здесь не дублируется.
@@ -118,7 +130,9 @@ def _notify_pin_owner(actor_id: str, pin_id: str, ntype: str) -> None:
         owner = pins.owner_id_of(conn, pin_id)
         if owner is None:
             return
-        _notify(conn, owner, actor_id, ntype, pin_id)
+        pending = _notify(conn, owner, actor_id, ntype, pin_id)
+    if pending is not None:
+        _deliver(*pending)
 
 
 def notify_like(actor_id: str, pin_id: str) -> None:
@@ -144,7 +158,9 @@ def notify_reply(actor_id: str, recipient_id: str, pin_id: str | None) -> None:
     if pin_id is None:
         return
     with connection() as conn:
-        _notify(conn, recipient_id, actor_id, "reply", pin_id)
+        pending = _notify(conn, recipient_id, actor_id, "reply", pin_id)
+    if pending is not None:
+        _deliver(*pending)
 
 
 def notify_comment_like(actor_id: str, comment_id: str) -> None:
@@ -155,12 +171,16 @@ def notify_comment_like(actor_id: str, comment_id: str) -> None:
         ).fetchone()
         if comment is None:
             return
-        _notify(conn, comment["user_id"], actor_id, "comment_like", comment["pin_id"])
+        pending = _notify(conn, comment["user_id"], actor_id, "comment_like", comment["pin_id"])
+    if pending is not None:
+        _deliver(*pending)
 
 
 def notify_follow(actor_id: str, recipient_id: str) -> None:
     with connection() as conn:
-        _notify(conn, recipient_id, actor_id, "follow", None)
+        pending = _notify(conn, recipient_id, actor_id, "follow", None)
+    if pending is not None:
+        _deliver(*pending)
 
 
 def notify_group_pin(actor_id: str, group_id: str, pin_id: str) -> None:
@@ -172,7 +192,9 @@ def notify_group_pin(actor_id: str, group_id: str, pin_id: str) -> None:
         ).fetchone()
         if owner is None:
             return
-        _notify(conn, owner["owner_id"], actor_id, "group_pin", pin_id)
+        pending = _notify(conn, owner["owner_id"], actor_id, "group_pin", pin_id)
+    if pending is not None:
+        _deliver(*pending)
 
 
 def _notify_system(recipient_id: str, ntype: str, pin_id: str) -> None:
@@ -195,8 +217,7 @@ def _notify_system(recipient_id: str, ntype: str, pin_id: str) -> None:
             "(select id from notifications where user_id = ? order by created_at desc limit ?)",
             (recipient_id, recipient_id, MAX_KEEP),
         )
-    push.notify_user(recipient_id, recipient_id, ntype, pin_id)
-    live.publish(recipient_id, "notifications")
+    _deliver(recipient_id, recipient_id, ntype, pin_id)
 
 
 def notify_pin_published(pin_id: str) -> None:
@@ -216,7 +237,9 @@ def notify_pin_rejected(pin_id: str) -> None:
 def notify_group_poster(owner_id: str, recipient_id: str) -> None:
     """Владелец выдал право публикации; pin_id нет — событие про группу."""
     with connection() as conn:
-        _notify(conn, recipient_id, owner_id, "group_poster", None)
+        pending = _notify(conn, recipient_id, owner_id, "group_poster", None)
+    if pending is not None:
+        _deliver(*pending)
 
 
 def notification_json(conn: sqlite3.Connection, r: sqlite3.Row) -> dict:

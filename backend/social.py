@@ -4,14 +4,17 @@
 # Секретные доски (boards.is_secret) не видны никому, кроме владельца: для
 # чужих их не существует, а не «доступ запрещён».
 
+import logging
 import sqlite3
 import time
 import uuid
 
 from fastapi import HTTPException
 
-from . import boards, pins
+from . import boards, local_text_moderation, pins
 from .db import connection
+
+log = logging.getLogger("pinly.social")
 
 MAX_COMMENT_LEN = 1000
 COMMENTS_PAGE = 200
@@ -215,6 +218,18 @@ def add_comment(me_id: str, pin_id: str, raw_text: str, parent_id: str | None = 
     text = raw_text.strip()[:MAX_COMMENT_LEN]
     if not text:
         raise HTTPException(400, "empty comment")
+    # Локальная текстовая модерация комментария: мат/оскорбления, спам и
+    # фишинг-ссылки. Сбой модели не ломает общение (fail-open): остаётся
+    # постмодерация по жалобам.
+    try:
+        assessment = local_text_moderation.assess(text)
+    except Exception:
+        log.exception("text moderation failed for comment")
+        assessment = None
+    if assessment and assessment.get("verdict") == "rejected":
+        raise HTTPException(
+            400, local_text_moderation.rejection_message(assessment, "Комментарий")
+        )
     comment_id = str(uuid.uuid4())
     with connection() as conn:
         if parent_id:

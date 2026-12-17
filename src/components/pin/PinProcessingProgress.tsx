@@ -19,6 +19,7 @@ import { PinImage } from "@/components/feed/PinCard";
 const STEP_LABELS: Record<string, string> = {
   prepare: "Подготовка изображения",
   moderation_local: "Цензура · локальная NSFW-модель",
+  moderation_text: "Текст · мат, спам и фишинг",
   embeddings: "Векторы для поиска и похожих пинов",
 };
 
@@ -65,6 +66,25 @@ function stepHint(step: string, status: string, detail: PinProcessingPayload["st
     if (detail.verdict === "rejected") return `Вероятность NSFW — ${pct}%`;
     if (detail.verdict === "needs_review") return `Сомнительно (NSFW ${pct}%) — решает модератор`;
     return `NSFW: ${pct}%`;
+  }
+  if (step === "moderation_text") {
+    if (detail.reason === "disabled") return "Модель выключена — шаг пропущен";
+    if (typeof detail.summary === "string" && detail.summary) return detail.summary;
+    const violations = detail.violations;
+    if (Array.isArray(violations) && violations.length > 0) {
+      const names = violations
+        .map((v) => {
+          if (!v || typeof v !== "object") return null;
+          const type = String((v as { type?: unknown }).type ?? "");
+          if (type === "toxicity") return "мат/оскорбления";
+          if (type === "spam") return "спам";
+          if (type === "phishing") return "фишинговая ссылка";
+          return type || null;
+        })
+        .filter((v): v is string => Boolean(v));
+      if (names.length > 0) return `Нарушение: ${names.join(", ")}`;
+    }
+    return status === "skipped" ? "Пропущено" : status === "done" ? "Проверка пройдена" : null;
   }
   if (detail.reason === "disabled") return "Модель выключена — шаг пропущен";
   if (detail.reason === "no_classifiable_image") return "Нет картинки для проверки — шаг пропущен";
@@ -205,7 +225,7 @@ export function PinProcessingProgress({ pin }: { pin: Pin }) {
         <div className="flex flex-col px-4 pt-3 sm:px-0 sm:py-2" aria-live="polite">
           <h1 className="text-2xl font-extrabold leading-snug sm:text-3xl">
             {status === "rejected"
-              ? "Пин отклонён цензурой"
+              ? "Пин отклонён модерацией"
               : status === "needs_review"
                 ? "Пин на проверке у модератора"
                 : status === "failed"
@@ -221,7 +241,7 @@ export function PinProcessingProgress({ pin }: { pin: Pin }) {
             {status === "needs_review" &&
               " — локальная модель не уверена в изображении, решение примет модератор. Пин пока нигде не публикуется."}
             {status === "rejected" &&
-              " — локальная NSFW-модель не пропустила изображение. Если это ошибка, отправьте апелляцию."}
+              " — автоматическая модерация не пропустила изображение или текст. Если это ошибка, отправьте апелляцию."}
             {status === "failed" &&
               " — обработка остановилась на ошибке. Пин не опубликован; можно запустить обработку заново."}
             {status === "published" && " — открываем страницу пина."}

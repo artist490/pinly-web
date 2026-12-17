@@ -1,0 +1,10 @@
+{
+  "model": "CrabInHoney/urlbert-tiny-v6 + ealvaradob_phishing_dataset head",
+  "source": "https://huggingface.co/CrabInHoney/urlbert-tiny-v6",
+  "license": "Apache-2.0",
+  "max_length": 256,
+  "id2label": {
+    "0": "legitimate",
+    "1": "phishing"
+  }
+}

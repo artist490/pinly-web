@@ -107,7 +107,10 @@ def main(argv: list[str] | None = None) -> int:
 
     store = embeddings.store
     if args.reset:
+        # --reset — полная пересборка с нуля: средние считаем заново по
+        # сырым векторам (центрированные восстановить до сырых нельзя)
         store.items = []
+        store.means = {}
     else:
         store.load()
     print(

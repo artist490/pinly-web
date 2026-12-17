@@ -15,6 +15,7 @@ import {
   type Comment,
 } from "@/lib/api/social";
 import { useUser } from "@/lib/state/session";
+import { ApiError } from "@/lib/api/http";
 import { countLabel } from "@/lib/plural";
 import { timeAgo } from "@/lib/time";
 import { Avatar } from "@/components/ui/Avatar";
@@ -234,8 +235,14 @@ export function Comments({
       setText("");
       setReplyTo(null);
       await reload();
-    } catch {
-      setError("Не удалось отправить комментарий.");
+    } catch (err) {
+      // Отказ модерации приходит осмысленным текстом (мат/спам/фишинг) —
+      // показываем его, а не общую фразу «не удалось отправить».
+      setError(
+        err instanceof ApiError && err.serverMessage
+          ? err.serverMessage
+          : "Не удалось отправить комментарий.",
+      );
     } finally {
       setBusy(false);
     }

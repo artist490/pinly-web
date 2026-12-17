@@ -61,6 +61,15 @@ _TASKS = (
         ),
         "ссылки восстановления: истёкшие, использованные и старше месяца",
     ),
+    (
+        "wbchat_link_codes",
+        "(used_at is not null and used_at < ?) or (expires_at < ?)",
+        lambda: (
+            time.time() - CODE_CONSUMED_DAYS * 86400,
+            time.time() - CODE_ANY_DAYS * 86400,
+        ),
+        "коды привязки WB Chat: использованные и истёкшие",
+    ),
 )
 
 

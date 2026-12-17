@@ -37,6 +37,10 @@ export const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 // 0.02, то есть картинки-родственники сидят примерно в 0.15–0.35.
 // Переопределяется SEARCH_IMAGE_MIN_SCORE — порог уточняется по живой ленте.
 const MIN_SCORE = Number(process.env.SEARCH_IMAGE_MIN_SCORE ?? 0.15);
+// Без центрирования (в индексе меньше двух картинок — среднее не посчитать)
+// шкала сырая: у ruCLIP несвязанные фото дают ~0.4, а копии одного фото
+// (ресайз/пережатие) — 0.94+. Порог 0.15 здесь пропускал бы всё подряд.
+const MIN_SCORE_RAW = Number(process.env.SEARCH_IMAGE_MIN_SCORE_RAW ?? 0.8);
 // У текстовых эмбеддингов шлюза шкала была заметно ниже.
 const MIN_SCORE_REMOTE = 0.2;
 
@@ -89,10 +93,19 @@ export async function searchByPhoto(bytes: Uint8Array, limit = 24): Promise<Phot
 
   // queryKind=image: запрос центрируется средним картинных векторов индекса.
   const hits = await searchVectors(vector, limit, undefined, "image");
-  const minScore = local ? MIN_SCORE : MIN_SCORE_REMOTE;
+  const minScore = local
+    ? store.means?.image
+      ? MIN_SCORE
+      : MIN_SCORE_RAW
+    : MIN_SCORE_REMOTE;
   return {
     status: "ok",
-    pins: hits.filter((h) => h.score >= minScore).map((h) => h.pin),
+    pins: hits
+      .filter((h) => h.score >= minScore)
+      // снимок карточки в индексе мог устареть (статус processing/rejected):
+      // в выдаче — только опубликованные
+      .filter((h) => !h.pin.status || h.pin.status === "published")
+      .map((h) => h.pin),
     // Пинов, а не векторов: один пин лежит в индексе и текстом, и описанием
     // его картинки.
     indexed: new Set(store.items.map((it) => it.pin.id)).size,

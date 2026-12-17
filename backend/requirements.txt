@@ -22,6 +22,10 @@ sentry-sdk==3.1.0
 # (python -m backend.local_embed.export_onnx), см. docs/ruclip-plan.md.
 numpy==2.4.4
 onnxruntime==1.32.0
+# Быстрые токенизаторы (WordPiece/BPE) для локальной текстовой модерации
+# (backend/local_text_moderation): читаем tokenizer.json напрямую, без
+# transformers и torch в рантайме.
+tokenizers==0.22.2
 # Переводчик запросов ru<->en (backend/translate): OPUS-MT-tiny, int8-ONNX.
 # sentencepiece — токенизатор Marian (source.spm/target.spm), tokenizers
 # здесь не нужен: у Marian нет fast-токенизатора, читаем spm напрямую.

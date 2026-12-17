@@ -19,6 +19,7 @@ import httpx
 
 from . import jobs
 from .db import connection
+from .notification_text import message_text
 from .sslctx import shared_ssl_context
 
 log = logging.getLogger("pinly.push")
@@ -77,31 +78,7 @@ def tokens_of(user_id: str) -> list[str]:
 
 
 async def _message(conn, user_id: str, actor_id: str, ntype: str, pin_id: str | None) -> dict | None:
-    actor = conn.execute(
-        "select display_name from users where id = ?", (actor_id,)
-    ).fetchone()
-    name = (actor["display_name"] if actor else "") or "Кто-то"
-    pin_title = ""
-    if pin_id:
-        row = conn.execute("select title from pins where id = ?", (pin_id,)).fetchone()
-        if row:
-            pin_title = row["title"] or ""
-    quotes = f" «{pin_title[:40]}»" if pin_title else ""
-
-    texts = {
-        "pin_published": f"Ваш пин опубликован{quotes}",
-        "pin_rejected": f"Пин отклонён модерацией{quotes}",
-        "like": f"{name} нравится ваш пин{quotes}",
-        "save": f"{name} сохранил ваш пин{quotes}",
-        "comment": f"{name} прокомментировал ваш пин{quotes}",
-        "reply": f"{name} ответил на ваш комментарий",
-        "follow": f"{name} подписался на вас",
-        "comment_like": f"{name} нравится ваш комментарий",
-        "group_pin": f"{name} добавил пин в вашу группу",
-        "group_poster": f"{name} разрешил вам публиковать в группу",
-        "message": f"Новое сообщение от {name}",
-    }
-    body = texts.get(ntype)
+    body = message_text(conn, actor_id, ntype, pin_id)
     if not body:
         return None
     return {

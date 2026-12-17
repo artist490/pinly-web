@@ -133,6 +133,10 @@ def build_export(user: sqlite3.Row) -> dict:
             ).fetchall()
         ]
 
+        wbchat_link = conn.execute(
+            "select chat_id, created_at from wbchat_links where user_id = ?", (uid,)
+        ).fetchone()
+
     return {
         "exportVersion": EXPORT_VERSION,
         "generatedAt": int(time.time() * 1000),
@@ -145,4 +149,15 @@ def build_export(user: sqlite3.Row) -> dict:
         "following": following,
         "followers": followers,
         "groups": groups,
+        # привязка мессенджера — персональные данные: человек вправе видеть,
+        # к какому чату привязан аккаунт
+        "wbchat": (
+            {
+                "linked": True,
+                "chatId": int(wbchat_link["chat_id"]),
+                "linkedAt": int((wbchat_link["created_at"] or 0) * 1000),
+            }
+            if wbchat_link is not None
+            else {"linked": False}
+        ),
     }

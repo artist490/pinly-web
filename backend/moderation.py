@@ -16,7 +16,7 @@ import uuid
 
 from fastapi import HTTPException
 
-from . import pins
+from . import pins, wbchat
 from .db import connection
 
 TARGET_TYPES = ("pin", "board", "user", "group")
@@ -74,6 +74,11 @@ def create_report(me_id: str, target_type: str, target_id: str, reason: str) -> 
                         (str(uuid.uuid4()), target_id, time.time(),
                          f"скрыт автоматически: {HIDE_THRESHOLD} жалоб от разных пользователей"),
                     )
+    # после коммита: бот не должен писать в очередь, пока транзакция открыта
+    wbchat.notify_admins(
+        f"Новая жалоба: {target_type} {target_id}\nПричина: {reason}",
+        {"inline_keyboard": [[{"text": "Открыть жалобы", "callback_data": "adm:reports"}]]},
+    )
     return report_id
 
 
@@ -239,7 +244,11 @@ def file_appeal(me_id: str, pin_id: str, text: str) -> dict:
             "insert into appeals (id, pin_id, user_id, text, created_at) values (?, ?, ?, ?, ?)",
             (appeal_id, pin_id, me_id, text, time.time()),
         )
-        return {"id": appeal_id, "pinId": pin_id, "status": "open"}
+    wbchat.notify_admins(
+        f"Новая апелляция: пин {pin_id}",
+        {"inline_keyboard": [[{"text": "Открыть апелляции", "callback_data": "adm:appeals"}]]},
+    )
+    return {"id": appeal_id, "pinId": pin_id, "status": "open"}
 
 
 def open_appeals(limit: int = 100) -> list[dict]:

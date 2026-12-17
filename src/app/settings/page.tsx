@@ -22,6 +22,7 @@ import { PasswordForm } from "@/components/profile/PasswordForm";
 import { DeleteAccountDialog } from "@/components/profile/DeleteAccountDialog";
 import { Section } from "@/components/settings/Section";
 import { SnowSettings } from "@/components/settings/SnowSettings";
+import { WbChatSettings } from "@/components/settings/WbChatSettings";
 import { SignInGate } from "@/components/ui/SignInGate";
 
 // Подписи для типов уведомлений. Порядок — от частых к редким; сервер
@@ -220,6 +221,13 @@ export default function SettingsPage() {
           description="Выключенный тип не создаётся вовсе: колокольчик не покажет его и письмо не уйдёт."
         >
           <NotificationSettings />
+        </Section>
+
+        <Section
+          title="WB Chat"
+          description="Уведомления в мессенджере WB Chat: привязка по одноразовому коду."
+        >
+          <WbChatSettings />
         </Section>
 
         <Section

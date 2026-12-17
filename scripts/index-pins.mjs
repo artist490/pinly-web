@@ -32,25 +32,38 @@ import { collectFeedPins, pinDataUrl, pinText } from "./pins-source.mjs";
 const STORE_VERSION = 4;
 const BATCH = 32;
 
-/** Центрирование индекса: вычесть средний вектор по виду, отнормировать. */
+/** Вычесть средний вектор и отнормировать. */
+function centerVector(vector, mean) {
+  const shifted = vector.map((v, i) => v - mean[i]);
+  const norm = Math.sqrt(shifted.reduce((s, v) => s + v * v, 0));
+  return norm ? shifted.map((v) => v / norm) : shifted;
+}
+
+/** Новый вектор в уже центрированном индексе центрируем тем же средним:
+ *  сырой вектор иначе живёт в другом пространстве, чем запрос. */
+function centeredFor(store, kind, vector) {
+  const mean = store.means?.[kind];
+  return mean?.length === vector.length ? centerVector(vector, mean) : vector;
+}
+
+/** Центрирование индекса: вычесть средний вектор по виду, отнормировать.
+ *  Виды, у которых среднее уже посчитано, пропускаем: их векторы (старые и
+ *  новые, центрированные в centeredFor) уже в нужном пространстве, а
+ *  повторное вычитание испортило бы индекс. */
 function addCentering(store) {
-  const means = {};
+  store.means = store.means ?? {};
   for (const kind of ["text", "image"]) {
+    if (store.means[kind]?.length) continue;
     const rows = store.items.filter((it) => it.kind === kind && it.vector?.length);
     // меньше двух векторов — среднее вырождено (сам вектор), не центрируем
     if (rows.length < 2) continue;
     const dim = rows[0].vector.length;
     const mean = new Array(dim).fill(0);
     for (const it of rows) for (let i = 0; i < dim; i++) mean[i] += it.vector[i] / rows.length;
-    means[kind] = mean;
-    for (const it of rows) {
-      const shifted = it.vector.map((v, i) => v - mean[i]);
-      const norm = Math.sqrt(shifted.reduce((s, v) => s + v * v, 0));
-      it.vector = norm ? shifted.map((v) => v / norm) : shifted;
-    }
+    store.means[kind] = mean;
+    for (const it of rows) it.vector = centerVector(it.vector, mean);
   }
-  store.means = means;
-  return means;
+  return store.means;
 }
 
 const IMAGE_MODE = process.argv.includes("--images");
@@ -103,7 +116,13 @@ async function indexText(client, pins, store) {
   for (let i = 0; i < todo.length; i += BATCH) {
     const batch = todo.slice(i, i + BATCH);
     const vectors = await client.texts(batch.map(pinText));
-    batch.forEach((pin, j) => byKey.set(key("text", pin.id), { pin, vector: vectors[j], kind: "text" }));
+    batch.forEach((pin, j) =>
+      byKey.set(key("text", pin.id), {
+        pin,
+        vector: centeredFor(store, "text", vectors[j]),
+        kind: "text",
+      }),
+    );
     store.items = [...byKey.values()];
     // персист после каждого батча — прерывание не теряет прогресс
     await persist(store);
@@ -121,7 +140,8 @@ async function indexImages(client, pins, store) {
   let failed = 0;
   for (const pin of todo) {
     try {
-      const vector = await client.image(await pinDataUrl(siteBase(), pin));
+      const raw = await client.image(await pinDataUrl(siteBase(), pin));
+      const vector = centeredFor(store, "image", raw);
       byKey.set(key("image", pin.id), { pin, vector, kind: "image" });
       store.items = [...byKey.values()];
       await persist(store);

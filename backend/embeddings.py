@@ -183,29 +183,54 @@ class VectorStore:
 
     def save(self) -> None:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        STORE_PATH.write_text(
-            json.dumps(
-                {
-                    "version": STORE_VERSION,
-                    "model": embed_model(),
-                    "dim": embed_dimensions(),
-                    "means": self.means,
-                    "items": self.items,
-                },
-                # компактно и с 4 знаками на компоненту вектора: файл втрое
-                # меньше, а косинус меняется в 6-м знаке - ниже шума int8
-                separators=(",", ":"),
-                default=_compact_item,
-            ),
-            encoding="utf-8",
+        payload = json.dumps(
+            {
+                "version": STORE_VERSION,
+                "model": embed_model(),
+                "dim": embed_dimensions(),
+                "means": self.means,
+                "items": self.items,
+            },
+            # компактно и с 4 знаками на компоненту вектора: файл втрое
+            # меньше, а косинус меняется в 6-м знаке - ниже шума int8
+            separators=(",", ":"),
+            default=_compact_item,
         )
+        # Атомарная замена: Node читает этот же файл и не должен увидеть
+        # полузаписанный JSON, пока идёт сохранение после нового пина.
+        tmp = STORE_PATH.with_name(f"{STORE_PATH.name}.{os.getpid()}.tmp")
+        try:
+            tmp.write_text(payload, encoding="utf-8")
+            os.replace(tmp, STORE_PATH)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def upsert(self, pin: dict, vector: list[float], kind: str = "text") -> None:
+        # Индекс уже центрирован (среднее вида известно) — новый вектор
+        # обязан жить в том же пространстве, поэтому центрируем его тем же
+        # средним. Без этого дописанный при обработке пина сырой вектор
+        # сравнивался бы с центрированным запросом по чужой шкале.
+        mean = self.means.get(kind)
+        if mean:
+            vector = center_vector(vector, mean)
         self.items = [
             it for it in self.items
             if not (it["pin"].get("id") == pin.get("id") and it.get("kind", "text") == kind)
         ]
         self.items.append({"pin": pin, "vector": vector, "kind": kind})
+
+    def update_pin(self, pin: dict) -> bool:
+        """Обновить снимок карточки пина в индексе, не трогая векторы.
+
+        Векторизация идёт до публикации (статус processing), а поиск по фото
+        отдаёт карточку прямо из индекса — после вердикта снимок обязан
+        догнать живой статус. False, если пина в индексе нет."""
+        changed = False
+        for it in self.items:
+            if it["pin"].get("id") == pin.get("id"):
+                it["pin"] = pin
+                changed = True
+        return changed
 
     def remove(self, pin_id: str) -> None:
         self.items = [it for it in self.items if it["pin"].get("id") != pin_id]
@@ -304,6 +329,12 @@ def add_centering(store: "VectorStore") -> None:
     средним (по виду запроса).
     """
     for kind in ("text", "image"):
+        # Среднее вида уже посчитано — значит, векторы этого вида
+        # центрированы (новые центрирует upsert). Повторный вызов, например
+        # инкрементальный индекс без --reset, вычел бы среднее второй раз и
+        # испортил пространство: сырые векторы уже не восстановить.
+        if store.means.get(kind):
+            continue
         rows = [it for it in store.items if it.get("kind", "text") == kind and it.get("vector")]
         # Меньше двух векторов — центрировать нечего: среднее из одного элемента
         # равно самому элементу, и после вычитания остаётся ноль.
