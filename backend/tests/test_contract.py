@@ -181,6 +181,8 @@ ROUTES = (
     ("POST", "/api/auth/qr/start"),
     ("POST", "/api/auth/qr/{token}/approve"),
     ("POST", "/api/auth/qr/{token}/claim"),
+    ("POST", "/api/auth/wbchat/start"),
+    ("POST", "/api/auth/wbchat/claim"),
     ("GET", "/api/auth/qr/{token}/context"),
     ("POST", "/api/boards"),
     ("POST", "/api/admin/reports/{report_id}/resolve"),

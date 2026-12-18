@@ -5,9 +5,9 @@ import { SESSION_COOKIE } from "@/lib/server/backend";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { getPinById, getRelated } from "@/lib/server/feed";
-import { pinImageSize, pinImageUrl } from "@/lib/pin";
+import { pinImageSize, pinOgImageUrl } from "@/lib/pin";
 import { SITE_URL, absoluteUrl } from "@/lib/site";
-import { jsonLdText, pageMetadata } from "@/lib/server/seo";
+import { DEFAULT_OG_IMAGE, jsonLdText, pageMetadata } from "@/lib/server/seo";
 import { PinDetail } from "@/components/pin/PinDetail";
 
 type Props = { params: Promise<{ id: string }> };
@@ -36,7 +36,7 @@ async function PinContent({ params }: Props) {
     name: pin.title,
     ...(pin.description ? { description: pin.description } : {}),
     url: `${SITE_URL}/pin/${pin.id}`,
-    image: absoluteUrl(pinImageUrl(pin)),
+    image: absoluteUrl(pinOgImageUrl(pin) ?? DEFAULT_OG_IMAGE),
     artworkSurface: `${w}x${h}`,
     creator: { "@type": "Person", name: pin.author },
     ...(pin.license ? { license: pin.license.toUpperCase() } : {}),
@@ -68,7 +68,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: pin.title,
     description: pin.description || `Пин от ${pin.author} · ${pin.category}`,
     path: `/pin/${pin.id}`,
-    imageUrl: pinImageUrl(pin),
+    imageUrl: pinOgImageUrl(pin),
     type: "article",
   });
 }

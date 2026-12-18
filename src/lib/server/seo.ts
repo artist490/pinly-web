@@ -6,6 +6,10 @@
 import type { Metadata } from "next";
 import { SITE_URL, absoluteUrl } from "@/lib/site";
 
+// Локальный шаблон превью: используется, когда у страницы нет своей обложки.
+// Не внешний сервис — файл лежит в public/brand и отдаётся с нашего домена.
+export const DEFAULT_OG_IMAGE = "/brand/og-square.png";
+
 export type PageMeta = {
   title: string;
   description?: string;
@@ -36,7 +40,7 @@ export function pageMetadata({
       title,
       ...(description ? { description } : null),
       url: `${SITE_URL}${path}`,
-      images: imageUrl ? [{ url: absoluteUrl(imageUrl), alt: title }] : undefined,
+      images: [{ url: absoluteUrl(imageUrl || DEFAULT_OG_IMAGE), alt: title }],
     },
   };
 }

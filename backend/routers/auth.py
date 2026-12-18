@@ -66,7 +66,13 @@ def auth_register(
     )
     if verify:
         _send_code(background, row["email"], verification.issue(row))
-        return {"verificationRequired": True, "email": row["email"]}
+        # Клиент выбирает шаг подтверждения: при включённом WB-боте — через
+        # чат, иначе по умолчанию код из письма, а не тупик с 503.
+        return {
+            "verificationRequired": True,
+            "email": row["email"],
+            "wbchatEnabled": wbchat.enabled(),
+        }
     # Подтверждение отключено (PINLY_EMAIL_VERIFICATION=0 или не задан ключ
     # Brevo): адрес считается подтверждённым сразу, сессию выдаём здесь же —
     # вводить код нечего.

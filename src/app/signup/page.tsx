@@ -31,10 +31,10 @@ export default function SignupPage() {
   const [consent, setConsent] = useState(false);
   // адрес, на который ушёл код: пока он задан, показываем второй шаг
   const [pendingEmail, setPendingEmail] = useState<string | null>(null);
-  // второй шаг: подтверждение кодом из письма ИЛИ активация через WB Chat-бота
-  // (при включённом боте регистрация должна привязать чат — поэтому по
-  // умолчанию идём через WB Chat, код из письма остаётся запасным путём)
-  const [wbChatMode, setWbChatMode] = useState(true);
+  // второй шаг: подтверждение кодом из письма ИЛИ активация через WB Chat-бота.
+  // Режим выбираем по ответу сервера: если бот включён — через чат как основной
+  // путь, если выключен — сразу код из письма (иначе кнопка ведёт в 503).
+  const [wbChatMode, setWbChatMode] = useState(false);
   const { busy, error, start, finish, fail, stop } = useAuthFlow();
 
   // Событие было объявлено с самого начала и ниоткуда не вызывалось: без него
@@ -68,6 +68,7 @@ export default function SignupPage() {
         return;
       }
       stop();
+      setWbChatMode(Boolean(result.wbchatEnabled));
       setPendingEmail(result.email);
     } catch (err) {
       fail(

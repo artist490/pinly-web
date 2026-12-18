@@ -11,6 +11,7 @@
 import itertools
 import os
 import tempfile
+import uuid
 
 # Каталог данных подменяется ДО импорта приложения: пути вычисляются
 # в момент импорта backend.accounts.
@@ -109,7 +110,8 @@ def register(client):
     """Фабрика аккаунтов: каждый вызов — новый пользователь и свой cookie-джар."""
 
     def make(**fields):
-        email = f"user{next(_counter)}@example.test"
+        # суффикс на вызов: счётчик свой у каждого xdist-воркера, а база общая
+        email = f"user{next(_counter)}-{uuid.uuid4().hex[:8]}@example.test"
         body = {"email": email, "password": "secret12345", "consent": True}
         body.update(fields)
         response = client.post("/api/auth/register", json=body)

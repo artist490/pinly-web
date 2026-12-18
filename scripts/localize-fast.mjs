@@ -57,7 +57,6 @@ const saveManifest = async (m) => {
 };
 
 async function main() {
-  const fs = await import("node:fs/promises");
   const m = await loadManifest();
 
   let onDiskValid = 0, copied = 0, already = 0, invalid = 0, cacheValid = 0;

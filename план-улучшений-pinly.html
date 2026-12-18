@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pinly — рабочий план улучшений после f117192</title>
+<style>
+  :root{
+    --bg:#F7F9FC;
+    --ink:#0F2B46;
+    --muted:#5B7186;
+    --accent:#1F6FEB;
+    --line:#D8E1EA;
+    --alarm:#B3261E;
+    --panel:#FFFFFF;
+    --soft:#EEF3F9;
+    --font:-apple-system,"Segoe UI","Noto Sans","DejaVu Sans",Arial,sans-serif;
+    --mono:"SF Mono",Consolas,"DejaVu Sans Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  html{background:var(--bg)}
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--ink);
+    font-family:var(--font);
+    font-size:16px;
+    line-height:1.55;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1060px;margin:0 auto;padding:32px 24px 56px}
+  .fade{animation:rise .35s ease-out both}
+  @keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion: reduce){.fade{animation:none}}
+
+  header.doc-head{
+    border-top:4px solid var(--accent);
+    padding-top:18px;
+    margin-bottom:28px;
+  }
+  .eyebrow{
+    font-family:var(--mono);
+    font-size:12px;
+    letter-spacing:.09em;
+    text-transform:uppercase;
+    color:var(--accent);
+    margin:0 0 8px;
+  }
+  h1{
+    font-size:34px;
+    line-height:1.15;
+    letter-spacing:-0.02em;
+    margin:0 0 10px;
+    font-weight:700;
+  }
+  .purpose{
+    font-size:17px;
+    max-width:820px;
+    margin:0 0 8px;
+  }
+  .meta{
+    color:var(--muted);
+    font-size:14px;
+    font-family:var(--mono);
+    margin:0 0 20px;
+  }
+  .meta code{font-family:var(--mono);color:var(--ink)}
+
+  .metrics{
+    display:grid;
+    grid-template-columns:repeat(5,minmax(0,1fr));
+    gap:10px;
+    margin:18px 0 0;
+  }
+  .metric{
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:12px;
+    padding:12px 12px 11px;
+    min-height:92px;
+  }
+  .metric-num{
+    font-family:var(--mono);
+    font-weight:700;
+    font-size:21px;
+    color:var(--accent);
+    line-height:1.2;
+    white-space:nowrap;
+  }
+  .metric-label{
+    color:var(--muted);
+    font-size:12.5px;
+    line-height:1.35;
+    margin-top:6px;
+  }
+
+  .blank{
+    display:inline-block;
+    min-width:72px;
+    border-bottom:1px dashed var(--muted);
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:.92em;
+    text-align:center;
+    padding:0 4px;
+    line-height:1.3;
+  }
+
+  section{
+    margin:30px 0;
+    break-inside:avoid;
+  }
+  h2{
+    font-size:13px;
+    font-family:var(--mono);
+    letter-spacing:.1em;
+    text-transform:uppercase;
+    color:var(--accent);
+    margin:0 0 12px;
+    font-weight:700;
+  }
+  h3{font-size:18px;line-height:1.3;margin:0 0 4px}
+  p{margin:0 0 10px}
+
+  /* Карта зависимостей */
+  .map-note{color:var(--muted);font-size:14px;margin:0 0 12px;max-width:860px}
+  .map{
+    display:grid;
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    gap:12px;
+    align-items:start;
+  }
+  .track{
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:12px;
+    padding:12px;
+  }
+  .track h3{
+    font-size:15px;
+    letter-spacing:-0.01em;
+    margin:0 0 4px;
+  }
+  .track-kicker{
+    font-family:var(--mono);
+    font-size:11px;
+    letter-spacing:.08em;
+    text-transform:uppercase;
+    color:var(--muted);
+    margin:0 0 8px;
+  }
+  .node{
+    background:var(--bg);
+    border:1px solid var(--line);
+    border-left:4px solid var(--accent);
+    border-radius:8px;
+    padding:9px 10px;
+    margin:8px 0;
+    font-size:14px;
+    line-height:1.4;
+  }
+  .node b{display:block;font-size:14.5px;margin-bottom:2px}
+  .node small{display:block;color:var(--muted);font-size:12px;font-family:var(--mono);margin-top:3px}
+  .node.blocking{border-left-color:var(--alarm)}
+  .node.gate{background:var(--soft)}
+  .arrow{
+    text-align:center;
+    color:var(--muted);
+    font-family:var(--mono);
+    font-size:13px;
+    line-height:1;
+    margin:-2px 0;
+  }
+  .gate-bar{
+    margin-top:12px;
+    border:1px dashed var(--accent);
+    border-radius:10px;
+    padding:10px 12px;
+    font-size:14px;
+    background:var(--soft);
+  }
+  .gate-bar b{color:var(--accent)}
+
+  /* Фазы и чек-листы */
+  .phase{
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:12px;
+    padding:18px 18px 10px;
+    margin:14px 0;
+    break-inside:avoid;
+  }
+  .phase-head{
+    display:flex;
+    gap:12px;
+    align-items:baseline;
+    flex-wrap:wrap;
+    margin-bottom:8px;
+  }
+  .phase-num{
+    font-family:var(--mono);
+    font-size:13px;
+    font-weight:700;
+    color:var(--accent);
+    letter-spacing:.06em;
+  }
+  .phase-meta{
+    font-family:var(--mono);
+    font-size:12px;
+    color:var(--muted);
+    margin-left:auto;
+    white-space:nowrap;
+  }
+  .phase-intro{color:var(--muted);font-size:14px;margin:0 0 10px;max-width:900px}
+
+  .check{
+    display:flex;
+    gap:11px;
+    padding:10px 0;
+    border-top:1px solid var(--line);
+  }
+  .check input[type="checkbox"]{
+    width:18px;
+    height:18px;
+    margin:3px 0 0;
+    accent-color:var(--accent);
+    flex:0 0 auto;
+    cursor:pointer;
+  }
+  .check-body{min-width:0;flex:1}
+  .check-text{
+    display:inline;
+    font-size:15.5px;
+    line-height:1.45;
+    cursor:pointer;
+  }
+  .why{
+    color:var(--muted);
+    font-size:13.5px;
+    line-height:1.45;
+    margin:4px 0 0;
+  }
+  .why code,.check-text code,.cell code,.foot code{
+    font-family:var(--mono);
+    font-size:.92em;
+    color:var(--ink);
+    background:var(--soft);
+    border-radius:4px;
+    padding:1px 4px;
+    white-space:normal;
+    overflow-wrap:anywhere;
+  }
+  .blocking{
+    border-left:3px solid var(--alarm);
+    padding-left:10px;
+    margin-left:-2px;
+    background:rgba(179,38,30,.035);
+  }
+  .tag-alarm{
+    display:inline-block;
+    font-family:var(--mono);
+    font-size:10.5px;
+    letter-spacing:.06em;
+    text-transform:uppercase;
+    color:var(--alarm);
+    border:1px solid var(--alarm);
+    border-radius:999px;
+    padding:1px 7px;
+    vertical-align:2px;
+    margin-left:4px;
+    white-space:nowrap;
+  }
+  .subhead{
+    font-family:var(--mono);
+    font-size:11px;
+    letter-spacing:.08em;
+    text-transform:uppercase;
+    color:var(--muted);
+    margin:14px 0 2px;
+    padding-top:10px;
+    border-top:1px solid var(--line);
+  }
+
+  /* Таблицы */
+  .tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+  table{border-collapse:collapse;width:100%;font-size:15px;line-height:1.45}
+  th,td{padding:10px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+  tr:last-child td{border-bottom:none}
+  th{
+    font-family:var(--mono);
+    font-size:11.5px;
+    letter-spacing:.06em;
+    text-transform:uppercase;
+    color:var(--muted);
+    font-weight:600;
+    background:var(--soft);
+  }
+  td.num,th.num{text-align:right;font-family:var(--mono);white-space:nowrap}
+  .verdict{font-weight:600}
+  .verdict.drop{color:var(--alarm)}
+  .verdict.do{color:var(--accent)}
+  .table-caption{
+    font-size:13px;
+    color:var(--muted);
+    margin:7px 2px 0;
+  }
+
+  /* Риски */
+  .risk{
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:12px;
+    padding:0 14px;
+  }
+  .risk-row{
+    display:grid;
+    grid-template-columns:minmax(180px,0.9fr) minmax(0,1.6fr);
+    gap:14px;
+    padding:12px 0;
+    border-bottom:1px solid var(--line);
+  }
+  .risk-row:last-child{border-bottom:none}
+  .risk-name{font-weight:600;font-size:15px}
+  .risk-action{font-size:14.5px;color:var(--ink)}
+  .risk-action .why{margin-top:3px}
+  .threshold{
+    margin-top:12px;
+    border:1px solid var(--alarm);
+    border-radius:10px;
+    padding:12px 14px;
+    background:rgba(179,38,30,.04);
+    font-size:14.5px;
+  }
+  .threshold b{color:var(--alarm)}
+
+  /* Что говорить */
+  .talk{
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:12px;
+  }
+  .talk-card{
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:12px;
+    padding:14px;
+    font-size:14.5px;
+  }
+  .talk-card h3{font-size:16px;margin-bottom:8px}
+  .say,.dont{margin:0 0 8px;font-size:14px;line-height:1.5}
+  .say b,.dont b{
+    display:block;
+    font-family:var(--mono);
+    font-size:10.5px;
+    letter-spacing:.07em;
+    text-transform:uppercase;
+    margin-bottom:2px;
+  }
+  .say b{color:var(--accent)}
+  .dont b{color:var(--alarm)}
+  .talk-card:last-child .dont{margin-bottom:0}
+
+  .deferred{
+    background:var(--soft);
+    border:1px solid var(--line);
+    border-radius:12px;
+    padding:14px 16px 4px;
+  }
+  .deferred .check{border-top-color:rgba(15,43,70,.12)}
+
+  footer.doc-foot{
+    margin-top:36px;
+    padding-top:16px;
+    border-top:1px solid var(--line);
+    color:var(--muted);
+    font-size:13px;
+    line-height:1.55;
+  }
+  footer.doc-foot p{margin:0 0 8px}
+  footer.doc-foot b{color:var(--ink)}
+
+  @media (max-width:900px){
+    .metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
+    .map{grid-template-columns:1fr}
+    .track{padding-top:14px}
+    .track::before{
+      content:attr(data-track);
+      display:block;
+      font-family:var(--mono);
+      font-size:10.5px;
+      letter-spacing:.09em;
+      text-transform:uppercase;
+      color:var(--accent);
+      margin-bottom:6px;
+    }
+    .talk{grid-template-columns:1fr}
+  }
+  @media (max-width:640px){
+    .wrap{padding:22px 14px 40px}
+    h1{font-size:27px}
+    .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .risk-row{grid-template-columns:1fr;gap:4px}
+    .phase{padding:14px 12px 8px}
+    .phase-meta{margin-left:0;white-space:normal}
+  }
+  @media print{
+    html,body{background:#fff;color:#000}
+    .wrap{max-width:none;padding:0}
+    .fade{animation:none}
+    .phase,.track,.talk-card,.risk,.metric,.gate-bar{break-inside:avoid}
+    .tbl-wrap{overflow:visible}
+    .metrics{grid-template-columns:repeat(5,minmax(0,1fr))}
+    .map{grid-template-columns:repeat(3,minmax(0,1fr))}
+    .talk{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .node,.phase,.metric,.track,.talk-card,.risk{border-color:#bbb}
+    code{background:#f2f2f2}
+  }
+</style>
+</head>
+<body>
+<div class="wrap fade">
+
+<header class="doc-head">
+  <p class="eyebrow">Рабочий план · Pinly · срез 18.12.2026</p>
+  <h1>Улучшения Pinly после обновления f117192</h1>
+  <p class="purpose">Сначала убрать SEO-мусор (пустые доски и профили в sitemap, битые обложки) и закрыть непроверенное после обновления, затем добавить «Сохранить по ссылке». Домена пока нет — внешние canonical/OG и индексация откладываются до его покупки.</p>
+  <p class="meta">Репозиторий: <code>D:\мониторинг\pinly-web</code> · ветка <code>master</code> · база плана <code>f117192</code> · один исполнитель · домен: нет</p>
+  <div class="metrics" aria-label="Ключевые цифры">
+    <div class="metric">
+      <div class="metric-num">f117192</div>
+      <div class="metric-label">срез master, с которого начинается план</div>
+    </div>
+    <div class="metric">
+      <div class="metric-num">10 / +480 −16</div>
+      <div class="metric-label">файлов и строк в последнем обновлении</div>
+    </div>
+    <div class="metric">
+      <div class="metric-num">28</div>
+      <div class="metric-label">E2E-сценариев в <code>e2e/pinly.spec.ts</code></div>
+    </div>
+    <div class="metric">
+      <div class="metric-num">9 из 24</div>
+      <div class="metric-label">проверенных страниц без <code>og:image</code> (аудит 13.12)</div>
+    </div>
+    <div class="metric">
+      <div class="metric-num">— ₽/мес</div>
+      <div class="metric-label">домен не куплен; тарифы внешних сервисов не проверялись</div>
+    </div>
+  </div>
+</header>
+
+<main>
+
+<section aria-labelledby="map-title">
+  <h2 id="map-title">Карта зависимостей: что раньше чего</h2>
+  <p class="map-note">Один исполнитель, поэтому дорожки — строго очередь: следующая начинается после зелёного фундамента. «Витрину» и «Продукт» параллельно не вести — переключение между задачами стоит дороже выигрыша.</p>
+  <div class="map">
+    <div class="track" data-track="Дорожка A · Фундамент">
+      <p class="track-kicker">Дорожка A</p>
+      <h3>Фундамент и безопасность релиза</h3>
+      <div class="node blocking"><b>Полный прогон проверок на f117192</b><small>блокирует старт любых правок</small></div>
+      <div class="arrow">↓</div>
+      <div class="node blocking"><b>Тесты WB Chat-гейта</b><small>start → /start КОД → claim, запрет входа без подтверждения</small></div>
+      <div class="arrow">↓</div>
+      <div class="node"><b>Убрать флейк <code>test_admin_gate_owner_email</code></b><small>изолировать от общего env/модуля</small></div>
+      <div class="arrow">↓</div>
+      <div class="node"><b>Свежие числа в README и docs/testing.md</b><small>после фактического прогона</small></div>
+    </div>
+
+    <div class="track" data-track="Дорожка B · Витрина">
+      <p class="track-kicker">Дорожка B</p>
+      <h3>SEO-мусор и витрина</h3>
+      <div class="node"><b>Sitemap без пустых досок и профилей</b><small>первый приоритет: меньше мусорных URL для краулера</small></div>
+      <div class="arrow">↓</div>
+      <div class="node"><b>Лента без 403 от Wikimedia</b><small>фильтр хоста или локальный кэш</small></div>
+      <div class="arrow">↓</div>
+      <div class="node"><b><code>og:image</code> без чужих апстримов</b><small>убрать зависимость от weserv + picsum</small></div>
+      <div class="arrow">↓</div>
+      <div class="node gate"><b>canonical/OG на боевом домене</b><small>отложено: домен не куплен</small></div>
+    </div>
+
+    <div class="track" data-track="Дорожка C · Продукт">
+      <p class="track-kicker">Дорожка C</p>
+      <h3>Продукт: «Сохранить по ссылке»</h3>
+      <div class="node blocking"><b><code>backend/pagereader.py</code> + SSRF-тесты</b><small>блокирует включение чтения чужих URL</small></div>
+      <div class="arrow">↓</div>
+      <div class="node"><b>Миграция полей лицензии и источника</b><small>license, canonical_url, fetch_status, is_external</small></div>
+      <div class="arrow">↓</div>
+      <div class="node"><b>UI «Сохранить по ссылке» → <code>saveFromUrl</code></b><small>сейчас клиент есть, вызовов из интерфейса нет</small></div>
+      <div class="arrow">↓</div>
+      <div class="node"><b>Дедупликация и атрибуция</b><small>canonical + pHash, «Источник: домен», лицензия</small></div>
+    </div>
+  </div>
+  <div class="gate-bar"><b>Правило перехода:</b> сначала зелёная дорожка A. Дорожка B — короткая очередь на 1–2 дня, первым делом sitemap-мусор. Дорожка C стартует только после неё и не выкатывается без SSRF-теста и резервной копии <code>.data</code>.</div>
+</section>
+
+<section aria-labelledby="choose-title">
+  <h2 id="choose-title">Что улучшать первым и почему</h2>
+  <div class="tbl-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Вариант</th>
+          <th>Что это на самом деле</th>
+          <th>Кому подходит</th>
+          <th>Вердикт</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>«Сохранить по ссылке»</b><br><code>pagereader</code> + UI + атрибуция</td>
+          <td>Замыкает цикл «нашёл → сохранил → люди увидели». Использует уже готовые <code>POST /api/pins/from-url</code>, локальную модерацию, прокси и очередь <code>jobs</code>; добавляет серверное извлечение OG/Schema.org и защиту от SSRF.</td>
+          <td>Владельцу-одиночке, которому нужен контент от пользователей и ссылки с сайтов, а не только загрузки файлов.</td>
+          <td class="verdict do">Делать первой продуктовой фичей — после дорожки A и SEO-фазы</td>
+        </tr>
+        <tr>
+          <td><b>Партнёрские фиды и краулер сайтов</b><br>Фаза 2 external-ingest-plan</td>
+          <td>Автоматический приток внешнего контента из фидов и sitemap. Требует лицензий, дедупликации, мягкой модерации, расписания и разбора жалоб правообладателей.</td>
+          <td>Медиа, каталогу или сервису с потоком контента и готовностью модерировать.</td>
+          <td class="verdict drop">Отсеять сейчас; вернуться, когда ручные сохранения дадут спрос</td>
+        </tr>
+        <tr>
+          <td><b>FTS5 / переписывание поиска</b></td>
+          <td>Полнотекстовый индекс в SQLite ускорит текстовый поиск. На локальной базе аудита 13.12 было 37 пинов — миграция и обслуживание не окупаются.</td>
+          <td>Проекту с тысячами пинов, где текстовый поиск стал узким местом.</td>
+          <td class="verdict drop">Отсеять до тысяч пинов; порог: <span class="blank">____</span> пинов</td>
+        </tr>
+        <tr>
+          <td><b>Отказ от PPR ради строгого CSP</b><br>без <code>'unsafe-inline'</code></td>
+          <td>Сильнее защита от XSS, но нужна переделка стриминга и RSC-пейлоада Next 16. Сейчас это сознательный компромисс, а не забытая дыра.</td>
+          <td>Команде с отдельным фронтендом и ресурсом на переделку рендера.</td>
+          <td class="verdict drop">Не трогать в этом плане; решение уже зафиксировано в optimization-plan</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="table-caption">Одна рекомендация: фазы 0 → 1 → 2 → 3. Фазы 0 и 2 — обязательные; фаза 1 закрывает то, что уже видно снаружи; фаза 3 нужна, чтобы не потерять данные и иметь базу для замеров.</p>
+</section>
+
+<section aria-labelledby="phases-title">
+  <h2 id="phases-title">План по фазам</h2>
+
+  <div class="phase">
+    <div class="phase-head">
+      <span class="phase-num">ФАЗА 0</span>
+      <h3>Сначала фундамент</h3>
+      <span class="phase-meta">1–2 дня · один исполнитель</span>
+    </div>
+    <p class="phase-intro">Последний полный аудит был на <code>fd82c2b</code> (13.12), после него пришли обновления, включая WB Chat-гейт регистрации. Пока контур не зелёный, новые фичи только прячут регрессии.</p>
+
+    <div class="check blocking">
+      <input type="checkbox" id="p0-1">
+      <div class="check-body">
+        <label class="check-text" for="p0-1">Прогнать полный контур на <code>f117192</code>: <code>npm run typecheck</code>, <code>npm run lint</code>, <code>npm run test:api</code>, <code>npm run test:e2e</code>, <code>npm run ui:audit</code>, <code>npm run build</code>.</label>
+        <span class="tag-alarm">блокирует</span>
+        <p class="why">Почему: без свежего результата нельзя отличить старую поломку от новой. Любая красная проверка — стоп для фаз 1–2, пока не исправлена или не откачена.</p>
+      </div>
+    </div>
+
+    <div class="check blocking">
+      <input type="checkbox" id="p0-2">
+      <div class="check-body">
+        <label class="check-text" for="p0-2">Дописать тесты нового WB Chat-гейта: <code>verify-start → /start КОД → verify-claim</code>, отказ входа без подтверждения, запасной почтовый код, поведение при выключенном боте.</label>
+        <span class="tag-alarm">блокирует</span>
+        <p class="why">Почему: в <code>backend/tests/test_wbchat.py</code> 12 тестов про привязку, доставку и админку, но не про путь активации аккаунта; это самый рискованный участок последнего коммита — сломать вход можно тихо. Проверка: тесты падают при отключённом гейте или ослабленном <code>email_verified</code>.</p>
+      </div>
+    </div>
+
+    <div class="check">
+      <input type="checkbox" id="p0-3">
+      <div class="check-body">
+        <label class="check-text" for="p0-3">Убрать флейк <code>test_admin_gate_owner_email</code> под <code>-n auto</code>: изолировать env/общий модуль или запускать модуль последовательно; причину записать в <code>docs/testing.md</code>.</label>
+        <p class="why">Почему: флейк под параллельным прогоном маскирует настоящие падения и приучает игнорировать красный pytest.</p>
+      </div>
+    </div>
+
+    <div class="check">
+      <input type="checkbox" id="p0-4">
+      <div class="check-body">
+        <label class="check-text" for="p0-4">Синхронизировать счётчики тестов после прогона: README говорит «191 pytest · 28 сценариев», <code>docs/testing.md</code> — «183 pytest · 26 Playwright», а в репозитории уже 344 тест-функции и 28 E2E.</label>
+        <p class="why">Почему: число функций в файлах — не число пройденных тестов; писать нужно фактические <code>passed/skipped</code> из свежего прогона, иначе рост покрытия не виден и документации нет доверия.</p>
+      </div>
+    </div>
+
+    <div class="check">
+      <input type="checkbox" id="p0-5">
+      <div class="check-body">
+        <label class="check-text" for="p0-5">Зафиксировать точку отката: тег или ветка на <code>f117192</code> перед серией правок.</label>
+        <p class="why">Почему: откатываться к рабочему состоянию быстрее одной командой, чем разбирать диффы посреди миграции.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="phase">
+    <div class="phase-head">
+      <span class="phase-num">ФАЗА 1</span>
+      <h3>SEO-мусор и витрина</h3>
+      <span class="phase-meta">1–2 дня · один исполнитель</span>
+    </div>
+    <p class="phase-intro">Домена пока нет, поэтому внешнее индексирование не горит, но чистить мусор в sitemap и битые обложки нужно до его покупки — иначе при покупке всё это уедет в индекс и превью. Первым делом — карта сайта.</p>
+
+    <div class="check">
+      <input type="checkbox" id="p1-1">
+      <div class="check-body">
+        <label class="check-text" for="p1-1">Исключить из <code>sitemap.xml</code> пустые доски и профили без опубликованных пинов; добавить тест в <code>backend/tests/test_seo.py</code>.</label>
+        <p class="why">Почему: в аудите 13.12 в карте было 396 досок при 37 пинах на локальной базе — сотни страниц без <code>og:image</code>, которые зря расходуют обход краулера. Это пункт №1: домена нет, чистим карту локально, чтобы не тащить мусор в индекс потом.</p>
+      </div>
+    </div>
+
+    <div class="check">
+      <input type="checkbox" id="p1-2">
+      <div class="check-body">
+        <label class="check-text" for="p1-2">Убрать <code>images.weserv.nl</code> и <code>picsum.photos</code> из генерации <code>og:image</code> для доски: собирать превью локально (из обложки/файла) или отдавать свой статичный шаблон.</label>
+        <p class="why">Почему: превью в мессенджерах ломается вместе с чужим апстримом, который недоступен из РФ или просто упал. Свой шаблон переживает смену внешних сервисов и не зависит от домена.</p>
+      </div>
+    </div>
+
+    <div class="check">
+      <input type="checkbox" id="p1-3">
+      <div class="check-body">
+        <label class="check-text" for="p1-3">Проверить ленту на чистом <code>.cache</code>: если <code>thumb.wikimedia.org</code> или <code>upload.wikimedia.org</code> по-прежнему отдают 403 — отфильтровать эти URL в провайдере ленты или заменить на локальный кэш/другой допустимый источник.</label>
+        <p class="why">Почему: по аудиту 13.12 6 из 20 пинов выборки ссылались на проблемный хост, а кэшированные картинки работали и маскировали поломку у первого посетителя. Проверка: на пустом кэше 20 карточек загружают обложки без 502.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="phase">
+    <div class="phase-head">
+      <span class="phase-num">ФАЗА 2</span>
+      <h3>«Сохранить по ссылке» — главная продуктовая фича</h3>
+      <span class="phase-meta">4–7 дней · один исполнитель</span>
+    </div>
+    <p class="phase-intro">API <code>POST /api/pins/from-url</code> и клиент <code>saveFromUrl</code> в <code>src/lib/api/pins.ts</code> уже есть, но из интерфейса их никто не вызывает. Добавляем безопасное чтение страницы, поля источника/лицензии, дедупликацию и вход в UI.</p>
+
+    <div class="subhead">Бэкенд</div>
+
+    <div class="check blocking">
+      <input type="checkbox" id="p2-1">
+      <div class="check-body">
+        <label class="check-text" for="p2-1">Написать <code>backend/pagereader.py</code>: только https, таймаут, лимит байт, <code>Content-Type: text/html</code>, блок приватных IP и редиректов на них (переиспользовать политику <code>backend/fetching.py</code> и <code>imgproxy.py</code>), разбор <code>og:*</code>, JSON-LD Schema.org, <code>&lt;link rel="canonical"&gt;</code>, <code>&lt;meta name="nopin"&gt;</code>.</label>
+        <span class="tag-alarm">блокирует</span>
+        <p class="why">Почему: любой fetch по пользовательской ссылке без SSRF-защиты — дыра в локальную сеть. Проверка: тесты на <code>localhost</code>, <code>10.x</code>, <code>file://</code>, <code>127.0.0.1</code> и редирект на приватный адрес возвращают отказ, а не читают ресурс.</p>
+      </div>
+    </div>
+
+    <div class="check">
+      <input type="checkbox" id="p2-2">
+      <div class="check-body">
+        <label class="check-text" for="p2-2">Сделать обратимую миграцию <code>pins</code>: <code>license</code>, <code>license_url</code>, <code>canonical_url</code>, <code>fetch_status</code>, <code>fetched_at</code>, <code>is_external</code>; покрыть <code>test_migrations.py</code> и контрактным тестом в <code>test_contract.py</code>.</label>
+        <p class="why">Почему: без этих полей нельзя показать источник, лицензию и мягко скрыть снятый материал. Схема меняется только в <code>backend/db.py</code>, а контракт API заморожен тестами.</p>
+      </div>
+    </div>
+
+    <div class="check">
+      <input type="checkbox" id="p2-3">
+      <div class="check-body">
+        <label class="check-text" for="p2-3">Расширить <code>POST /api/pins/from-url</code>: извлекать <code>og:image</code>, заголовок и размеры на сервере, если клиент их не передал; при <code>nopin</code> — понятный отказ 400/422 по-русски; прогонять текст и ссылку через локальную модерацию.</label>
+        <p class="why">Почему: сейчас клиент обязан прислать все поля сам; без серверного извлечения «вставил ссылку» не работает. <code>nopin</code> и запреты хоста — не рекомендация, а условие легального ингеста.</p>
+      </div>
+    </div>
+
+    <div class="subhead">Интерфейс и качество</div>
+
+    <div class="check">
+      <input type="checkbox" id="p2-4">
+      <div class="check-body">
+        <label class="check-text" for="p2-4">Добавить «Сохранить по ссылке» в меню «+» и пустое состояние ленты: поле URL → <code>saveFromUrl</code>, состояния загрузки/ошибки/успеха, выбор доски или категории.</label>
+        <p class="why">Почему: <code>saveFromUrl</code> сейчас — мёртвый экспорт, на него нет ссылок в компонентах. Это самый короткий путь к сценарию Pinterest без нового бэкенда.</p>
+      </div>
+    </div>
+
+    <div class="check">
+      <input type="checkbox" id="p2-5">
+      <div class="check-body">
+        <label class="check-text" for="p2-5">Добавить дедупликацию: <code>unique(canonical_url, user_id)</code> и дешёвый pHash (64-бит DCT на numpy) для глобальных дублей; если пин уже есть — показать «уже сохранено» вместо копии.</label>
+        <p class="why">Почему: без дедупа лента из внешних ссылок быстро превратится в повторы, а модерация будет получать копии одного и того же.</p>
+      </div>
+    </div>
+
+    <div class="check">
+      <input type="checkbox" id="p2-6">
+      <div class="check-body">
+        <label class="check-text" for="p2-6">Показать атрибуцию на странице пина: «Источник: домен» + лицензия ссылкой; NC/ND не принимать на вход, для CC0/PD/BY/BY-SA следовать <code>docs/content-licensing.md</code>.</label>
+        <p class="why">Почему: пункт лицензирования остаётся открытым; неатрибутированный внешний контент — юридический и репутационный риск, а не косметика.</p>
+      </div>
+    </div>
+
+    <div class="check">
+      <input type="checkbox" id="p2-7">
+      <div class="check-body">
+        <label class="check-text" for="p2-7">Добавить E2E-сценарий: вставить ссылку на тестовую локальную страницу (fixture) → пин с обложкой, заголовком и источником; <code>nopin</code>-страница даёт отказ.</label>
+        <p class="why">Почему: UI-пути уже ломались на гидрации — curl-проверки ручки не доказывают, что человек доведёт действие до конца.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="phase">
+    <div class="phase-head">
+      <span class="phase-num">ФАЗА 3</span>
+      <h3>Эксплуатация и замеры</h3>
+      <span class="phase-meta">1–2 дня · после функциональных правок</span>
+    </div>
+    <p class="phase-intro">Без этих пунктов нельзя понять, стало ли лучше, и можно потерять всё одной поломкой диска.</p>
+
+    <div class="check">
+      <input type="checkbox" id="p3-1">
+      <div class="check-body">
+        <label class="check-text" for="p3-1">Настроить регулярную копию <code>.data/backups/accounts-*.db</code> за пределы машины и один раз восстановить копию в свободный каталог, сверив число пользователей и пинов.</label>
+        <p class="why">Почему: <code>backend/backup.py</code> уже снимает консистентный срез и хранит 7 копий, но на той же машине это не защищает от потери диска. Проверять нужно восстановление, а не наличие файла.</p>
+      </div>
+    </div>
+
+    <div class="check">
+      <input type="checkbox" id="p3-2">
+      <div class="check-body">
+        <label class="check-text" for="p3-2">Прогнать <code>npm run perf:report</code> на продакшн-сборке (Pixel 7 + CPU×4) и записать LCP/FCP/CLS; если LCP выше 2,5 с — брать в работу одну конкретную страницу, а не весь сайт.</label>
+        <p class="why">Почему: по аудиту 13.12 замер не запускался; без базовой цифры любые оптимизации — на ощупь.</p>
+      </div>
+    </div>
+
+    <div class="check">
+      <input type="checkbox" id="p3-3">
+      <div class="check-body">
+        <label class="check-text" for="p3-3">Прогнать <code>npm run probe:embeddings</code> с боевым ключом и записать модель, размерность и совместимость индекса в <code>docs/embeddings.md</code>.</label>
+        <p class="why">Почему: реальные провайдеры проверялись только контрактом и кэшем; смена модели/провайдера ломает умный поиск молча.</p>
+      </div>
+    </div>
+
+    <div class="check">
+      <input type="checkbox" id="p3-4">
+      <div class="check-body">
+        <label class="check-text" for="p3-4">Проверить <code>npm run warm</code> локально; когда появится боевой адрес — задать секрет <code>WARM_URL</code> в <code>.github/workflows/warm.yml</code> и убедиться, что задача реально греет кэш, а не молча выходит с кодом 0.</label>
+        <p class="why">Почему: без прогрева первый посетитель платит задержкой чужого API; при пустом секрете задача «зелёная», но ничего не делает — это тихий отказ.</p>
+      </div>
+    </div>
+
+    <div class="check">
+      <input type="checkbox" id="p3-5">
+      <div class="check-body">
+        <label class="check-text" for="p3-5">Сделать финальную регрессию: три прогона pytest подряд (включая <code>-n auto</code>, если используется) и один <code>npm run test:e2e</code>; обновить фактические числа в <code>docs/testing.md</code>.</label>
+        <p class="why">Почему: однократный зелёный прогон не отделяет стабильный тест от флейка, а документация должна совпадать с тем, что реально прошло.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="phase deferred">
+    <div class="phase-head">
+      <span class="phase-num">ФАЗА 4</span>
+      <h3>Отложено до подтверждения спроса и покупки домена</h3>
+      <span class="phase-meta">без даты · после фазы 2 и домена</span>
+    </div>
+    <div class="check">
+      <input type="checkbox" id="p4-1">
+      <div class="check-body">
+        <label class="check-text" for="p4-1">Когда появится домен — проверить <code>NEXT_PUBLIC_SITE_URL</code>: <code>canonical</code>, <code>og:url</code> и <code>sitemap.xml</code> не ведут на <code>localhost</code>. Домен: <span class="blank">____</span>.</label>
+        <p class="why">Почему: в локальном аудите 14 из 24 страниц имели <code>og:image</code>/canonical на <code>localhost</code>; пока домена нет, проверять нечего, но после покупки это первая проверка перед индексацией.</p>
+      </div>
+    </div>
+    <div class="check">
+      <input type="checkbox" id="p4-2">
+      <div class="check-body">
+        <label class="check-text" for="p4-2">После появления домена и реального трафика принять решение по PPR: оставить стриминговый рендер или отдавать ключевой текст пина в первом потоке; вывод записать в <code>docs/seo-and-analytics.md</code>.</label>
+        <p class="why">Почему: 24 из 24 проверенных страниц не отдавали контент простому парсеру (аудит 13.12); Google и Яндекс рендерят JS, но переделывать стриминг без домена и трафика рано.</p>
+      </div>
+    </div>
+    <div class="check">
+      <input type="checkbox" id="p4-3">
+      <div class="check-body">
+        <label class="check-text" for="p4-3">Партнёрские фиды и краулер сайтов (Фаза 2 external-ingest-plan) — только если ручное «Сохранить по ссылке» даёт хотя бы <span class="blank">____</span> внешних пинов в неделю.</label>
+        <p class="why">Почему: без спроса фиды приносят модерацию, юридические риски и нагрузку без пользы.</p>
+      </div>
+    </div>
+    <div class="check">
+      <input type="checkbox" id="p4-4">
+      <div class="check-body">
+        <label class="check-text" for="p4-4">Полнотекстовый поиск FTS5 — вернуться при пороге <span class="blank">____</span> пинов.</label>
+        <p class="why">Почему: на десятках пинов это оверкилл; порог лучше назвать заранее, чтобы не спорить с самим собой.</p>
+      </div>
+    </div>
+    <div class="check">
+      <input type="checkbox" id="p4-5">
+      <div class="check-body">
+        <label class="check-text" for="p4-5">Проверка нативного приложения и push на реальных устройствах — когда появится сборка <code>D:\pinly-app</code> и тестовый телефон.</label>
+        <p class="why">Почему: в аудите 13.12 этот контур не проверялся; он не блокирует веб-сайт.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="resources-title">
+  <h2 id="resources-title">Ресурсы: диапазоны, а не точность</h2>
+  <div class="tbl-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Ресурс</th>
+          <th>Экономно</th>
+          <th>Комфортно</th>
+          <th>Комментарий</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>Время разработки</b></td>
+          <td class="num">6–8 раб. дней</td>
+          <td class="num">10–13 раб. дней</td>
+          <td>Оценка на 18.12.2026 по объёму фаз 0–3; не замер. Всё делает один человек, параллельных дорожек нет.</td>
+        </tr>
+        <tr>
+          <td><b>Ваши вечера и выходные</b></td>
+          <td class="num">5–8 ч/нед × 2 нед.</td>
+          <td class="num">8–12 ч/нед × 3 нед.</td>
+          <td>Труд владельца — такая же строка бюджета: планы чаще рушатся на вечерах, чем на деньгах.</td>
+        </tr>
+        <tr>
+          <td><b>Деньги на внешние сервисы</b></td>
+          <td class="num">0 ₽/мес</td>
+          <td class="num"><span class="blank">____</span> ₽/мес</td>
+          <td>Домен пока не куплен; код и локальные модели бесплатны. После покупки домена — хостинг, Brevo, RouterAI по фактическим тарифам (не проверялись).</td>
+        </tr>
+        <tr>
+          <td><b>Риск простоя и отката</b></td>
+          <td class="num">0,5–1 день</td>
+          <td class="num">1–2 дня</td>
+          <td>Запас на откат проблемного коммита или миграции; в «комфортно» — с заморозкой деплоя на время фазы 2.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="table-caption">Оценка составлена 18.12.2026, не является замером. Дедлайн и дата релиза: <span class="blank">____</span>. Домен: нет — расходы на хостинг появятся только после покупки.</p>
+</section>
+
+<section aria-labelledby="risks-title">
+  <h2 id="risks-title">Что ломается и что тогда делать</h2>
+  <div class="risk">
+    <div class="risk-row">
+      <div class="risk-name">Проверки красные после обновления</div>
+      <div class="risk-action">
+        Не начинать фазы 1–2, пока CI/тесты не зелёные. Сначала исправить или откатить проблемный коммит. Если сломан вход через WB Chat — выключить <code>PINLY_WBCHAT_ENABLED</code>, оставить почтовый код запасным путём и проверить регистрацию на стенде.
+        <p class="why">Почему: чинить фичу поверх сломанного входа — значит потерять пользователей раньше, чем они увидят улучшение.</p>
+      </div>
+    </div>
+    <div class="risk-row">
+      <div class="risk-name">Wikimedia или другой источник отдаёт 403</div>
+      <div class="risk-action">
+        Отфильтровать проблемный хост в провайдере ленты или перевести его картинки на локальный кэш. Если ломается весь провайдер — отключить его вклад; лента должна падать на локальные моки, а не на пустой экран.
+        <p class="why">Почему: кодом нельзя обойти внешнюю блокировку; можно лишь не показывать заведомо битую обложку.</p>
+      </div>
+    </div>
+    <div class="risk-row">
+      <div class="risk-name">Инцидент с <code>pagereader</code> / SSRF</div>
+      <div class="risk-action">
+        Держать чтение чужих URL за флагом; при подозрении на запрос к внутренней сети — немедленно выключить ручку/флаг, разобрать логи, добавить адрес в тест. Не включать без зелёных SSRF-тестов и ревью.
+        <p class="why">Почему: цена ошибки — доступ к локальной сети и служебным портам, а не просто битая картинка.</p>
+      </div>
+    </div>
+    <div class="risk-row">
+      <div class="risk-name">Миграция БД прошла неудачно</div>
+      <div class="risk-action">
+        До миграции снять <code>python -m backend.backup</code>, прогнать миграцию на копии. При ошибке — остановить запуск и восстановить <code>.data/accounts.db</code> из свежей копии; не запускать поверх полумигрированной базы.
+        <p class="why">Почему: аккаунты и пины — единственный файл, потеря которого не восстанавливается из кэша.</p>
+      </div>
+    </div>
+    <div class="risk-row">
+      <div class="risk-name">Внешние API съедают бюджет или отвалились</div>
+      <div class="risk-action">
+        Остановить платные вызовы, вернуться на локальные эмбеддинги и бесплатные источники без ключей. Держать <code>EMBED_API_KEY</code> и платные ключи отключаемыми; фиксировать расход до включения очередей.
+        <p class="why">Почему: базовые функции сайта не должны зависеть от одного платного провайдера.</p>
+      </div>
+    </div>
+  </div>
+  <div class="threshold">
+    <b>Стоп-точки для себя (всё делает один человек):</b> обычные правки и тесты идут без церемоний. Перед миграцией БД — свежий <code>python -m backend.backup</code> и прогон на копии; перед тратой денег — проверить тариф на официальной странице и записать сумму; перед изменением входа/подтверждения почты — зелёный набор тестов; юридически значимые тексты (политика, лицензии, правила) — перечитать до публикации, а не после.
+  </div>
+</section>
+
+<section aria-labelledby="talk-title">
+  <h2 id="talk-title">Если рядом люди: что говорить и чего не говорить</h2>
+  <div class="talk">
+    <div class="talk-card">
+      <h3>Пользователям о WB Chat-гейте</h3>
+      <p class="say"><b>Говорить</b>«Подтвердите почту кодом из письма или через WB Chat-бот: отправьте боту <code>/start КОД</code> — аккаунт активируется сразу. Если бот недоступен, используйте код из письма».</p>
+      <p class="dont"><b>Не говорить</b>«Теперь только через бота», «Письма точно доходят», «Это ради вашей безопасности». Не обещать то, что не проверено на почте и в конкретном мессенджере.</p>
+    </div>
+    <div class="talk-card">
+      <h3>Правообладателю или источнику</h3>
+      <p class="say"><b>Говорить</b>«Обращение приняли, скрываем материал до проверки. Вернёмся с решением в течение <span class="blank">____</span>».</p>
+      <p class="dont"><b>Не говорить</b>«Это открытые источники, мы ничего не нарушаем», «Все так делают». Не спорить о праве до проверки и не раскрывать внутренние детали модерации.</p>
+    </div>
+
+  </div>
+</section>
+
+</main>
+
+<footer class="doc-foot">
+  <p><b>Что проверено 18.12.2026:</b> репозиторий на коммите <code>f117192</code> (ветка <code>master</code>); прочитаны <code>README.md</code>, <code>docs/audit-report-2026-12-13.md</code>, <code>docs/maintenance-plan.md</code>, <code>docs/optimization-plan.md</code>, <code>docs/external-ingest-plan.md</code>, <code>docs/architecture.md</code>, <code>docs/testing.md</code>, <code>package.json</code>, <code>src/app/sitemap.ts</code>, <code>backend/seo.py</code>, <code>backend/tests/test_wbchat.py</code>, список E2E-сценариев. Фактические числа из аудита 13.12 помечены датой, а не выданы за сегодняшний замер.</p>
+  <p><b>Уточнено 18.12.2026 по ответам пользователя:</b> всё делает один исполнитель, домена пока нет, приоритет — SEO-мусор. Поэтому внешние canonical/OG и решение по PPR перенесены в фазу 4, а блок про подрядчика убран.</p>
+  <p><b>Что не проверялось:</b> живой прогон тестов, <code>perf:report</code> и <code>probe:embeddings</code> 18.12; боевой домен, прод-база и её размер; тарифы внешних сервисов; нативное приложение. Перед тратой денег перепроверить актуальные тарифы на официальных страницах сервисов и снять резервную копию <code>.data</code>.</p>
+  <p><b>Как пользоваться файлом:</b> это офлайн-HTML, отметки в чекбоксах не сохраняются между открытиями (хранилище в предпросмотре недоступно). Отмечайте пункты от руки или печатайте файл в PDF; стили рассчитаны на печать и узкое окно.</p>
+</footer>
+
+</div>
+</body>
+</html>

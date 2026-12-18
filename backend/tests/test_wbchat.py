@@ -16,7 +16,7 @@ import uuid
 import httpx
 import pytest
 
-from backend import erasure, jobs, wbchat, wbchat_api, wbbot
+from backend import erasure, jobs, mail, wbchat, wbchat_api, wbbot
 from backend.db import connection
 
 from conftest import upload
@@ -395,3 +395,130 @@ def test_enqueue_sync_writes_job_without_loop(monkeypatch):
     finally:
         with connection() as conn:
             conn.execute("delete from jobs where id = ?", (job_id,))
+
+
+def test_wbchat_verification_flow_activates_account(client, enabled, sent, monkeypatch):
+    """Регистрация при включённом WB-боте: без подтверждения сессии нет даже
+    при выключенном почтовом коде; старт даёт код, бот подтверждает адрес,
+    claim выдаёт сессию, код одноразовый и уже подтверждённый вход свободен."""
+    monkeypatch.setenv("PINLY_EMAIL_VERIFICATION", "0")
+    email = f"verify-{uuid.uuid4().hex[:10]}@example.test"
+    password = "secret12345"
+
+    registered = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": password, "consent": True},
+    )
+    assert registered.status_code == 200, registered.text
+    assert registered.json()["verificationRequired"] is True
+    assert registered.json()["wbchatEnabled"] is True
+    assert "pinly_session" not in registered.cookies
+
+    # вход с верным паролем не авто-подтверждает при WB-гейте
+    login = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert login.status_code == 403
+    assert login.json()["detail"] == "email_not_verified"
+    assert "pinly_session" not in login.cookies
+
+    bad = client.post(
+        "/api/auth/wbchat/start", json={"email": email, "password": "wrong-password"}
+    )
+    assert bad.status_code == 401
+
+    started = client.post(
+        "/api/auth/wbchat/start", json={"email": email, "password": password}
+    )
+    assert started.status_code == 200, started.text
+    body = started.json()
+    assert body["alreadyVerified"] is False
+    assert len(body["code"]) == wbchat.LINK_CODE_LEN
+    code = body["code"]
+
+    pending = client.post("/api/auth/wbchat/claim", json={"code": code})
+    assert pending.status_code == 200 and pending.json() == {"status": "pending"}
+    assert "pinly_session" not in pending.cookies
+
+    # неверный код боту не подтверждает адрес и не гасит верный
+    wrong_chat = _chat_id()
+    asyncio.run(wbbot.handle_update(_message(wrong_chat, "/start WRONG123")))
+    assert any("Код не подошёл" in item["text"] for item in sent["messages"])
+    still_pending = client.post("/api/auth/wbchat/claim", json={"code": code})
+    assert still_pending.status_code == 200 and still_pending.json() == {"status": "pending"}
+
+    chat_id = _chat_id()
+    asyncio.run(wbbot.handle_update(_message(chat_id, f"/start {code}")))
+    with connection() as conn:
+        user_row = conn.execute(
+            "select id, email_verified from users where email = ?", (email,)
+        ).fetchone()
+    assert user_row["email_verified"] == 1
+    assert wbchat.linked_chat(user_row["id"]) == chat_id
+    assert any("Почта подтверждена" in item["text"] for item in sent["messages"])
+
+    claimed = client.post("/api/auth/wbchat/claim", json={"code": code})
+    assert claimed.status_code == 200, claimed.text
+    assert claimed.json()["user"]["email"] == email
+    assert claimed.json()["token"]
+    assert "pinly_session" in claimed.cookies
+
+    me = client.get(
+        "/api/auth/me", cookies={"pinly_session": claimed.cookies["pinly_session"]}
+    )
+    assert me.status_code == 200 and me.json()["user"]["email"] == email
+
+    assert client.post("/api/auth/wbchat/claim", json={"code": code}).status_code == 400
+
+    signed_in = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert signed_in.status_code == 200
+    again = client.post(
+        "/api/auth/wbchat/start", json={"email": email, "password": password}
+    )
+    assert again.status_code == 200 and again.json() == {"alreadyVerified": True}
+    client.cookies.clear()
+
+
+def test_wbchat_disabled_falls_back_to_email(client, monkeypatch):
+    """Без включённого бота и с выключенным почтовым кодом регистрация
+    по-прежнему сразу выдаёт сессию, а start честно отвечает 503."""
+    monkeypatch.setenv("PINLY_EMAIL_VERIFICATION", "0")
+    monkeypatch.delenv("PINLY_WBCHAT_ENABLED", raising=False)
+    monkeypatch.delenv("PINLY_WBCHAT_BOT_TOKEN", raising=False)
+    email = f"fallback-{uuid.uuid4().hex[:10]}@example.test"
+
+    registered = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "secret12345", "consent": True},
+    )
+    assert registered.status_code == 200, registered.text
+    data = registered.json()
+    assert data["verificationRequired"] is False
+    assert data["user"]["email"] == email
+    assert "pinly_session" in registered.cookies
+
+    start = client.post(
+        "/api/auth/wbchat/start", json={"email": email, "password": "secret12345"}
+    )
+    assert start.status_code == 503
+    assert start.json()["detail"] == "wbchat_disabled"
+    client.cookies.clear()
+
+
+def test_email_code_still_works_when_wbchat_enabled(client, enabled, monkeypatch):
+    """Почтовый код остаётся запасным путём, когда WB-бот включён."""
+    monkeypatch.setenv("PINLY_EMAIL_VERIFICATION", "1")
+    email = f"mailfallback-{uuid.uuid4().hex[:10]}@example.test"
+
+    registered = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "secret12345", "consent": True},
+    )
+    assert registered.status_code == 200, registered.text
+    assert registered.json()["verificationRequired"] is True
+    code = mail.last_code(email)
+    assert code
+
+    verified = client.post("/api/auth/verify-email", json={"email": email, "code": code})
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["user"]["email"] == email
+    assert "pinly_session" in verified.cookies
+    client.cookies.clear()

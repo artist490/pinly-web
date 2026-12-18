@@ -2,6 +2,7 @@
 // из extmetadata (он приходит HTML).
 
 import { cached } from "@/lib/server/providers/cache";
+import { isBrokenImageUrl } from "@/lib/server/providers/broken-hosts";
 import type { Pin } from "@/lib/pin";
 import { UA } from "@/lib/server/providers/ua";
 
@@ -74,7 +75,7 @@ export async function commonsPins(
 
 function commonsPinFrom(p: CommonsPage, category: string): Pin | null {
   const ii = p.imageinfo?.[0];
-  if (!ii?.thumburl) return null;
+  if (!ii?.thumburl || isBrokenImageUrl(ii.thumburl)) return null;
   const license = ii.extmetadata?.LicenseShortName?.value ?? "";
   if (/non-free|fair use/i.test(license)) return null;
   const title = (p.title || "").replace(/^File:/, "").replace(/\.(jpe?g|png|webp|gif|tiff?)$/i, "");

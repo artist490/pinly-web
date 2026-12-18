@@ -12,7 +12,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { MasonryGrid } from "@/components/ui/MasonryGrid";
 import { SkeletonGrid } from "@/components/ui/SkeletonGrid";
-import { pinImageUrl } from "@/lib/pin";
+import { pinOgImageUrl } from "@/lib/pin";
 import { tagPins } from "@/lib/server/tags";
 import { pageMetadata } from "@/lib/server/seo";
 
@@ -92,7 +92,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: `#${tag} — идеи и примеры`,
     description: `Пины пользователей Pinly с тегом «${tag}».`,
     path: `/tag/${encodeURIComponent(tag)}`,
-    imageUrl: pins[0] ? pinImageUrl(pins[0]) : undefined,
+    imageUrl: pins[0] ? pinOgImageUrl(pins[0]) : undefined,
   });
 }
 

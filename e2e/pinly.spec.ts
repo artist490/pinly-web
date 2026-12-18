@@ -419,8 +419,22 @@ test("профиль мастера приезжает витриной, а не
     },
   });
   expect(uploaded.ok()).toBe(true);
+  const uploadedPin = (await uploaded.json()).pin as { id: string };
 
   const uid = (await (await page.request.get("/api/auth/me")).json()).user.id as string;
+
+  // Отложенная публикация: пин появляется на витрине только после локальной
+  // модерации и векторизации (очередь jobs). Дожидаемся публичного списка,
+  // иначе проверка превращается в гонку с воркером обработки.
+  await expect
+    .poll(
+      async () => {
+        const body = await (await request.get(`/api/users/${uid}/pins`)).json();
+        return (body.pins as Array<{ id: string }>).some((p) => p.id === uploadedPin.id);
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
 
   const html = await (await request.get(`/profile/${uid}`)).text();
   expect(html, "в <title> нет имени мастера").toMatch(/<title>[^<]*Мастер Витрина/);
@@ -865,6 +879,19 @@ test("пин с видео и слайдами листается и не лом
   await expect(page).toHaveURL(/\/pin\/up-[a-f0-9]{32}$/);
   const pinId = page.url().split("/").pop() as string;
 
+  // Отложенная публикация: пока идут шаги модерации, пин виден только
+  // владельцу. Дожидаемся публичного статуса, чтобы проверять именно ту
+  // страницу, которую увидит мессенджер и краулер.
+  await expect
+    .poll(
+      async () => {
+        const res = await page.request.get(`/api/pin/${pinId}`);
+        return res.ok() ? ((await res.json()).status ?? "") : "";
+      },
+      { timeout: 30_000 },
+    )
+    .toBe("published");
+
   // Мессенджеру нужна картинка: обложкой видеопина остаётся постер или первый
   // слайд, но никогда не сам .mp4 — боты его не показывают.
   const html = await (await page.request.get(`/pin/${pinId}`)).text();
@@ -994,7 +1021,9 @@ test("удаление аккаунта требует пароль и не ср
   expect(verified.ok()).toBe(true);
   const userId = (await verified.json()).user.id as string;
 
-  await open(page, `/profile/${userId}`);
+  // Удаление аккаунта живёт в настройках (/settings), профиль ведёт туда
+  // ссылкой «Настройки аккаунта».
+  await open(page, "/settings");
   await page.getByRole("button", { name: "Удалить аккаунт" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();

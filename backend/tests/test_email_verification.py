@@ -28,7 +28,11 @@ def test_register_waits_for_code_and_then_issues_session(client):
     email = _email()
     response = _register(client, email)
     assert response.status_code == 200, response.text
-    assert response.json() == {"verificationRequired": True, "email": email}
+    assert response.json() == {
+        "verificationRequired": True,
+        "email": email,
+        "wbchatEnabled": False,
+    }
     # без кода сессии нет: иначе адрес занят, а владелец почты ни при чём
     assert "pinly_session" not in response.cookies
     assert client.get("/api/auth/me").status_code == 401
@@ -261,7 +265,11 @@ def test_explicit_local_transport_keeps_verification_without_brevo_key(client, m
     email = _email()
     response = _register(client, email)
     assert response.status_code == 200, response.text
-    assert response.json() == {"verificationRequired": True, "email": email}
+    assert response.json() == {
+        "verificationRequired": True,
+        "email": email,
+        "wbchatEnabled": False,
+    }
     assert "pinly_session" not in response.cookies
     assert mail.last_code(email)
     client.cookies.clear()

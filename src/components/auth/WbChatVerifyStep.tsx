@@ -11,9 +11,7 @@ import {
   type WbChatVerifyStart,
 } from "@/lib/api/auth";
 import { ApiError, isStatus } from "@/lib/api/http";
-import { AuthError, AuthSubmit } from "@/components/auth/AuthShell";
-
-const TTL_S = 600; // сервер держит код 10 минут
+import { AuthError } from "@/components/auth/AuthShell";
 
 function formatBot(name: string | undefined, url: string | undefined): string {
   return name || url ? name || "Pinly" : "Pinly";

@@ -149,6 +149,16 @@ export function pinImageUrl(
   return `https://images.weserv.nl/?url=picsum.photos/seed/${pin.seed || pin.id}/${w}/${h}&q=80`;
 }
 
+// Для og:image и структурированных данных: у мока без sourceUrl картинка
+// живёт на чужом weserv/picsum — в превью ссылки такой внешний апстрим не
+// тянем. Свои и внешние пины идут через наш /api/uploads или /api/img.
+export function pinOgImageUrl(
+  pin: Pick<Pin, "id" | "seed" | "width" | "height" | "sourceUrl">,
+): string | undefined {
+  if (!pin.sourceUrl) return undefined;
+  return pinImageUrl(pin);
+}
+
 /**
  * Носители пина в одном виде: всегда хотя бы один слайд.
  *

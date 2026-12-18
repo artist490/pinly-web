@@ -3,7 +3,7 @@
 // поэтому обращаемся к бэкенду напрямую.
 
 import { cache } from "react";
-import { pinImageUrl, type Pin } from "@/lib/pin";
+import { pinOgImageUrl, type Pin } from "@/lib/pin";
 import { backendJson } from "@/lib/server/backend";
 import type { PageMeta } from "@/lib/server/seo";
 import type { PublicBoard } from "@/lib/api/boards";
@@ -45,7 +45,7 @@ export async function boardMeta(id: string): Promise<PageMeta | null> {
     title: board.title,
     description: board.owner ? `Доска ${board.owner.name} в Pinly` : "Доска в Pinly",
     path: `/board/${id}`,
-    imageUrl: first ? pinImageUrl(first) : undefined,
+    imageUrl: first ? pinOgImageUrl(first) : undefined,
   };
 }
 
@@ -86,7 +86,7 @@ export async function profileMeta(id: string, session: string | null): Promise<P
     title: data.profile.displayName,
     description: `${data.profile.pinsCount} пинов и открытые доски автора в Pinly`,
     path: `/profile/${id}`,
-    imageUrl: first ? pinImageUrl(first) : data.profile.avatarUrl ?? undefined,
+    imageUrl: (first ? pinOgImageUrl(first) : undefined) ?? data.profile.avatarUrl ?? undefined,
   };
 }
 

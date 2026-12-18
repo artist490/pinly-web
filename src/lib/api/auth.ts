@@ -30,7 +30,7 @@ export async function apiMe(): Promise<MeResult> {
 /** Результат регистрации: сессию выдаёт либо код из письма, либо (когда
  *  подтверждение отключено на сервере) сам запрос регистрации. */
 export type RegisterResult =
-  | { verificationRequired: true; email: string }
+  | { verificationRequired: true; email: string; wbchatEnabled?: boolean }
   | { verificationRequired: false; email: string; user: AccountUser };
 
 export async function apiRegister(body: {

@@ -2,6 +2,7 @@
 // Запросы кэшируются, картинки отдаются через weserv-прокси.
 
 import { cached } from "@/lib/server/providers/cache";
+import { isBrokenImageUrl } from "@/lib/server/providers/broken-hosts";
 import type { Pin } from "@/lib/pin";
 
 // Slash в конце обязателен: без него API отвечает 301, и каждый запрос
@@ -52,18 +53,8 @@ type OvImage = {
   height: number | null;
 };
 
-// Хосты, блокирующие хотлинк (403 через /api/img) — их картинки
-// не показываем вовсе.
-const BROKEN_HOSTS = /images\.rawpixel\.com$/;
-
 function normalize(img: OvImage, category: string): Pin | null {
-  let host: string;
-  try {
-    host = new URL(img.url).host;
-  } catch {
-    return null;
-  }
-  if (BROKEN_HOSTS.test(host)) return null;
+  if (isBrokenImageUrl(img.url)) return null;
   const width = img.width || 800;
   const height = img.height || 1200;
   return {

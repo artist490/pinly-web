@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import { BoardView } from "@/components/board/BoardView";
-import { pinImageUrl } from "@/lib/pin";
+import { pinOgImageUrl } from "@/lib/pin";
 import type { PublicBoard } from "@/lib/api/boards";
 import { absoluteUrl } from "@/lib/site";
 import { boardCard, boardMeta } from "@/lib/server/meta";
-import { jsonLdText, pageMetadata } from "@/lib/server/seo";
+import { DEFAULT_OG_IMAGE, jsonLdText, pageMetadata } from "@/lib/server/seo";
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -33,7 +33,7 @@ function boardJsonLd(board: PublicBoard) {
         position: i + 1,
         url: absoluteUrl(`/pin/${pin.id}`),
         name: pin.title,
-        image: absoluteUrl(pinImageUrl(pin)),
+        image: absoluteUrl(pinOgImageUrl(pin) ?? DEFAULT_OG_IMAGE),
       })),
     },
   };

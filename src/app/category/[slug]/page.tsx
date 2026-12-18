@@ -16,7 +16,7 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { HomeFeed } from "@/components/feed/HomeFeed";
 import { SkeletonGrid } from "@/components/ui/SkeletonGrid";
-import { pinImageUrl } from "@/lib/pin";
+import { pinOgImageUrl } from "@/lib/pin";
 import { slugToCategory } from "@/lib/categories";
 import { getFeedPage } from "@/lib/server/feed";
 import { pageMetadata } from "@/lib/server/seo";
@@ -64,7 +64,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: page.title,
     description: page.description,
     path,
-    imageUrl: image ? pinImageUrl(image) : undefined,
+    imageUrl: image ? pinOgImageUrl(image) : undefined,
   });
 }
 

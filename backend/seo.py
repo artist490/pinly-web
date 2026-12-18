@@ -29,19 +29,35 @@ QUERIES = {
         "order by created_at desc",
         "/pin/",
     ),
+    # Пустые доски не нужны краулеру: публичная страница без пинов — это
+    # страница без обложки и с низкой ценностью для индекса. Доска с любым
+    # сохранённым пином (включая внешний снапшот) уже витрина.
     "boards": (
-        "select id, created_at from boards where (is_secret = 0 or is_secret is null) "
-        "order by created_at desc",
+        "select b.id, b.created_at from boards b "
+        "where (b.is_secret = 0 or b.is_secret is null) "
+        "and exists (select 1 from board_pins bp where bp.board_id = b.id) "
+        "order by b.created_at desc",
         "/board/",
     ),
-    "users": ("select id, created_at from users order by created_at desc", "/profile/"),
+    # Профиль без опубликованных и видимых пинов индексировать нечего:
+    # пустая витрина только раздувает карту. Заблокированные тоже мимо.
+    "users": (
+        "select u.id, u.created_at from users u "
+        "where u.is_blocked = 0 "
+        "and exists (select 1 from pins p where p.user_id = u.id "
+        "and p.status = 'published' and (p.is_hidden = 0 or p.is_hidden is null)) "
+        "order by u.created_at desc",
+        "/profile/",
+    ),
     # страницы тегов: имя тега становится последним сегментом пути; фронт
     # энкодит его в sitemap.ts сам (теги бывают кириллические). Группировка
-    # по сырому значению: SQL-ный lower() не знает кириллицу.
+    # по сырому значению: SQL-ный lower() не знает кириллицу. Скрытые и
+    # отклонённые пины не должны тянуть свои теги в индекс.
     "tags": (
         "select t.value as id, max(p.created_at) as created_at "
-        "from pins p join json_each(p.tags) t group by t.value "
-        "order by created_at desc",
+        "from pins p join json_each(p.tags) t "
+        "where p.status = 'published' and (p.is_hidden = 0 or p.is_hidden is null) "
+        "group by t.value order by created_at desc",
         "/tag/",
     ),
     # группы: скрытые модерацией в карту не попадают — как секретные доски

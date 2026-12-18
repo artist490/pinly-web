@@ -109,7 +109,7 @@ async function handle(base, pin) {
       bytes: buf.length,
     };
     return "ok";
-  } catch (err) {
+  } catch {
     manifest[key] = { failed: true, id: pin.id, title: pin.title };
     return "fail";
   }
