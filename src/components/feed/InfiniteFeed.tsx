@@ -15,6 +15,7 @@ import type { Pin } from "@/lib/pin";
 import { fetchFeedPage } from "@/lib/api/feed";
 import { MasonryGrid } from "@/components/ui/MasonryGrid";
 import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
+import { SaveFromUrlButton } from "@/components/pin/SaveFromUrlDialog";
 
 const MAX_VISIBLE = 300;
 
@@ -159,6 +160,9 @@ export function InfiniteFeed({
               >
                 Повторить
               </button>
+              <div className="mt-3">
+                <SaveFromUrlButton className="min-h-11 rounded-full border border-border-soft px-5 py-2 text-sm font-semibold hover:bg-surface-hover" />
+              </div>
             </>
           )}
         </div>

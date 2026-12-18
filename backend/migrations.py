@@ -227,6 +227,26 @@ MIGRATIONS: list[Migration] = [
             "on wbchat_verifications (user_id)",
         ),
     ),
+    Migration(
+        "0011-pin-external-meta",
+        "внешние пины по ссылке: лицензия, канонический адрес, статус чтения и pHash",
+        (
+            # Пустые значения — старые пины и загрузки с устройства: поля
+            # заполняются только для «Сохранить по ссылке» / внешних источников.
+            "alter table pins add column license text not null default ''",
+            "alter table pins add column license_url text not null default ''",
+            "alter table pins add column canonical_url text not null default ''",
+            "alter table pins add column fetch_status text not null default ''",
+            "alter table pins add column fetched_at real",
+            "alter table pins add column is_external integer not null default 0",
+            "alter table pins add column phash text not null default ''",
+            # один и тот же канонический адрес у одного автора — одна карточка;
+            # пустые значения не участвуют в ограничении (partial unique index)
+            "create unique index if not exists pins_user_canonical_idx "
+            "on pins (user_id, canonical_url) where canonical_url <> ''",
+            "create index if not exists pins_phash_idx on pins (phash) where phash <> ''",
+        ),
+    ),
 ]
 
 

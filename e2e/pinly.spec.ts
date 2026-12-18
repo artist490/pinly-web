@@ -1019,7 +1019,6 @@ test("удаление аккаунта требует пароль и не ср
     data: { email, code: await emailCode(page, email) },
   });
   expect(verified.ok()).toBe(true);
-  const userId = (await verified.json()).user.id as string;
 
   // Удаление аккаунта живёт в настройках (/settings), профиль ведёт туда
   // ссылкой «Настройки аккаунта».
@@ -1098,5 +1097,85 @@ test("выгрузка данных скачивается файлом с св�
   // Секретов аутентификации в файле нет
   expect(body.profile.password).toBeUndefined();
   expect(body.profile.password_hash).toBeUndefined();
+});
+
+test("сохранить по ссылке: меню «+», форма и честная ошибка nopin", async ({ page }) => {
+  const email = `saveurl-${stamp}@example.test`;
+  const registered = await page.request.post("/api/auth/register", {
+    data: { email, password: TEST_PASSWORD, consent: true, display_name: "Ссылка Смоук" },
+  });
+  expect(registered.ok()).toBe(true);
+  const verified = await page.request.post("/api/auth/verify-email", {
+    data: { email, code: await emailCode(page, email) },
+  });
+  expect(verified.ok()).toBe(true);
+
+  const pinId = `up-${"b".repeat(32)}`;
+  let sent: Record<string, unknown> | null = null;
+  const fakePin = {
+    id: pinId,
+    title: "Пин со страницы",
+    description: "Описание",
+    category: "Интерьер",
+    tags: [],
+    author: "Ссылка Смоук",
+    authorAvatar: null,
+    userId: "test-user",
+    width: 800,
+    height: 1000,
+    seed: pinId,
+    likes: 0,
+    saves: 0,
+    sourceUrl: "https://upload.wikimedia.org/a.png",
+    pageUrl: "https://blog.test/page",
+    provider: "blog.test",
+    license: "cc by 4.0",
+    licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
+    status: "published",
+    publishedAt: 1,
+    slides: [],
+  };
+  await page.route("**/api/pins/from-url", async (route) => {
+    sent = route.request().postDataJSON() as Record<string, unknown>;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ pin: fakePin, duplicate: false }),
+    });
+  });
+
+  await open(page, "/");
+  await page.getByRole("button", { name: "Создать пин" }).click();
+  await expect(page.getByRole("menuitem", { name: "Загрузить файл" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Сохранить по ссылке" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Ссылка на страницу").fill("https://blog.test/page");
+  await dialog.getByRole("button", { name: "Сохранить" }).click();
+  await expect(page).toHaveURL(`/pin/${pinId}`);
+  expect(sent).toMatchObject({
+    page_url: "https://blog.test/page",
+    category: "Интерьер",
+    width: 0,
+    height: 0,
+  });
+
+  // Сервер отказал из-за nopin: диалог остаётся открытым и объясняет причину.
+  await page.unroute("**/api/pins/from-url");
+  await page.route("**/api/pins/from-url", (route) =>
+    route.fulfill({
+      status: 422,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: "nopin" }),
+    }),
+  );
+  await open(page, "/");
+  await page.getByRole("button", { name: "Создать пин" }).click();
+  await page.getByRole("menuitem", { name: "Сохранить по ссылке" }).click();
+  const blocked = page.getByRole("dialog");
+  await blocked.getByLabel("Ссылка на страницу").fill("https://blog.test/nopin");
+  await blocked.getByRole("button", { name: "Сохранить" }).click();
+  await expect(blocked.getByRole("alert")).toContainText("nopin");
+  await expect(blocked).toBeVisible();
 });
 

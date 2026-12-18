@@ -45,6 +45,16 @@ function licenseLabel(license: string): string {
   return /^cc\b/i.test(clean) ? clean.toUpperCase().replace(/^CC\s*/i, "CC ") : `CC ${clean}`;
 }
 
+function sourceLabel(pin: Pin): string {
+  if (pin.provider) return pin.provider;
+  if (!pin.pageUrl) return "не указан";
+  try {
+    return new URL(pin.pageUrl).hostname.replace(/^www\./, "") || "не указан";
+  } catch {
+    return "не указан";
+  }
+}
+
 // Кликабельный лайк: контур → залитое сердце. Число живёт с того же места.
 function LikeButton({ pinId, baseLikes }: { pinId: string; baseLikes: number }) {
   const { isLiked, toggle } = useLikes();
@@ -144,7 +154,7 @@ function AuthorBlock({ pin }: { pin: Pin }) {
       rel="noopener noreferrer"
       className="block truncate text-xs text-muted underline-offset-2 hover:text-foreground hover:underline"
     >
-      источник: {pin.provider || "не указан"}
+      источник: {sourceLabel(pin)}
     </a>
   ) : (
     <p className="truncate text-xs text-muted">
@@ -320,9 +330,9 @@ export function PinDetail({ pin, related }: { pin: Pin; related: Pin[] }) {
             {pin.license && (
               <>
                 <span aria-hidden="true">·</span>
-                {pin.pageUrl ? (
+                {pin.licenseUrl || pin.pageUrl ? (
                   <a
-                    href={pin.pageUrl}
+                    href={pin.licenseUrl ?? pin.pageUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="underline-offset-2 hover:text-foreground hover:underline"

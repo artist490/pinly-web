@@ -58,6 +58,32 @@ export async function apiCreatePinFromUrl(body: {
   return data.pin;
 }
 
+export type SaveFromUrlResult = { pin: Pin; duplicate: boolean };
+
+/** «Сохранить по ссылке»: сервер сам читает страницу и достаёт обложку,
+ *  название, источник и лицензию (backend/pagereader.py). */
+export async function saveFromUrl(body: {
+  pageUrl: string;
+  title?: string;
+  description?: string;
+  category?: string;
+  tags?: string[];
+}): Promise<SaveFromUrlResult> {
+  const data = await requestJson<{ pin: Pin; duplicate?: boolean }>("/api/pins/from-url", {
+    method: "POST",
+    body: JSON.stringify({
+      page_url: body.pageUrl,
+      title: body.title ?? "",
+      description: body.description ?? "",
+      category: body.category ?? "",
+      tags: body.tags ?? [],
+      width: 0,
+      height: 0,
+    }),
+  });
+  return { pin: data.pin, duplicate: Boolean(data.duplicate) };
+}
+
 export async function apiUpdatePin(
   pinId: string,
   patch: { title?: string; description?: string; category?: string; tags?: string[] },

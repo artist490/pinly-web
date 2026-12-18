@@ -160,11 +160,15 @@ async def _moderate_text(conn, pin_id: str) -> tuple[str, dict]:
         row["category"] or "",
     ]
     text = ". ".join(part for part in parts if part)
+    # source_url картинки не передаём: хост уже проверен по allowlist
+    # (images.ALLOWED_IMG_HOSTS). А вот page_url/canonical_url — пользовательская
+    # ссылка, её проверяем на фишинг вместе с текстом.
+    urls: list[str] = []
+    if "canonical_url" in row.keys() and row["canonical_url"]:
+        urls.append(row["canonical_url"])
     try:
         # инференс трёх маленьких ONNX-моделей уводим с event loop.
-        # source_url сюда не передаём: хост картинки уже проверен по
-        # allowlist (images.ALLOWED_IMG_HOSTS), а не пользовательская ссылка
-        assessment = await asyncio.to_thread(local_text_moderation.assess, text, None)
+        assessment = await asyncio.to_thread(local_text_moderation.assess, text, urls or None)
     except Exception as exc:
         log.exception("text moderation failed for pin %s", pin_id)
         return "failed", {"error": str(exc)[:500]}

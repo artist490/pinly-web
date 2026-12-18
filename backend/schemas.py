@@ -213,13 +213,16 @@ class MediaUrlBody(BaseModel):
 
 
 class PinFromUrlBody(BaseModel):
-    source_url: str
+    # legacy-клиент передаёт source_url картинки; новый — page_url страницы,
+    # из которой сервер сам достанет og:image/название/размеры
+    source_url: str = ""
+    page_url: str = ""
     title: str = ""
     description: str = ""
     category: str = ""
     tags: list[str] = []
-    width: int = 800
-    height: int = 1000
+    width: int = 0
+    height: int = 0
 
 
 class PinCard(BaseModel):
@@ -241,7 +244,7 @@ class PinCard(BaseModel):
 # людей (публичная доска, сообщение чата). Схема должна остаться ссылкой —
 # иначе «источник» превращается в javascript: или data: и ждёт первого
 # компонента, который выведет его в href.
-URL_FIELDS = ("sourceUrl", "pageUrl", "authorAvatar", "url")
+URL_FIELDS = ("sourceUrl", "pageUrl", "authorAvatar", "url", "licenseUrl")
 ALLOWED_URL_PREFIXES = ("http://", "https://", "/")
 
 

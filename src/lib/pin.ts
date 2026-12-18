@@ -83,6 +83,7 @@ export type Pin = {
   sourceUrl?: string; // оригинальная картинка источника или наш /api/uploads/…
   pageUrl?: string; // страница источника (атрибуция)
   license?: string; // напр. "by-sa 2.0"
+  licenseUrl?: string; // ссылка на условия лицензии (внешний пин)
   provider?: string; // напр. "flickr"
   // Поля пинов пользователей (id "up-…"). У остальных отсутствуют.
   userId?: string; // автор-пользователь (для «это мой пин»)

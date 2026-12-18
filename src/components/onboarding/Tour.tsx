@@ -32,9 +32,9 @@ const FEED: Step = {
 };
 
 const CREATE: Step = {
-  selectors: ['a[aria-label="Создать пин"]'],
+  selectors: ['a[aria-label="Создать пин"]', 'button[aria-label="Создать пин"]'],
   title: "Свой пин",
-  body: "Кнопка «плюс» открывает загрузку: фото, название и доска, куда сохранить.",
+  body: "Кнопка «плюс» открывает загрузку файла или сохранение по ссылке.",
 };
 
 const BOARDS: Step = {

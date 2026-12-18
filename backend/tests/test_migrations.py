@@ -47,3 +47,31 @@ def test_legacy_db_without_versions(tmp_path):
         }
     assert migrations.MIGRATIONS[0].version in versions
     assert DB_PATH.exists()
+
+
+def test_external_pin_metadata_columns_and_partial_unique_index(tmp_path):
+    """Миграция «Сохранить по ссылке»: поля лицензии/канонического URL/pHash
+    появляются один раз, а unique-индекс не мешает старым пинам с пустым
+    canonical_url."""
+    import os
+
+    from backend.db import connection
+
+    os.environ["PINLY_DATA_DIR"] = str(tmp_path)
+    init_db()
+    latest = migrations.MIGRATIONS[-1]
+    assert latest.version == "0011-pin-external-meta"
+    with connection() as conn:
+        columns = {row["name"] for row in conn.execute("pragma table_info(pins)")}
+        assert {
+            "license",
+            "license_url",
+            "canonical_url",
+            "fetch_status",
+            "fetched_at",
+            "is_external",
+            "phash",
+        } <= columns
+        indexes = {row["name"] for row in conn.execute("pragma index_list(pins)")}
+        assert "pins_user_canonical_idx" in indexes
+        assert "pins_phash_idx" in indexes

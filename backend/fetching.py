@@ -91,10 +91,18 @@ def make_client() -> httpx.AsyncClient:
     )
 
 
-async def fetch_capped(
-    client: httpx.AsyncClient, url: str, max_bytes: int = MAX_FETCH_BYTES
-) -> bytes:
-    """Скачать с потоковым чтением и потолком в байтах."""
+async def fetch_capped_response(
+    client: httpx.AsyncClient,
+    url: str,
+    max_bytes: int = MAX_FETCH_BYTES,
+    *,
+    allowed_content_type: str | tuple[str, ...] | None = None,
+) -> tuple[bytes, str, str]:
+    """Скачать с потоковым чтением и потолком в байтах.
+
+    Возвращает (тело, Content-Type, финальный URL после редиректов) — последние
+    два нужны чтению страниц для «Сохранить по ссылке».
+    """
     host, ip, target = resolve(url)
     for _ in range(MAX_REDIRECTS + 1):
         parts = urllib.parse.urlsplit(target)
@@ -117,10 +125,28 @@ async def fetch_capped(
                 continue
             if res.status_code >= 400:
                 raise HTTPException(502, f"upstream {res.status_code}")
+            content_type = res.headers.get("content-type", "")
+            if allowed_content_type is not None:
+                allowed = (
+                    (allowed_content_type,)
+                    if isinstance(allowed_content_type, str)
+                    else allowed_content_type
+                )
+                media_type = content_type.split(";")[0].strip().lower()
+                if not any(media_type.startswith(prefix.lower()) for prefix in allowed):
+                    raise HTTPException(422, "unexpected content type")
             content = bytearray()
             async for chunk in res.aiter_bytes(64 * 1024):
                 content += chunk
                 if len(content) > max_bytes:
                     raise HTTPException(413, "file too large")
-            return bytes(content)
+            return bytes(content), content_type, target
     raise HTTPException(400, "too many redirects")
+
+
+async def fetch_capped(
+    client: httpx.AsyncClient, url: str, max_bytes: int = MAX_FETCH_BYTES
+) -> bytes:
+    """Скачать с потоковым чтением и потолком в байтах."""
+    body, _content_type, _final_url = await fetch_capped_response(client, url, max_bytes)
+    return body

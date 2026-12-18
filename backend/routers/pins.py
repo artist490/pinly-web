@@ -1,5 +1,6 @@
 # Маршруты пинов: /api/pins*, /api/uploads/*, /api/user-pins, /api/saves-count.
 
+import asyncio
 import json
 import sqlite3
 
@@ -7,7 +8,17 @@ from anyio import to_thread
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 
-from .. import boards, erasure, jobs, pins, processing, ratelimit, uploads
+from .. import (
+    boards,
+    erasure,
+    jobs,
+    local_text_moderation,
+    pagereader,
+    pins,
+    processing,
+    ratelimit,
+    uploads,
+)
 from ..db import connection
 from ..deps import current_user, optional_user
 from ..schemas import PinFromUrlBody, PinUpdateBody
@@ -115,11 +126,36 @@ async def pins_create_from_url(
     body: PinFromUrlBody, request: Request, user: sqlite3.Row = Depends(current_user)
 ) -> dict:
     ratelimit.rate_limit(request, "pin", limit=30, window_s=3600.0)
-    pin = pins.create_from_url(user["id"], body)
-    if pins.processing_enabled():
+    page_url = body.page_url.strip()
+    page_meta: dict | None = None
+    if page_url:
+        # Читаем только публичную https-страницу через SSRF-безопасный
+        # fetching; nopin/no image придут HTTPException-ом от pagereader.
+        page_meta = await pagereader.read_page(page_url)
+        if local_text_moderation.enabled():
+            parts = [
+                part.strip()
+                for part in (
+                    body.title,
+                    body.description,
+                    page_meta.get("title") or "",
+                    page_meta.get("description") or "",
+                )
+                if part and part.strip()
+            ]
+            text = ". ".join(parts)
+            urls = [page_url, str(page_meta.get("image_url") or "")]
+            try:
+                assessment = await asyncio.to_thread(local_text_moderation.assess, text, urls)
+            except Exception:
+                raise HTTPException(503, "moderation unavailable")
+            if assessment.get("verdict") == "rejected":
+                raise HTTPException(422, local_text_moderation.rejection_message(assessment))
+    pin, duplicate = pins.create_from_url(user["id"], body, page_meta=page_meta)
+    if not duplicate and pins.processing_enabled():
         await jobs.enqueue("process_pin", {"pinId": pin["id"]})
         pin = _fresh_pin(pin["id"], pin)
-    return {"pin": pin}
+    return {"pin": pin, "duplicate": duplicate}
 
 
 @router.get("/api/my-pins")

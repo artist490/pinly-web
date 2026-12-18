@@ -111,36 +111,47 @@ def build_cards(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[dict]
             source = row["source_url"]
         else:
             source = uploads.public_url(row["file"])
-        result.append(
-            {
-                "id": row["id"],
-                "title": row["title"],
-                "description": row["description"],
-                # alt-описание картинки от ИИ (миграция 0003); клиенты
-                # подставляют его в alt/accessibilityLabel, при пустом — название
-                "alt": (row["alt"] if "alt" in row.keys() else "") or "",
-                "category": row["category"],
-                "tags": json.loads(row["tags"]),
-                "author": author,
-                "authorAvatar": user["avatar_url"] if user else None,
-                "userId": row["user_id"],
-                "width": row["width"],
-                "height": row["height"],
-                "seed": row["id"],
-                "likes": like_counts[row["id"]],
-                "saves": save_counts[row["id"]],
-                "sourceUrl": source,
-                "status": status_of(row),
-                "publishedAt": (
-                    int(row["published_at"] * 1000)
-                    if "published_at" in row.keys() and row["published_at"]
-                    else None
-                ),
-                # пустой массив = пин без носителей (внешний, созданный до
-                # функции слайдов): клиент тогда живёт на sourceUrl
-                "slides": slides_map.get(row["id"], []),
-            }
-        )
+        card = {
+            "id": row["id"],
+            "title": row["title"],
+            "description": row["description"],
+            # alt-описание картинки от ИИ (миграция 0003); клиенты
+            # подставляют его в alt/accessibilityLabel, при пустом — название
+            "alt": (row["alt"] if "alt" in row.keys() else "") or "",
+            "category": row["category"],
+            "tags": json.loads(row["tags"]),
+            "author": author,
+            "authorAvatar": user["avatar_url"] if user else None,
+            "userId": row["user_id"],
+            "width": row["width"],
+            "height": row["height"],
+            "seed": row["id"],
+            "likes": like_counts[row["id"]],
+            "saves": save_counts[row["id"]],
+            "sourceUrl": source,
+            "status": status_of(row),
+            "publishedAt": (
+                int(row["published_at"] * 1000)
+                if "published_at" in row.keys() and row["published_at"]
+                else None
+            ),
+            # пустой массив = пин без носителей (внешний, созданный до
+            # функции слайдов): клиент тогда живёт на sourceUrl
+            "slides": slides_map.get(row["id"], []),
+        }
+        # Атрибуция «Сохранить по ссылке»: только у пинов, у которых есть
+        # канонический адрес/лицензия. Старые загрузки не получают лишних полей.
+        if "license" in keys and row["license"]:
+            card["license"] = row["license"]
+        if "license_url" in keys and row["license_url"]:
+            card["licenseUrl"] = row["license_url"]
+        if "canonical_url" in keys and row["canonical_url"]:
+            page_url = row["canonical_url"]
+            card["pageUrl"] = page_url
+            host = urllib.parse.urlsplit(page_url).hostname or ""
+            if host:
+                card["provider"] = host.removeprefix("www.")
+        result.append(card)
     return result
 
 
@@ -408,11 +419,60 @@ def create_media(
     return pin
 
 
-def create_from_url(user_id: str, body: PinFromUrlBody) -> dict:
+def _safe_page_url(raw: str) -> str:
+    """Канонический адрес страницы для атрибуции: только http(s) и без
+    управляющих схем вроде javascript:/data: (попадает в href и JSON-LD)."""
+    if not raw:
+        return ""
+    try:
+        parts = urllib.parse.urlsplit(raw.strip())
+    except ValueError:
+        return ""
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return ""
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))[:1000]
+
+
+def create_from_url(
+    user_id: str, body: PinFromUrlBody, page_meta: dict | None = None
+) -> tuple[dict, bool]:
     """Пин с картинкой на внешнем хостинге: файл не скачиваем, только
     записываем ссылку. Хост картинки должен быть в разрешённых —
-    раздача всё равно идёт через наш прокси /api/img."""
-    url = body.source_url.strip()
+    раздача всё равно идёт через наш прокси /api/img.
+
+    page_meta приходит от backend/pagereader.py для «Сохранить по ссылке»;
+    без него сохраняется обратная совместимость со старым source_url картинки.
+    Возвращает (карточка, признак дубля).
+    """
+    page_url = ""
+    license_text = ""
+    license_url = ""
+    fetch_status = ""
+    fetched_at: float | None = None
+    phash = ""
+    if page_meta is not None:
+        url = (page_meta.get("image_url") or "").strip()
+        title = body.title.strip() or (page_meta.get("title") or "").strip() or "Без названия"
+        description = body.description.strip() or (page_meta.get("description") or "").strip()
+        width = body.width if body.width > 0 else int(page_meta.get("width") or 800)
+        height = body.height if body.height > 0 else int(page_meta.get("height") or 1000)
+        page_url = _safe_page_url(
+            str(page_meta.get("canonical_url") or page_meta.get("page_url") or body.page_url or "")
+        )
+        license_text = (page_meta.get("license") or "").strip()[:60]
+        license_url = _safe_page_url(str(page_meta.get("license_url") or ""))[:500]
+        fetch_status = (page_meta.get("fetch_status") or "ok")[:40]
+        fetched_at = page_meta.get("fetched_at")
+        if not isinstance(fetched_at, (int, float)):
+            fetched_at = time.time()
+        phash = (page_meta.get("phash") or "").strip()[:32]
+    else:
+        url = body.source_url.strip()
+        title = body.title.strip() or "Без названия"
+        description = body.description.strip()
+        width = body.width if body.width > 0 else 800
+        height = body.height if body.height > 0 else 1000
+        page_url = _safe_page_url(body.page_url.strip())
     if not url.startswith("https://"):
         raise HTTPException(400, "url must be https")
     # гнилые скобки («https://[1.2.3.4]/x») — urlsplit бросает ValueError:
@@ -427,29 +487,69 @@ def create_from_url(user_id: str, body: PinFromUrlBody) -> dict:
     pin_id = f"up-{uuid.uuid4().hex}"
     gated = processing_enabled()
     now = time.time()
+    title = (title.strip() or "Без названия")[:120]
+    description = description.strip()[:2000]
+    category = body.category.strip()[:40]
+    tags_json = json.dumps(body.tags[:8], ensure_ascii=False)
+    width = max(1, min(width, 20000))
+    height = max(1, min(height, 20000))
     with connection() as conn:
-        conn.execute(
-            "insert into pins (id, user_id, title, description, category, tags, width, height, file, source_url, status, published_at, created_at) "
-            "values (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)",
-            (
-                pin_id,
-                user_id,
-                (body.title.strip() or "Без названия")[:120],
-                body.description.strip()[:2000],
-                body.category.strip()[:40],
-                json.dumps(body.tags[:8], ensure_ascii=False),
-                max(1, min(body.width, 20000)),
-                max(1, min(body.height, 20000)),
-                url,
-                "processing" if gated else "published",
-                None if gated else now,
-                now,
-            ),
-        )
+        existing = None
+        if page_url:
+            existing = conn.execute(
+                "select * from pins where user_id = ? and canonical_url = ? limit 1",
+                (user_id, page_url),
+            ).fetchone()
+        if existing is None and phash:
+            existing = conn.execute(
+                "select * from pins where user_id = ? and phash = ? limit 1",
+                (user_id, phash),
+            ).fetchone()
+        if existing is not None:
+            return pin_json(conn, existing), True
+        try:
+            conn.execute(
+                "insert into pins (id, user_id, title, description, category, tags, width, height, "
+                "file, source_url, status, published_at, created_at, license, license_url, "
+                "canonical_url, fetch_status, fetched_at, is_external, phash) "
+                "values (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    pin_id,
+                    user_id,
+                    title,
+                    description,
+                    category,
+                    tags_json,
+                    width,
+                    height,
+                    url,
+                    "processing" if gated else "published",
+                    None if gated else now,
+                    now,
+                    license_text,
+                    license_url,
+                    page_url,
+                    fetch_status,
+                    fetched_at,
+                    1,
+                    phash,
+                ),
+            )
+        except sqlite3.IntegrityError:
+            # гонка двух одновременных сохранений той же страницы: уникальный
+            # индекс уже содержит строку — отдаём её, а не плодим копии
+            if page_url:
+                existing = conn.execute(
+                    "select * from pins where user_id = ? and canonical_url = ? limit 1",
+                    (user_id, page_url),
+                ).fetchone()
+            if existing is not None:
+                return pin_json(conn, existing), True
+            raise
         init_processing_steps(conn, pin_id)
         row = row_by_id(conn, pin_id)
         pin = pin_json(conn, row)
-    return pin
+    return pin, False
 
 
 def update(user_id: str, pin_id: str, body: PinUpdateBody) -> dict:
