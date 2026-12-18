@@ -8,6 +8,7 @@ import { cookies } from "next/headers";
 import type { Metadata } from "next";
 import { SESSION_COOKIE, getFeedPage } from "@/lib/server/feed";
 import { HomeFeed } from "@/components/feed/HomeFeed";
+import { AppBanner } from "@/components/layout/AppBanner";
 import { PopularTags } from "@/components/ui/PopularTags";
 import { SkeletonGrid } from "@/components/ui/SkeletonGrid";
 import { CATEGORY_BY_NAME, categoryHref } from "@/lib/categories";
@@ -43,7 +44,12 @@ async function HomeContent({ searchParams }: Props) {
   const first = await getFeedPage({ category, session });
   return (
     <>
-      <HomeFeed category={category} initialPins={first.pins} initialCursor={first.nextCursor} />
+      <HomeFeed
+        category={category}
+        initialPins={first.pins}
+        initialCursor={first.nextCursor}
+        promo={<AppBanner />}
+      />
       {/* Тренды под лентой: ссылки на страницы тегов, данные бэкенда */}
       <PopularTags />
     </>

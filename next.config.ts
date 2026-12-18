@@ -229,6 +229,8 @@ const nextConfig: NextConfig = {
       // хотя на экране это 36 и 64 px. Через оптимизатор те же пиксели весят
       // единицы килобайт (см. docs/performance.md).
       { pathname: "/logo-mark.png" },
+      // Иллюстрация баннера «Скачать приложение» на главной.
+      { pathname: "/brand/app-banner.jpg" },
     ],
   },
 };

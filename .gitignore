@@ -71,3 +71,6 @@ __pycache__/
 # int8-ONNX (~150 МБ), bpe.model и config.json — в git, чтобы свежий clone
 # работал без скачивания и экспорта
 /backend/models/ruclip-b32/pytorch_model.bin
+
+# APK приложения: 100+ МБ, GitHub не принимает такие файлы в коммит
+/public/downloads/*.apk

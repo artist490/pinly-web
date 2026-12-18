@@ -8,7 +8,7 @@ import { InfiniteFeed } from "@/components/feed/InfiniteFeed";
 import { SubscriptionsFeed } from "@/components/feed/SubscriptionsFeed";
 import type { Pin } from "@/lib/pin";
 import { track } from "@/lib/track";
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 
 export function HomeFeed({
   category,
@@ -17,6 +17,7 @@ export function HomeFeed({
   initialCursor,
   heading,
   intro,
+  promo,
 }: {
   category?: string;
   feed?: string;
@@ -26,6 +27,8 @@ export function HomeFeed({
   // для поисковика — набор картинок. На главной он остаётся скрытым.
   heading?: string;
   intro?: string;
+  /** Серверный блок над лентой (баннер приложения на главной). */
+  promo?: ReactNode;
 }) {
   const subscriptions = feed === "subscriptions";
 
@@ -49,6 +52,7 @@ export function HomeFeed({
         {heading ?? (subscriptions ? "Лента подписок" : "Лента идей Pinly")}
       </h1>
       <CategoryChips active={category} feed={feed} />
+      {promo}
       <div className="mx-auto w-full max-w-shell-wide px-4">
         {intro && (
           <p className="max-w-shell-text pb-6 text-sm leading-relaxed text-muted sm:text-[15px]">
