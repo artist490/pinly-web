@@ -9,6 +9,7 @@ import { apiLogin } from "@/lib/api/auth";
 import { ApiError, isStatus } from "@/lib/api/http";
 import { AuthError, AuthShell, AuthSubmit } from "@/components/auth/AuthShell";
 import { EmailCodeStep } from "@/components/auth/EmailCodeStep";
+import { WbChatVerifyStep } from "@/components/auth/WbChatVerifyStep";
 import { QrLogin } from "@/components/auth/QrLogin";
 import { useAuthFlow } from "@/components/auth/useAuthFlow";
 import { Field } from "@/components/ui/Field";
@@ -28,6 +29,8 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   // пароль верный, но почта не подтверждена: показываем ввод кода
   const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  // второй шаг: код из письма ИЛИ активация через WB Chat-бота
+  const [wbChatMode, setWbChatMode] = useState(false);
   const { busy, error, start, finish, fail, stop } = useAuthFlow();
 
   const signIn = async (e: React.FormEvent) => {
@@ -66,12 +69,35 @@ export default function LoginPage() {
       linkLabel="Зарегистрируйтесь"
     >
       {pendingEmail ? (
-        <EmailCodeStep
-          email={pendingEmail}
-          intro="Почта ещё не подтверждена. Мы отправили новый код на"
-          onVerified={done}
-          onBack={() => setPendingEmail(null)}
-        />
+        wbChatMode ? (
+          <WbChatVerifyStep
+            email={pendingEmail}
+            password={password}
+            onVerified={done}
+            onBack={() => setWbChatMode(false)}
+          />
+        ) : (
+          <>
+            <EmailCodeStep
+              email={pendingEmail}
+              intro="Почта ещё не подтверждена. Мы отправили новый код на"
+              onVerified={done}
+              onBack={() => setPendingEmail(null)}
+            />
+            <div className="mt-4 flex items-center gap-3 text-xs text-muted">
+              <span className="h-px flex-1 bg-border-soft" />
+              или подтвердите через WB Chat
+              <span className="h-px flex-1 bg-border-soft" />
+            </div>
+            <button
+              type="button"
+              onClick={() => setWbChatMode(true)}
+              className="mt-2 w-full min-h-11 rounded-full border border-border-soft px-5 text-sm font-semibold hover:bg-surface-hover"
+            >
+              Активировать аккаунт через WB Chat
+            </button>
+          </>
+        )
       ) : (
         <>
       <form onSubmit={signIn} className="mt-8 space-y-4">

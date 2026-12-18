@@ -60,6 +60,47 @@ export async function apiVerifyEmail(email: string, code: string): Promise<Accou
   return data.user;
 }
 
+// --- подтверждение почты через WB Chat-бота (backend/routers/auth.py) -----
+
+export type WbChatVerifyStart = {
+  /** Почта уже подтверждена — сессию можно забирать без кода. */
+  alreadyVerified: boolean;
+  /** Одноразовый код для команды /start КОД в боте. */
+  code?: string;
+  /** Когда код протухнет (мс с эпохи). */
+  expiresAt?: number;
+  /** Имя бота для инструкции на экране. */
+  botName?: string;
+  /** Ссылка на бота для кнопки, если настроена (PINLY_WBCHAT_BOT_URL). */
+  botUrl?: string;
+};
+
+/** Начать активацию: сервер шлёт себе в бот одноразовый код под этот аккаунт.
+ *  403/503 — бот выключен или нет пары email+пароль (пароль обязателен: без
+ *  него чужой адрес можно было бы подтвердить только по email). */
+export async function apiWbChatVerifyStart(
+  email: string,
+  password: string,
+): Promise<WbChatVerifyStart> {
+  return requestJson<WbChatVerifyStart>("/api/auth/wbchat/start", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+/** Забрать сессию после того, как бот погасил код (человек отправил
+ *  /start КОД в чат). pending — бот ещё не подтвердил, пробуем позже. */
+export type WbChatVerifyClaim =
+  | { status: "pending" }
+  | { status: "ok"; user: AccountUser; token?: string };
+
+export async function apiWbChatVerifyClaim(code: string): Promise<WbChatVerifyClaim> {
+  return requestJson<WbChatVerifyClaim>("/api/auth/wbchat/claim", {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+}
+
 /** Запросить письмо ещё раз. Ответ не зависит от того, есть ли аккаунт. */
 export async function apiResendCode(email: string): Promise<void> {
   await requestJson("/api/auth/resend-code", {

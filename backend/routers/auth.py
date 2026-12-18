@@ -60,7 +60,7 @@ def auth_register(
     имея к нему доступа, и получить права владельца по PINLY_OWNER_EMAIL.
     """
     ratelimit.rate_limit(request, "auth")
-    verify = accounts.email_verification_required()
+    verify = accounts.verification_required()
     row = accounts.register(
         body.email, body.password, body.display_name, body.consent, request.headers.get("user-agent")
     )
@@ -146,7 +146,7 @@ def auth_login(
     # общий бакет превращал перебор в блокировку входа для всех сразу
     ratelimit.rate_limit_key(f"auth-email:{body.email.strip().lower()}", 20, 300.0)
     row = accounts.login(body.email, body.password)
-    if not accounts.email_verification_required():
+    if not accounts.verification_required():
         # проверка отключена: аккаунт, оставшийся неподтверждённым раньше, доверием пользуется сразу
         accounts.mark_verified(row["id"])
         row = accounts.user_by_id(row["id"]) or row

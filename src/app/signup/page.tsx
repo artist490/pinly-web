@@ -9,6 +9,7 @@ import { apiRegister } from "@/lib/api/auth";
 import { isStatus } from "@/lib/api/http";
 import { AuthError, AuthShell, AuthSubmit } from "@/components/auth/AuthShell";
 import { EmailCodeStep } from "@/components/auth/EmailCodeStep";
+import { WbChatVerifyStep } from "@/components/auth/WbChatVerifyStep";
 import { useAuthFlow } from "@/components/auth/useAuthFlow";
 import { track } from "@/lib/track";
 import { Field } from "@/components/ui/Field";
@@ -30,6 +31,10 @@ export default function SignupPage() {
   const [consent, setConsent] = useState(false);
   // адрес, на который ушёл код: пока он задан, показываем второй шаг
   const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  // второй шаг: подтверждение кодом из письма ИЛИ активация через WB Chat-бота
+  // (при включённом боте регистрация должна привязать чат — поэтому по
+  // умолчанию идём через WB Chat, код из письма остаётся запасным путём)
+  const [wbChatMode, setWbChatMode] = useState(true);
   const { busy, error, start, finish, fail, stop } = useAuthFlow();
 
   // Событие было объявлено с самого начала и ниоткуда не вызывалось: без него
@@ -97,12 +102,35 @@ export default function SignupPage() {
       linkLabel="Войти"
     >
       {pendingEmail ? (
-        <EmailCodeStep
-          email={pendingEmail}
-          intro="Мы отправили шестизначный код на"
-          onVerified={complete}
-          onBack={() => setPendingEmail(null)}
-        />
+        wbChatMode ? (
+          <WbChatVerifyStep
+            email={pendingEmail}
+            password={password}
+            onVerified={complete}
+            onBack={() => setWbChatMode(false)}
+          />
+        ) : (
+          <>
+            <EmailCodeStep
+              email={pendingEmail}
+              intro="Мы отправили шестизначный код на"
+              onVerified={complete}
+              onBack={() => setPendingEmail(null)}
+            />
+            <div className="mt-4 flex items-center gap-3 text-xs text-muted">
+              <span className="h-px flex-1 bg-border-soft" />
+              или подтвердите через WB Chat
+              <span className="h-px flex-1 bg-border-soft" />
+            </div>
+            <button
+              type="button"
+              onClick={() => setWbChatMode(true)}
+              className="mt-2 w-full min-h-11 rounded-full border border-border-soft px-5 text-sm font-semibold hover:bg-surface-hover"
+            >
+              Активировать аккаунт через WB Chat
+            </button>
+          </>
+        )
       ) : (
         <form onSubmit={signUp} className="mt-8 space-y-4">
         <Field

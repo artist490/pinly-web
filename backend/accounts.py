@@ -89,7 +89,7 @@ def register(
     now = time.time()
     password_hash = hash_password(password)
     name = display_name.strip()[:60]
-    verified = 0 if email_verification_required() else 1
+    verified = 0 if verification_required() else 1
     try:
         with connection() as conn:
             existing = conn.execute(
@@ -150,6 +150,19 @@ def email_verification_required() -> bool:
     if os.environ.get("PINLY_ENV", "").strip().lower() == "production":
         return True
     return os.environ.get("PINLY_EMAIL_VERIFICATION", "1").strip() != "0"
+
+
+def verification_required() -> bool:
+    """Нужно ли подтверждение до выдачи сессии (код из письма ИЛИ привязка
+    WB Chat-бота). Каждая проверка по отдельности может быть выключена
+    (PINLY_EMAIL_VERIFICATION=0, бот выключен) — гейт всё равно срабатывает,
+    если включён хотя бы один канал. Отвечает на «до чего допускать аккаунт».
+    """
+    if email_verification_required():
+        return True
+    from . import wbchat
+
+    return wbchat.enabled()
 
 
 def mark_verified(user_id: str) -> None:

@@ -148,6 +148,20 @@ def assess(
 
     types = {item["type"] for item in violations}
     report_reason = "offensive" if "toxicity" in types else "spam"
+
+    # Лексиконный мат (отдельным словом или слитно, в т.ч. после leet/punct):
+    # нейросеть такие пропускает (разбавление длинным контекстом и мусорный
+    # BPE-токен при склейке). Принудительно в токсичность, если текст вообще
+    # был. Не срабатывает при выключенных весах — вердикт pass выше по коду.
+    if text and "toxicity" not in types:
+        hits = normalize.profanity_hits(text)
+        if hits:
+            violations.append(
+                {"type": "toxicity", "score": 0.99, "label": "нецензурная лексика"}
+            )
+            types.add("toxicity")
+            report_reason = "offensive"
+            summaries.append("нецензурная лексика (лексикон)")
     return {
         **result,
         "thresholds": limits,
