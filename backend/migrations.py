@@ -211,6 +211,22 @@ MIGRATIONS: list[Migration] = [
             "create index if not exists wbchat_link_codes_user_idx on wbchat_link_codes (user_id)",
         ),
     ),
+    Migration(
+        "0010-wbchat-verification",
+        "Подтверждение почты через WB Chat: одноразовые коды",
+        (
+            "create table if not exists wbchat_verifications ("
+            "  code_hash   text primary key,"
+            "  user_id     text not null references users(id) on delete cascade,"
+            "  expires_at  real not null,"
+            "  created_at  real not null,"
+            "  consumed_at real,"
+            "  claimed_at  real"
+            ")",
+            "create index if not exists wbchat_verifications_user_idx "
+            "on wbchat_verifications (user_id)",
+        ),
+    ),
 ]
 
 

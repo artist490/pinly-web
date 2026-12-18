@@ -150,6 +150,129 @@ def link_from_code(chat_id: int, raw_code: str) -> tuple[str, sqlite3.Row | None
     return "ok", user
 
 
+# --- подтверждение почты через WB Chat ---
+
+
+def _verification_digest(user_id: str, code: str) -> str:
+    return hmac.new(
+        signing_secret(),
+        f"wbchat-verify:{user_id}:{code}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def create_verification_code(user_id: str) -> dict:
+    """Код подтверждения почты для уже проверенной пары email+password.
+
+    Отдельная таблица, а не wbchat_link_codes: привязка уведомлений требует
+    подтверждённого адреса, а здесь адрес как раз и подтверждается.
+    """
+    now = time.time()
+    expires_at = now + LINK_CODE_TTL_S
+    for _ in range(5):
+        code = secrets.token_hex(LINK_CODE_LEN // 2).upper()
+        digest = _verification_digest(user_id, code)
+        try:
+            with connection() as conn:
+                conn.execute("delete from wbchat_verifications where user_id = ?", (user_id,))
+                conn.execute(
+                    "insert into wbchat_verifications (code_hash, user_id, expires_at, created_at) "
+                    "values (?, ?, ?, ?)",
+                    (digest, user_id, expires_at, now),
+                )
+            return {
+                "code": code,
+                "expiresAt": int(expires_at * 1000),
+                "botName": bot_name(),
+                "botUrl": bot_url(),
+            }
+        except sqlite3.IntegrityError:
+            continue
+    raise RuntimeError("не удалось подобрать код подтверждения")
+
+
+def bot_url() -> str:
+    """Ссылка на бота, если она настроена; иначе пусто — UI даст инструкцию."""
+    return (os.environ.get("PINLY_WBCHAT_BOT_URL") or "").strip()
+
+
+def _find_verification(conn, raw_code: str, *, consumed: bool | None):
+    code = (raw_code or "").strip().upper()
+    if not code or len(code) > MAX_CODE_LEN:
+        return None
+    now = time.time()
+    sql = (
+        "select * from wbchat_verifications "
+        "where claimed_at is null and expires_at >= ?"
+    )
+    if consumed is True:
+        sql += " and consumed_at is not null"
+    elif consumed is False:
+        sql += " and consumed_at is null"
+    rows = conn.execute(sql, (now,)).fetchall()
+    for row in rows:
+        if hmac.compare_digest(row["code_hash"], _verification_digest(row["user_id"], code)):
+            return row
+    return None
+
+
+def verify_email_from_code(chat_id: int, raw_code: str) -> tuple[str, sqlite3.Row | None]:
+    """Погасить код подтверждения и пометить адрес подтверждённым.
+
+    Заодно привязывает чат: человек уже написал боту, и повторно просить
+    код в настройках ради уведомлений было бы странно.
+    """
+    now = time.time()
+    with connection() as conn:
+        row = _find_verification(conn, raw_code, consumed=False)
+        if row is None:
+            return "invalid", None
+        user = conn.execute("select * from users where id = ?", (row["user_id"],)).fetchone()
+        if user is None or user["is_blocked"]:
+            return "invalid", None
+        conn.execute(
+            "update wbchat_verifications set consumed_at = ? where code_hash = ?",
+            (now, row["code_hash"]),
+        )
+        conn.execute(
+            "update users set email_verified = 1 where id = ?", (user["id"],)
+        )
+        conn.execute(
+            "delete from wbchat_links where user_id = ? or chat_id = ?",
+            (user["id"], int(chat_id)),
+        )
+        conn.execute(
+            "insert into wbchat_links (user_id, chat_id, created_at) values (?, ?, ?)",
+            (user["id"], int(chat_id), now),
+        )
+        conn.execute("delete from email_codes where user_id = ? and consumed_at is null", (user["id"],))
+        user = conn.execute("select * from users where id = ?", (user["id"],)).fetchone()
+    return "ok", user
+
+
+def claim_verification(raw_code: str) -> tuple[str, sqlite3.Row | None]:
+    """Забрать сессию после подтверждения ботом.
+
+    pending — код ещё не отправлен боту или бот не успел его погасить.
+    ok — адрес подтверждён, код гасится окончательно и повторно не сработает.
+    """
+    now = time.time()
+    with connection() as conn:
+        row = _find_verification(conn, raw_code, consumed=None)
+        if row is None:
+            return "invalid", None
+        user = conn.execute("select * from users where id = ?", (row["user_id"],)).fetchone()
+        if user is None or user["is_blocked"] or not user["email_verified"]:
+            return "pending", None
+        conn.execute(
+            "update wbchat_verifications set claimed_at = ? where code_hash = ?",
+            (now, row["code_hash"]),
+        )
+        conn.execute("delete from wbchat_verifications where user_id = ? and code_hash <> ?",
+                     (row["user_id"], row["code_hash"]))
+    return "ok", user
+
+
 def linked_chat(user_id: str) -> int | None:
     """Чат для уведомлений пользователя; забаненный/неподтверждённый — молчит."""
     with connection() as conn:
@@ -196,6 +319,7 @@ def remove_user_rows(conn: sqlite3.Connection, user_id: str) -> None:
     """Чистка при удалении аккаунта (erasure.py): ссылки и коды уходят."""
     conn.execute("delete from wbchat_links where user_id = ?", (user_id,))
     conn.execute("delete from wbchat_link_codes where user_id = ?", (user_id,))
+    conn.execute("delete from wbchat_verifications where user_id = ?", (user_id,))
 
 
 # --- личные уведомления ---

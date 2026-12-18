@@ -224,11 +224,26 @@ async def _on_message(msg: dict) -> None:
                     lines.append("\n" + ADMIN_HELP)
                 await wbchat_api.send_message(chat_id, "\n".join(lines))
             else:
-                await wbchat_api.send_message(
-                    chat_id,
-                    "Код не подошёл: он неверный, уже использован или истёк. "
-                    f"Новый код — в настройках: {_settings_hint()}",
-                )
+                # Не код привязки — возможно, это код подтверждения почты:
+                # человек мог выбрать в приложении «Подтвердить через WB Chat».
+                verify_result, verified = wbchat.verify_email_from_code(chat_id, arg)
+                if verify_result == "ok" and verified is not None:
+                    await wbchat_api.send_message(
+                        chat_id,
+                        "\n".join(
+                            [
+                                f"Почта подтверждена. Чат привязан к аккаунту «{_account_label(verified)}».",
+                                "Вернитесь в приложение — вход завершится автоматически.",
+                                "Уведомления Pinly будут приходить сюда. Отвязать чат: /stop.",
+                            ]
+                        ),
+                    )
+                else:
+                    await wbchat_api.send_message(
+                        chat_id,
+                        "Код не подошёл: он неверный, уже использован или истёк. "
+                        f"Новый код — в приложении или настройках: {_settings_hint()}",
+                    )
             return
         if user is not None:
             lines = [

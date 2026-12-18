@@ -45,6 +45,19 @@ class ResendCodeBody(BaseModel):
     email: str
 
 
+class WbChatVerifyStartBody(BaseModel):
+    """Подтверждение почты через WB Chat: пара email+password, как у входа."""
+
+    email: str
+    password: str
+
+
+class WbChatVerifyClaimBody(BaseModel):
+    """Одноразовый код, который человек отправил боту командой /start."""
+
+    code: str
+
+
 class ChangePasswordBody(BaseModel):
     """Смена пароля требует старый: угнанная сессия без него бессильна."""
 

@@ -70,6 +70,15 @@ _TASKS = (
         ),
         "коды привязки WB Chat: использованные и истёкшие",
     ),
+    (
+        "wbchat_verifications",
+        "(consumed_at is not null and consumed_at < ?) or (expires_at < ?)",
+        lambda: (
+            time.time() - CODE_CONSUMED_DAYS * 86400,
+            time.time() - CODE_ANY_DAYS * 86400,
+        ),
+        "коды подтверждения почты через WB Chat: использованные и истёкшие",
+    ),
 )
 
 

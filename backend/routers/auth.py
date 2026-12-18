@@ -15,7 +15,7 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse
 
-from .. import accounts, erasure, export_data, mail, password_reset, qrlogin, ratelimit, session, verification
+from .. import accounts, erasure, export_data, mail, password_reset, qrlogin, ratelimit, session, verification, wbchat
 from ..deps import current_user, session_payload
 from ..schemas import (
     ChangePasswordBody,
@@ -28,6 +28,8 @@ from ..schemas import (
     ResendCodeBody,
     ResetPasswordBody,
     VerifyEmailBody,
+    WbChatVerifyClaimBody,
+    WbChatVerifyStartBody,
 )
 
 router = APIRouter()
@@ -155,6 +157,44 @@ def auth_login(
         # не уходило, хотя старый код уже был погашен.
         _send_code(background, row["email"], verification.issue(row))
         return JSONResponse(status_code=403, content={"detail": "email_not_verified"})
+    token = session.set_session_cookie(
+        request, response, row["id"], row["email"], row["session_version"]
+    )
+    return {"user": accounts.user_json(row), "token": token}
+
+
+@router.post("/api/auth/wbchat/start")
+def auth_wbchat_start(body: WbChatVerifyStartBody, request: Request) -> dict:
+    """Начать подтверждение почты через WB Chat.
+
+    Пароль обязателен: иначе, зная только чужой email, можно было бы получить
+    код и подтвердить адрес. Ответ не раскрывает, подтверждён ли аккаунт, —
+    для уже подтверждённого просто возвращаем alreadyVerified.
+    """
+    if not wbchat.enabled():
+        raise HTTPException(503, "wbchat_disabled")
+    ratelimit.rate_limit(request, "auth")
+    ratelimit.rate_limit_key(f"auth-email:{body.email.strip().lower()}", 20, 300.0)
+    row = accounts.login(body.email, body.password)
+    if row["email_verified"]:
+        return {"alreadyVerified": True}
+    issued = wbchat.create_verification_code(row["id"])
+    return {"alreadyVerified": False, **issued}
+
+
+@router.post("/api/auth/wbchat/claim", response_model=None)
+def auth_wbchat_claim(
+    body: WbChatVerifyClaimBody, request: Request, response: Response
+) -> dict | JSONResponse:
+    """Забрать сессию после того, как бот погасил код подтверждения."""
+    ratelimit.rate_limit(request, "auth-verify", limit=60, window_s=600.0)
+    status, row = wbchat.claim_verification(body.code)
+    if status == "pending":
+        return {"status": "pending"}
+    if status != "ok" or row is None:
+        raise HTTPException(400, "invalid_code")
+    if row["is_blocked"]:
+        raise HTTPException(403, "blocked")
     token = session.set_session_cookie(
         request, response, row["id"], row["email"], row["session_version"]
     )
