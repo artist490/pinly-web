@@ -27,6 +27,7 @@ import { MasonryGrid } from "@/components/ui/MasonryGrid";
 import { OwnerControls } from "@/components/pin/OwnerControls";
 import { ACTION_BUTTON, PinActions } from "@/components/pin/PinActions";
 import { ReactionBar } from "@/components/pin/ReactionBar";
+import { SaversRow } from "@/components/pin/SaversRow";
 import { PinProcessingProgress } from "@/components/pin/PinProcessingProgress";
 import { ReportButton } from "@/components/report/ReportButton";
 import { SaveControls } from "@/components/pin/SaveControls";
@@ -358,6 +359,8 @@ export function PinDetail({ pin, related }: { pin: Pin; related: Pin[] }) {
               </li>
             ))}
           </ul>
+
+          <SaversRow pinId={pin.id} />
 
           {/* Реакции — отклик на прочитанное, поэтому после заголовка и описания. */}
           <ReactionBar pinId={pin.id} />

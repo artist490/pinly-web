@@ -7,8 +7,15 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from .. import boards, notifications, pins, ratelimit
-from ..deps import current_user
-from ..schemas import AIBoardBody, MAX_PIN_DATA_BYTES, BoardTitleBody, pin_card_json
+from ..deps import current_user, optional_user
+from ..schemas import (
+    AIBoardBody,
+    BoardCollaboratorBody,
+    BoardPostBody,
+    BoardTitleBody,
+    MAX_PIN_DATA_BYTES,
+    pin_card_json,
+)
 
 router = APIRouter()
 
@@ -91,3 +98,55 @@ def board_secret(board_id: str, user: sqlite3.Row = Depends(current_user)) -> di
 @router.get("/api/boards/{board_id}/public")
 def board_public(board_id: str) -> dict:
     return {"board": boards.public_board(board_id)}
+
+
+@router.post("/api/boards/{board_id}/post")
+def board_post_publish(
+    board_id: str,
+    body: BoardPostBody,
+    user: sqlite3.Row = Depends(current_user),
+) -> dict:
+    board = boards.publish_post(user["id"], board_id, body.text)
+    for follower_id in boards.post_followers(user["id"]):
+        notifications.notify_board_post(user["id"], follower_id, board_id)
+    return {"board": board}
+
+
+@router.delete("/api/boards/{board_id}/post")
+def board_post_unpublish(
+    board_id: str, user: sqlite3.Row = Depends(current_user)
+) -> Response:
+    boards.unpublish_post(user["id"], board_id)
+    return Response(status_code=204)
+
+
+@router.post("/api/boards/{board_id}/collaborators")
+def board_collaborators_add(
+    board_id: str,
+    body: BoardCollaboratorBody,
+    user: sqlite3.Row = Depends(current_user),
+) -> dict:
+    collaborators = boards.add_collaborator(user["id"], board_id, body.user_id)
+    notifications.notify_board_invite(user["id"], body.user_id, board_id)
+    return {"collaborators": collaborators}
+
+
+@router.delete("/api/boards/{board_id}/collaborators/{user_id}")
+def board_collaborators_remove(
+    board_id: str,
+    user_id: str,
+    user: sqlite3.Row = Depends(current_user),
+) -> Response:
+    boards.remove_collaborator(user["id"], board_id, user_id)
+    return Response(status_code=204)
+
+
+@router.get("/api/boards/{board_id}/similar")
+def board_similar(
+    board_id: str,
+    limit: int = 12,
+    user: sqlite3.Row | None = Depends(optional_user),
+) -> dict:
+    """Пины, похожие на всю доску (усреднённый вектор её пинов)."""
+    viewer = user["id"] if user else None
+    return {"pins": pins.similar_to_board(board_id, viewer, limit)}

@@ -6,7 +6,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from .. import boards, likes, notifications, ratelimit, reactions
-from ..deps import current_user, session_payload
+from ..deps import current_user, optional_user
 from ..schemas import MAX_PIN_ID_LEN
 
 router = APIRouter()
@@ -48,12 +48,13 @@ def likes_delete(
 
 
 @router.get("/api/pin/{pin_id}/reactions")
-def reactions_get(pin_id: str, request: Request) -> dict:
+def reactions_get(
+    pin_id: str, user: sqlite3.Row | None = Depends(optional_user)
+) -> dict:
     """Счётчики реакций и свои реакции. Без сессии — только счётчики."""
     if len(pin_id) > MAX_PIN_ID_LEN:
         raise HTTPException(400, "bad pin_id")
-    payload = session_payload(request)
-    viewer = payload.get("sub") if payload else None
+    viewer = user["id"] if user else None
     return reactions.summary(pin_id, viewer)
 
 
@@ -87,13 +88,13 @@ TASTE_SAMPLE = 500
 
 
 @router.get("/api/taste/pins")
-def taste_pins(request: Request) -> dict:
+def taste_pins(user: sqlite3.Row | None = Depends(optional_user)) -> dict:
     """Лайки и сохранения пользователя: по этим id Node-лента строит
-    вектор вкуса (умная лента). Без сессии — пустой список, не 401."""
-    payload = session_payload(request)
-    if not payload or "sub" not in payload:
+    вектор вкуса (умная лента). Без сессии — пустой список, не 401.
+    Отозванный/забаненный/неподтверждённый токен пользователем не считается."""
+    if user is None:
         return {"userId": None, "likeIds": [], "saveIds": []}
-    user_id = payload["sub"]
+    user_id = user["id"]
     return {
         "userId": user_id,
         "likeIds": likes.list_pin_ids(user_id, TASTE_SAMPLE),

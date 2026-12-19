@@ -26,10 +26,14 @@ const ACTION: Record<NotificationType, string> = {
   comment: "прокомментировал ваш пин",
   inspired: "вдохновился вашим пином",
   useful: "отметил ваш пин как полезный",
+  want: "хочет повторить ваш пин",
+  mention: "упомянул вас в комментарии",
   reply: "ответил на ваш комментарий",
   comment_like: "оценил ваш комментарий",
   group_pin: "добавил пин в вашу группу",
   group_poster: "дал вам право публиковать в группе",
+  board_post: "опубликовал новую подборку",
+  board_invite: "пригласил вас в соавторы доски",
   // системные: рендерятся без имени актора (актор — сам владелец)
   pin_published: "Ваш пин опубликован",
   pin_rejected: "Пин отклонён модерацией",
@@ -78,6 +82,18 @@ function TypeIcon({ type }: { type: NotificationType }) {
           <IconCheck {...icon} />
         </span>
       );
+    case "want":
+      return (
+        <span className={`${cls} bg-surface text-foreground`}>
+          <IconImage {...icon} />
+        </span>
+      );
+    case "mention":
+      return (
+        <span className={`${cls} bg-surface text-foreground`}>
+          <IconComment {...icon} />
+        </span>
+      );
     case "reply":
       return (
         <span className={`${cls} bg-surface text-foreground`}>
@@ -102,6 +118,18 @@ function TypeIcon({ type }: { type: NotificationType }) {
           <IconUserPlus {...icon} />
         </span>
       );
+    case "board_post":
+      return (
+        <span className={`${cls} bg-surface text-foreground`}>
+          <IconFolder {...icon} />
+        </span>
+      );
+    case "board_invite":
+      return (
+        <span className={`${cls} bg-surface text-foreground`}>
+          <IconUserPlus {...icon} />
+        </span>
+      );
     case "pin_published":
       return (
         <span className={`${cls} bg-surface text-foreground`}>
@@ -118,10 +146,12 @@ function TypeIcon({ type }: { type: NotificationType }) {
 }
 
 function Row({ item, unread }: { item: NotificationItem; unread: boolean }) {
-  const href = item.pin
-    ? `/pin/${item.pin.id}`
-    : `/profile/${item.actor.id}`;
-  const title = item.pin?.title;
+  const href = item.board
+    ? `/board/${item.board.id}`
+    : item.pin
+      ? `/pin/${item.pin.id}`
+      : `/profile/${item.actor.id}`;
+  const title = item.board?.title ?? item.pin?.title;
   return (
     <li>
       <Link

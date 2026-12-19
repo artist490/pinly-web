@@ -35,6 +35,23 @@ def is_secret(board: sqlite3.Row) -> bool:
     return bool(board["is_secret"]) if "is_secret" in board.keys() else False
 
 
+def collaborators_json(conn: sqlite3.Connection, board_id: str) -> list[dict]:
+    rows = conn.execute(
+        "select u.id, u.display_name, u.avatar_url from board_collaborators c "
+        "join users u on u.id = c.user_id where c.board_id = ? "
+        "order by c.added_at asc",
+        (board_id,),
+    ).fetchall()
+    return [
+        {
+            "id": r["id"],
+            "name": r["display_name"] or "Пользователь",
+            "avatarUrl": r["avatar_url"],
+        }
+        for r in rows
+    ]
+
+
 def board_json(conn: sqlite3.Connection, board: sqlite3.Row) -> dict:
     pins = conn.execute(
         "select pin_id, pin_data from board_pins where board_id = ? order by added_at desc limit ?",
@@ -43,6 +60,9 @@ def board_json(conn: sqlite3.Connection, board: sqlite3.Row) -> dict:
     total = conn.execute(
         "select count(*) as c from board_pins where board_id = ?", (board["id"],)
     ).fetchone()["c"]
+    keys = board.keys()
+    posted_at = board["posted_at"] if "posted_at" in keys else None
+    post_text = board["post_text"] if "post_text" in keys else ""
     return {
         "id": board["id"],
         "title": board["title"],
@@ -52,12 +72,27 @@ def board_json(conn: sqlite3.Connection, board: sqlite3.Row) -> dict:
         # полному количеству, а не по длине среза
         "pinsCount": total,
         "pins": [json.loads(p["pin_data"]) for p in pins],
+        "postText": post_text or "",
+        "postedAt": int(posted_at * 1000) if posted_at else None,
+        "collaborators": collaborators_json(conn, board["id"]),
     }
 
 
 def own_board(conn: sqlite3.Connection, user_id: str, board_id: str) -> sqlite3.Row:
     board = conn.execute(
         "select * from boards where id = ? and user_id = ?", (board_id, user_id)
+    ).fetchone()
+    if board is None:
+        raise HTTPException(404, "board not found")
+    return board
+
+
+def editable_board(conn: sqlite3.Connection, user_id: str, board_id: str) -> sqlite3.Row:
+    """Доска, которую пользователь может наполнять: своя или соавторская."""
+    board = conn.execute(
+        "select b.* from boards b where b.id = ? and (b.user_id = ? or exists "
+        "(select 1 from board_collaborators c where c.board_id = b.id and c.user_id = ?))",
+        (board_id, user_id, user_id),
     ).fetchone()
     if board is None:
         raise HTTPException(404, "board not found")
@@ -73,10 +108,24 @@ def owner_id(board_id: str) -> str | None:
 
 def list_mine(user_id: str) -> list[dict]:
     with connection() as conn:
-        boards = conn.execute(
+        own = conn.execute(
             "select * from boards where user_id = ? order by created_at asc", (user_id,)
         ).fetchall()
-        return [board_json(conn, b) for b in boards]
+        collab = conn.execute(
+            "select b.* from boards b join board_collaborators c on c.board_id = b.id "
+            "where c.user_id = ? order by b.created_at asc",
+            (user_id,),
+        ).fetchall()
+        result = []
+        for b in own:
+            data = board_json(conn, b)
+            data["role"] = "owner"
+            result.append(data)
+        for b in collab:
+            data = board_json(conn, b)
+            data["role"] = "collab"
+            result.append(data)
+        return result
 
 
 def list_public(conn: sqlite3.Connection, user_id: str) -> list[dict]:
@@ -122,7 +171,9 @@ def rename(user_id: str, board_id: str, title_raw: str) -> dict:
         own_board(conn, user_id, board_id)
         conn.execute("update boards set title = ? where id = ?", (board_title(title_raw), board_id))
         board = conn.execute("select * from boards where id = ?", (board_id,)).fetchone()
-        return board_json(conn, board)
+        data = board_json(conn, board)
+        data["role"] = "owner"
+        return data
 
 
 def delete(user_id: str, board_id: str) -> None:
@@ -134,7 +185,7 @@ def delete(user_id: str, board_id: str) -> None:
 
 def save_pin(user_id: str, board_id: str, pin_id: str, card: str) -> None:
     with connection() as conn:
-        own_board(conn, user_id, board_id)
+        editable_board(conn, user_id, board_id)
         conn.execute(
             "insert into board_pins (board_id, pin_id, pin_data, added_at) values (?, ?, ?, ?) "
             "on conflict (board_id, pin_id) do update set pin_data = excluded.pin_data",
@@ -144,7 +195,7 @@ def save_pin(user_id: str, board_id: str, pin_id: str, card: str) -> None:
 
 def unsave_pin(user_id: str, board_id: str, pin_id: str) -> None:
     with connection() as conn:
-        own_board(conn, user_id, board_id)
+        editable_board(conn, user_id, board_id)
         conn.execute("delete from board_pins where board_id = ? and pin_id = ?", (board_id, pin_id))
 
 
@@ -167,6 +218,102 @@ def toggle_secret(user_id: str, board_id: str) -> bool:
         new_val = 0 if is_secret(board) else 1
         conn.execute("update boards set is_secret = ? where id = ?", (new_val, board_id))
         return bool(new_val)
+
+
+MAX_POST_TEXT_LEN = 500
+
+
+def publish_post(user_id: str, board_id: str, raw_text: str) -> dict:
+    """Опубликовать доску как пост-подборку: только владелец, не секретная и
+    не пустая."""
+    with connection() as conn:
+        board = own_board(conn, user_id, board_id)
+        if is_secret(board):
+            raise HTTPException(400, "secret board")
+        total = conn.execute(
+            "select count(*) as c from board_pins where board_id = ?", (board_id,)
+        ).fetchone()["c"]
+        if total == 0:
+            raise HTTPException(400, "empty board")
+        text = (raw_text or "").strip()[:MAX_POST_TEXT_LEN]
+        conn.execute(
+            "update boards set posted_at = ?, post_text = ? where id = ?",
+            (time.time(), text, board_id),
+        )
+        row = conn.execute("select * from boards where id = ?", (board_id,)).fetchone()
+        return board_json(conn, row)
+
+
+def unpublish_post(user_id: str, board_id: str) -> None:
+    with connection() as conn:
+        own_board(conn, user_id, board_id)
+        conn.execute(
+            "update boards set posted_at = null, post_text = '' where id = ?", (board_id,)
+        )
+
+
+def post_followers(owner_id: str, limit: int = 200) -> list[str]:
+    with connection() as conn:
+        rows = conn.execute(
+            "select follower_id from follows where followee_id = ? limit ?",
+            (owner_id, limit),
+        ).fetchall()
+        return [r["follower_id"] for r in rows]
+
+
+def add_collaborator(user_id: str, board_id: str, target_id: str) -> list[dict]:
+    with connection() as conn:
+        board = own_board(conn, user_id, board_id)
+        if is_secret(board):
+            raise HTTPException(400, "secret board")
+        if target_id == board["user_id"]:
+            raise HTTPException(400, "cannot add owner as collaborator")
+        target = conn.execute(
+            "select id from users where id = ?", (target_id,)
+        ).fetchone()
+        if target is None:
+            raise HTTPException(404, "user not found")
+        conn.execute(
+            "insert or ignore into board_collaborators (board_id, user_id, added_at) "
+            "values (?, ?, ?)",
+            (board_id, target_id, time.time()),
+        )
+        return collaborators_json(conn, board_id)
+
+
+def remove_collaborator(user_id: str, board_id: str, target_id: str) -> None:
+    with connection() as conn:
+        own_board(conn, user_id, board_id)
+        conn.execute(
+            "delete from board_collaborators where board_id = ? and user_id = ?",
+            (board_id, target_id),
+        )
+
+
+def savers(pin_id: str, limit: int = 12) -> dict:
+    """Кто сохранил пин: только публичные доски, уникальные пользователи."""
+    limit = max(1, min(int(limit or 12), 50))
+    with connection() as conn:
+        rows = conn.execute(
+            "select b.user_id as id, u.display_name, u.avatar_url, "
+            "max(bp.added_at) as last_at from board_pins bp "
+            "join boards b on b.id = bp.board_id "
+            "join users u on u.id = b.user_id "
+            "where bp.pin_id = ? and (b.is_secret = 0 or b.is_secret is null) "
+            "group by b.user_id order by last_at desc",
+            (pin_id,),
+        ).fetchall()
+    return {
+        "count": len(rows),
+        "users": [
+            {
+                "id": r["id"],
+                "name": r["display_name"] or "Пользователь",
+                "avatarUrl": r["avatar_url"],
+            }
+            for r in rows[:limit]
+        ],
+    }
 
 
 def saved_pin_ids(user_id: str, limit: int | None = None) -> list[str]:

@@ -7,12 +7,23 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { sourceLabel, type Pin } from "@/lib/pin";
 import { useBoards } from "@/lib/state/boards";
 import { useUser } from "@/lib/state/session";
-import { apiBoardPublic, type PublicBoard } from "@/lib/api/boards";
+import {
+  apiBoardAddCollaborator,
+  apiBoardPost,
+  apiBoardPublic,
+  apiBoardRemoveCollaborator,
+  apiBoardSimilar,
+  apiBoardUnpost,
+  type BoardCollaborator,
+  type PublicBoard,
+} from "@/lib/api/boards";
 import { pinCountLabel, boardPinCount } from "@/lib/plural";
+import { timeAgo } from "@/lib/time";
+import { Avatar } from "@/components/ui/Avatar";
 import { copyToClipboard, nativeShare } from "@/lib/share";
 import { IconCompass, IconLock, IconPencil, IconShare } from "@/components/ui/Icons";
 import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
@@ -23,6 +34,24 @@ import { BoardContact } from "@/components/board/BoardContact";
 import { ReportButton } from "@/components/report/ReportButton";
 import { useToast } from "@/components/ui/Toast";
 import { track } from "@/lib/track";
+
+// «Ссылка на профиль или ID»: из /profile/{id}?… берём сегмент id, иначе —
+// просто обрезанный ввод. Ошибки декодирования не роняют форму.
+function parseProfileId(raw: string): string {
+  const value = raw.trim();
+  const marker = "/profile/";
+  const at = value.indexOf(marker);
+  if (at < 0) return value;
+  let rest = value.slice(at + marker.length);
+  const cut = rest.search(/[?#]/);
+  if (cut >= 0) rest = rest.slice(0, cut);
+  rest = rest.replace(/\/+$/, "");
+  try {
+    return decodeURIComponent(rest);
+  } catch {
+    return rest;
+  }
+}
 
 function NotFound() {
   return (
@@ -89,6 +118,65 @@ function Sources({ pins }: { pins: Pin[] }) {
   );
 }
 
+// «Похожие на доску»: подбираем пины по усреднённому вектору содержимого
+// доски. Кнопка, а не автозагрузка: запрос к векторам не должен тормозить
+// открытие доски и жечь трафик у тех, кто просто смотрит работы.
+function SimilarToBoard({
+  boardId,
+  excludeIds,
+}: {
+  boardId: string;
+  excludeIds: Set<string>;
+}) {
+  const [pins, setPins] = useState<Pin[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  const load = async () => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      const found = await apiBoardSimilar(boardId, 12);
+      setPins(found.filter((p) => !excludeIds.has(p.id)));
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (pins === null) {
+    return (
+      <div className="mt-8 text-center">
+        <button
+          type="button"
+          onClick={() => void load()}
+          disabled={busy}
+          className="min-h-11 rounded-full border border-border-soft px-5 text-sm font-semibold hover:bg-surface-hover disabled:opacity-50"
+        >
+          {busy ? "Подбираем…" : "Найти похожие на доску"}
+        </button>
+        {failed && (
+          <p className="mt-2 text-sm text-muted">Не удалось подобрать похожие.</p>
+        )}
+      </div>
+    );
+  }
+  if (pins.length === 0) {
+    return (
+      <p className="mt-8 text-center text-sm text-muted">
+        Похожих на эту доску пока не нашлось.
+      </p>
+    );
+  }
+  return (
+    <section className="mt-8">
+      <h2 className="mb-3 text-lg font-bold">Похожие на доску</h2>
+      <MasonryGrid pins={pins} variant="related" />
+    </section>
+  );
+}
+
 export function BoardView({
   id,
   initialForeign,
@@ -115,6 +203,22 @@ export function BoardView({
   );
   const foreign = loaded?.id === id ? loaded.board : null;
   const probed = loaded?.id === id;
+
+  // Подборка в ленте подписок и соавторы: локальные правки поверх серверного
+  // среза доски. Храним вместе с id доски — при переходе на другую доску
+  // прошлые правки не применяются, а серверные данные подхватываются сами.
+  const [postDraft, setPostDraft] = useState<{ boardId: string; text: string } | null>(null);
+  const [postedOverride, setPostedOverride] = useState<{
+    boardId: string;
+    at: number | null;
+  } | null>(null);
+  const [postBusy, setPostBusy] = useState(false);
+  const [collabOverride, setCollabOverride] = useState<{
+    boardId: string;
+    list: BoardCollaborator[];
+  } | null>(null);
+  const [collabInput, setCollabInput] = useState("");
+  const [collabBusy, setCollabBusy] = useState(false);
 
   // «мастер приводит людей» проверяется здесь: сколько раз доску открыли
   // вне самого мастера и пришли ли по явной метке ?from=…
@@ -146,10 +250,90 @@ export function BoardView({
     // переехал. Иначе «1 пин» в шапке и пустая сетка под ней.
     const pins: Pin[] = board.pins.length > 0 ? board.pins : (foreign?.pins ?? []);
 
+    // Соавтор видит доску как обычную, но управление (переименование, секрет,
+    // удаление, подборка, соавторы) остаётся за владельцем.
+    const canManage = board.role !== "collab";
+
+    const postText =
+      postDraft && postDraft.boardId === board.id ? postDraft.text : (board.postText ?? "");
+    const postedAt =
+      postedOverride && postedOverride.boardId === board.id
+        ? postedOverride.at
+        : (board.postedAt ?? null);
+    const collaborators =
+      collabOverride && collabOverride.boardId === board.id
+        ? collabOverride.list
+        : (board.collaborators ?? []);
+
     const saveTitle = () => {
       const clean = title.trim();
       if (clean && clean !== board.title) renameBoard(board.id, clean);
       setEditing(false);
+    };
+
+    const publishPost = async () => {
+      if (postBusy) return;
+      setPostBusy(true);
+      try {
+        const updated = await apiBoardPost(board.id, postText.trim());
+        setPostedOverride({ boardId: board.id, at: updated.postedAt ?? null });
+        setPostDraft({ boardId: board.id, text: updated.postText ?? postText });
+        toast.show("Подборка опубликована подписчикам");
+      } catch {
+        toast.show("Не удалось опубликовать подборку");
+      } finally {
+        setPostBusy(false);
+      }
+    };
+
+    const unpostBoard = async () => {
+      if (postBusy) return;
+      setPostBusy(true);
+      try {
+        await apiBoardUnpost(board.id);
+        setPostedOverride({ boardId: board.id, at: null });
+        toast.show("Подборка убрана из ленты");
+      } catch {
+        toast.show("Не удалось убрать подборку из ленты");
+      } finally {
+        setPostBusy(false);
+      }
+    };
+
+    const addCollaborator = async (e: FormEvent) => {
+      e.preventDefault();
+      if (collabBusy) return;
+      const userId = parseProfileId(collabInput);
+      if (!userId) {
+        toast.show("Укажите ссылку на профиль или ID");
+        return;
+      }
+      setCollabBusy(true);
+      try {
+        const next = await apiBoardAddCollaborator(board.id, userId);
+        setCollabOverride({ boardId: board.id, list: next });
+        setCollabInput("");
+        toast.show("Соавтор добавлен");
+      } catch {
+        toast.show("Не удалось добавить соавтора");
+      } finally {
+        setCollabBusy(false);
+      }
+    };
+
+    const removeCollaborator = async (userId: string) => {
+      setCollabBusy(true);
+      try {
+        await apiBoardRemoveCollaborator(board.id, userId);
+        setCollabOverride({
+          boardId: board.id,
+          list: collaborators.filter((c) => c.id !== userId),
+        });
+      } catch {
+        toast.show("Не удалось убрать соавтора");
+      } finally {
+        setCollabBusy(false);
+      }
     };
 
     // Ссылка на доску — главное действие для мастера: показать работы
@@ -187,7 +371,7 @@ export function BoardView({
     return (
       <div className="mx-auto w-full max-w-shell px-4 py-6">
         <div className="text-center">
-          {editing ? (
+          {editing && canManage ? (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -210,19 +394,25 @@ export function BoardView({
               </button>
             </form>
           ) : (
-            <div className="flex items-center justify-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-2">
               <h1 className="text-2xl font-extrabold sm:text-3xl">{board.title}</h1>
-              <button
-                type="button"
-                aria-label="Переименовать доску"
-                onClick={() => {
-                  setTitle(board.title);
-                  setEditing(true);
-                }}
-                className="grid h-11 w-11 place-items-center rounded-full text-muted hover:bg-surface-hover sm:h-8 sm:w-8"
-              >
-                <IconPencil size={15} />
-              </button>
+              {canManage ? (
+                <button
+                  type="button"
+                  aria-label="Переименовать доску"
+                  onClick={() => {
+                    setTitle(board.title);
+                    setEditing(true);
+                  }}
+                  className="grid h-11 w-11 place-items-center rounded-full text-muted hover:bg-surface-hover sm:h-8 sm:w-8"
+                >
+                  <IconPencil size={15} />
+                </button>
+              ) : (
+                <span className="rounded-full bg-surface px-2.5 py-1 text-xs font-semibold text-muted">
+                  Вы соавтор
+                </span>
+              )}
             </div>
           )}
           <p className="mt-1 text-sm text-muted">{pinCountLabel(boardPinCount(board))}</p>
@@ -237,7 +427,7 @@ export function BoardView({
               <IconShare size={14} />
               Поделиться
             </button>
-            {user && (
+            {canManage && user && (
               <button
                 type="button"
                 onClick={() => toggleSecret(board.id)}
@@ -250,13 +440,15 @@ export function BoardView({
                 {board.isSecret ? "Скрытая от всех" : "Видна всем"}
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(true)}
-              className="min-h-11 rounded-full px-4 py-2 text-sm font-semibold text-muted hover:bg-surface-hover"
-            >
-              Удалить доску
-            </button>
+            {canManage && (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="min-h-11 rounded-full px-4 py-2 text-sm font-semibold text-muted hover:bg-surface-hover"
+              >
+                Удалить доску
+              </button>
+            )}
           </div>
           {/* Тост живёт пару секунд, а объяснение «что делать со ссылкой»
               нужно именно сейчас */}
@@ -270,7 +462,105 @@ export function BoardView({
         {/* сводка видна только владельцу доски: в этой ветке board есть всегда,
             а чужая доска рисуется ниже, без цифр. В анонимном режиме (без
             бэкенда) просить нечего — счётчиков события не существуют */}
-        {user && <BoardStats boardId={board.id} />}
+        {canManage && user && <BoardStats boardId={board.id} />}
+
+        {canManage && (
+          <section className="mx-auto mt-6 max-w-xl rounded-2xl bg-surface-card p-4 text-left">
+            <h2 className="text-sm font-semibold">Подборка в ленте подписок</h2>
+            {postedAt ? (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-muted">Опубликовано {timeAgo(postedAt)}</p>
+                <button
+                  type="button"
+                  onClick={() => void unpostBoard()}
+                  disabled={postBusy}
+                  className="min-h-11 rounded-full border border-border-soft px-4 text-sm font-semibold hover:bg-surface-hover disabled:opacity-50"
+                >
+                  Убрать из ленты
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void publishPost();
+                }}
+                className="mt-2"
+              >
+                <textarea
+                  value={postText}
+                  onChange={(e) => setPostDraft({ boardId: board.id, text: e.target.value })}
+                  maxLength={500}
+                  rows={3}
+                  placeholder="Короткое описание подборки…"
+                  className="w-full rounded-xl bg-surface px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-accent/40"
+                />
+                <div className="mt-2 flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={postBusy}
+                    className="min-h-11 rounded-full bg-foreground px-4 text-sm font-semibold text-background hover:opacity-90 disabled:opacity-50"
+                  >
+                    Опубликовать подписчикам
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
+        )}
+
+        {canManage && (
+          <section className="mx-auto mt-4 max-w-xl rounded-2xl bg-surface-card p-4 text-left">
+            <h2 className="text-sm font-semibold">Соавторы</h2>
+            {collaborators.length > 0 ? (
+              <ul className="mt-3 space-y-2">
+                {collaborators.map((collab) => (
+                  <li key={collab.id} className="flex items-center gap-3">
+                    <Avatar name={collab.name} url={collab.avatarUrl} size={32} />
+                    <Link
+                      href={`/profile/${encodeURIComponent(collab.id)}`}
+                      className="min-w-0 flex-1 truncate text-sm font-semibold hover:underline"
+                    >
+                      {collab.name}
+                    </Link>
+                    <button
+                      type="button"
+                      aria-label={`Убрать ${collab.name} из соавторов`}
+                      onClick={() => void removeCollaborator(collab.id)}
+                      disabled={collabBusy}
+                      className="min-h-11 rounded-full px-3 text-sm font-semibold text-muted hover:bg-surface-hover disabled:opacity-50"
+                    >
+                      Убрать
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-sm text-muted">Соавторов пока нет.</p>
+            )}
+            {board.isSecret ? (
+              <p className="mt-3 text-sm text-muted">
+                Соавторов можно добавить только в открытую доску.
+              </p>
+            ) : (
+              <form onSubmit={(e) => void addCollaborator(e)} className="mt-3 flex flex-wrap gap-2">
+                <input
+                  value={collabInput}
+                  onChange={(e) => setCollabInput(e.target.value)}
+                  placeholder="Ссылка на профиль или ID"
+                  className="min-w-0 flex-1 rounded-full bg-surface px-4 py-2 text-sm outline-none focus:ring-2 focus:ring-accent/40"
+                />
+                <button
+                  type="submit"
+                  disabled={collabBusy}
+                  className="min-h-11 rounded-full bg-foreground px-4 text-sm font-semibold text-background hover:opacity-90 disabled:opacity-50"
+                >
+                  Добавить
+                </button>
+              </form>
+            )}
+          </section>
+        )}
 
         <ConfirmDialog
           open={confirmDelete}
@@ -300,6 +590,10 @@ export function BoardView({
         {pins.length > 0 && (
           <div className="mt-6">
             <MasonryGrid pins={pins} />
+            <SimilarToBoard
+              boardId={board.id}
+              excludeIds={new Set(pins.map((p) => p.id))}
+            />
           </div>
         )}
       </div>
@@ -333,6 +627,10 @@ export function BoardView({
           <div className="mt-6">
             <MasonryGrid pins={foreign.pins} />
             <Sources pins={foreign.pins} />
+            <SimilarToBoard
+              boardId={id}
+              excludeIds={new Set(foreign.pins.map((p) => p.id))}
+            />
           </div>
         )}
 

@@ -151,27 +151,29 @@ def list_mine(me_id: str) -> list[dict]:
 
 def list_public(category: str | None, q: str | None, limit: int = 40) -> list[dict]:
     """Публичный каталог: фильтр по категории в SQL, подстрока — в Python:
-    SQL-ный lower() знает только ASCII, а названия групп кириллические."""
+    SQL-ный lower() знает только ASCII, а названия групп кириллические.
+    При поиске SQL-прелимит не ставим: иначе совпадение в старой группе
+    терялось бы ещё до Python-фильтра."""
     where = ["(is_hidden = 0 or is_hidden is null)"]
     args: list = []
     if category:
         where.append("category = ?")
         args.append(clean_category(category))
     wanted = (q or "").strip().lower()
+    cap = max(1, min(limit, 100))
+    base = f"select * from communities where {' and '.join(where)} order by created_at desc"
     with connection() as conn:
-        rows = conn.execute(
-            f"select * from communities where {' and '.join(where)} "
-            "order by created_at desc limit ?",
-            [*args, max(1, min(limit, 100)) * (5 if wanted else 1)],
-        ).fetchall()
-        found = [
-            row
-            for row in rows
-            if not wanted
-            or wanted in row["title"].lower()
-            or wanted in (row["description"] or "").lower()
-        ]
-        return [group_json(conn, g) for g in found[: max(1, min(limit, 100))]]
+        if wanted:
+            rows = conn.execute(base, args).fetchall()
+            found = [
+                row
+                for row in rows
+                if wanted in row["title"].lower()
+                or wanted in (row["description"] or "").lower()
+            ]
+        else:
+            found = conn.execute(f"{base} limit ?", [*args, cap]).fetchall()
+        return [group_json(conn, g) for g in found[:cap]]
 
 
 def public_group(group_id: str, viewer_id: str | None = None) -> dict:

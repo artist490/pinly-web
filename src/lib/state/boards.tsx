@@ -13,6 +13,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -49,6 +50,8 @@ type BoardsContextValue = {
   toggleSecret: (id: string) => void;
   togglePin: (boardId: string, pin: Pin) => void;
   isSavedIn: (boardId: string, pinId: string) => boolean;
+  /** Существующая доска по id или первая доступная; null — досок нет. */
+  resolveBoard: (id: string | null) => Board | null;
 };
 
 // Действия отдельным контекстом: они стабильны (ссылки не меняются при
@@ -56,7 +59,7 @@ type BoardsContextValue = {
 // не подписывается на массив досок и не перерисовывается на каждое изменение.
 type BoardsActionsValue = Pick<
   BoardsContextValue,
-  "createBoard" | "deleteBoard" | "renameBoard" | "toggleSecret" | "togglePin" | "isSavedIn" | "setActiveBoardId"
+  "createBoard" | "deleteBoard" | "renameBoard" | "toggleSecret" | "togglePin" | "isSavedIn" | "setActiveBoardId" | "resolveBoard"
 >;
 
 // Выбранная доска — отдельным контекстом по той же причине: карточке нужны
@@ -81,6 +84,23 @@ export function BoardsProvider({ children }: { children: ReactNode }) {
   const [reloadNonce, setReloadNonce] = useState(0);
 
   const dbMode = user !== null;
+
+  // Актуальный список для стабильных действий (deleteBoard, resolveBoard):
+  // ссылка на них не должна меняться при каждом изменении досок, иначе
+  // перерисовывались бы все карточки ленты, подписанные на действия.
+  const boardsRef = useRef<Board[]>([]);
+  useEffect(() => {
+    boardsRef.current = boards;
+  }, [boards]);
+
+  const resolveBoard = useCallback((id: string | null): Board | null => {
+    const list = boardsRef.current;
+    if (id) {
+      const found = list.find((b) => b.id === id);
+      if (found) return found;
+    }
+    return list[0] ?? null;
+  }, []);
 
   // Перечитать доски с сервера — после сбоя записи, чтобы стейт совпал с БД
   const reload = useCallback(() => {
@@ -201,7 +221,15 @@ export function BoardsProvider({ children }: { children: ReactNode }) {
 
   const deleteBoard = useCallback(
     (id: string) => {
-      setBoards((prev) => prev.filter((b) => b.id !== id));
+      const next = boardsRef.current.filter((b) => b.id !== id);
+      boardsRef.current = next;
+      setBoards((prev) => {
+        const filtered = prev.filter((b) => b.id !== id);
+        return filtered.length === prev.length ? prev : filtered;
+      });
+      // Удалённая доска не должна оставаться активной: иначе сохранение
+      // уходит в несуществующую доску (404) или в локальном режиме молча теряет пин.
+      setActiveBoardIdState((prev) => (prev === id ? (next[0]?.id ?? null) : prev));
       if (dbMode) {
         apiDeleteBoard(id).catch(() => failed("Доска не удалилась."));
       }
@@ -288,6 +316,7 @@ export function BoardsProvider({ children }: { children: ReactNode }) {
       toggleSecret,
       togglePin,
       isSavedIn,
+      resolveBoard,
     }),
     [
       setActiveBoardId,
@@ -297,6 +326,7 @@ export function BoardsProvider({ children }: { children: ReactNode }) {
       toggleSecret,
       togglePin,
       isSavedIn,
+      resolveBoard,
     ],
   );
 

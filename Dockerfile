@@ -28,13 +28,23 @@ RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install -r backend/requirements.txt
 
 # --- сборка фронтенда ---
+# NEXT_PUBLIC_* инлайнится в бандл на этапе `npm run build`, поэтому домен
+# нужно передать build-аргументом (docker build --build-arg ...): `-e` при
+# docker run на уже собранный образ не влияет. PINLY_REQUIRE_SITE_URL
+# пробрасывается как есть: по умолчанию пуст и сборка без домена работает,
+# а с `--build-arg PINLY_REQUIRE_SITE_URL=1` падает, если домен не задан.
+ARG NEXT_PUBLIC_SITE_URL=""
+ARG PINLY_REQUIRE_SITE_URL=""
 COPY . .
+ENV NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL} \
+    PINLY_REQUIRE_SITE_URL=${PINLY_REQUIRE_SITE_URL}
 RUN npm run build
 
 # --- запуск ---
 ENV PATH="/opt/venv/bin:$PATH" \
     ACCOUNTS_BACKEND_URL=http://127.0.0.1:8000 \
     PINLY_DATA_DIR=/app/.data \
+    PINLY_CACHE_DIR=/app/.cache \
     NODE_ENV=production \
     HOME=/home/node
 
@@ -45,9 +55,11 @@ EXPOSE 3000
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 # Контейнер не должен работать root: пробитый ffmpeg/парсер получает только
 # права node, а не весь хост.
+# .cache создаётся при импорте backend/cache.py: без прав под USER node
+# бэкенд падает с PermissionError. Каталог заводим и отдаём node заранее.
 RUN chmod +x /usr/local/bin/entrypoint.sh \
-    && mkdir -p /app/.data \
-    && chown -R node:node /app/.data /app/.next
+    && mkdir -p /app/.data /app/.cache \
+    && chown -R node:node /app/.data /app/.next /app/.cache
 
 # tini — чтобы сигналы доходили до обоих процессов и контейнер останавливался чисто
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]

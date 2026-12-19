@@ -247,6 +247,72 @@ MIGRATIONS: list[Migration] = [
             "create index if not exists pins_phash_idx on pins (phash) where phash <> ''",
         ),
     ),
+    Migration(
+        "0012-search-history",
+        "история поиска пользователя: текстовые запросы и векторы фото для "
+        "персональной ленты",
+        (
+            "create table if not exists search_history ("
+            "  id          integer primary key autoincrement,"
+            "  user_id     text not null references users(id) on delete cascade,"
+            "  kind        text not null,"  # text | image
+            "  query       text not null default '',"
+            "  query_hash  text not null,"
+            "  category    text not null default '',"
+            "  vector      text not null default '',"
+            "  model       text not null default '',"
+            "  dim         integer not null default 0,"
+            "  uses        integer not null default 1,"
+            "  created_at  real not null,"
+            "  last_used_at real not null"
+            ")",
+            "create unique index if not exists search_history_user_hash_idx "
+            "on search_history (user_id, query_hash)",
+            "create index if not exists search_history_user_recent_idx "
+            "on search_history (user_id, last_used_at desc)",
+        ),
+    ),
+    Migration(
+        "0013-feed-feedback",
+        "обратная связь по ленте: «меньше такого» — минус-сигнал для подбора",
+        (
+            "create table if not exists feed_feedback ("
+            "  user_id    text not null references users(id) on delete cascade,"
+            "  pin_id     text not null,"
+            "  kind       text not null default 'less',"
+            "  created_at real not null,"
+            "  primary key (user_id, pin_id)"
+            ")",
+            "create index if not exists feed_feedback_user_idx "
+            "on feed_feedback (user_id, created_at desc)",
+        ),
+    ),
+    Migration(
+        "0014-social-layer",
+        "социальный слой: блокировки, соавторы досок, пост-подборки и "
+        "уведомления со ссылкой на доску",
+        (
+            "create table if not exists user_blocks ("
+            "  blocker_id text not null references users(id) on delete cascade,"
+            "  blocked_id text not null references users(id) on delete cascade,"
+            "  created_at real not null,"
+            "  primary key (blocker_id, blocked_id)"
+            ")",
+            "create index if not exists user_blocks_blocked_idx "
+            "on user_blocks (blocked_id)",
+            "create table if not exists board_collaborators ("
+            "  board_id text not null references boards(id) on delete cascade,"
+            "  user_id  text not null references users(id) on delete cascade,"
+            "  added_at real not null,"
+            "  primary key (board_id, user_id)"
+            ")",
+            "create index if not exists board_collaborators_user_idx "
+            "on board_collaborators (user_id)",
+            "alter table boards add column posted_at real",
+            "alter table boards add column post_text text not null default ''",
+            "alter table notifications add column ref_id text",
+        ),
+    ),
 ]
 
 

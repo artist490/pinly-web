@@ -130,6 +130,14 @@ class CommentBody(BaseModel):
     parent_id: str | None = None
 
 
+class BoardPostBody(BaseModel):
+    text: str = ""
+
+
+class BoardCollaboratorBody(BaseModel):
+    user_id: str
+
+
 class ReportBody(BaseModel):
     target_type: str
     target_id: str

@@ -77,7 +77,7 @@ function mergeGroups(groups: FeedGroup[], limit = PAGE_SIZE): Pin[] {
     for (const pin of group.pins) {
       if (seen.has(pin.id)) continue;
       seen.add(pin.id);
-      out.push(pin.reason ? { ...pin, reason: group.reason } : pin);
+      out.push({ ...pin, reason: group.reason });
       if (out.length === limit) return out;
     }
   }
@@ -151,60 +151,169 @@ async function categoryExtras(category: string | undefined, cursor: number): Pro
 // .cache/vectors.json — эмбеддингов вызывать не нужно, только сложение.
 // Результат кэшируется на 10 минут: лента листается часто, лайки редки.
 
-type Taste = { vector: number[]; exclude: Set<string> };
-type TasteIds = { userId: string | null; likeIds: string[]; saveIds: string[] };
+type SearchProfile = {
+  vector: number[] | null;
+  count: number;
+  lastUsedAt: number | null;
+  model: string | null;
+  dim: number;
+  version: string;
+};
+type TasteIds = {
+  userId: string | null;
+  likeIds: string[];
+  saveIds: string[];
+  hideIds?: string[];
+  search?: SearchProfile;
+};
+// Профиль персонализации: вкус по лайкам/сохранениям (раздельно по видам
+// векторов) + история поиска (сырой вектор запросов).
+type Taste = {
+  text: number[] | null;
+  image: number[] | null;
+  search: number[] | null;
+  exclude: Set<string>;
+  // «Меньше такого»: эти пины не показываем в ленте этому пользователю.
+  hidden: Set<string>;
+  version: string;
+  reason: string;
+};
 
-const tasteCache = new Map<string, { at: number; taste: Taste | null }>();
-const TASTE_TTL_MS = 10 * 60 * 1000;
 const PERSONAL_SLOTS = 16; // ~80% страницы
 
-async function tasteFrom({ userId, likeIds, saveIds }: TasteIds): Promise<Taste | null> {
-  const store = await loadStore();
-  if (!userId || store.items.length === 0) return null;
+function sumVectors(
+  ids: string[],
+  vectors: Map<string, number[]>,
+  weights: number[],
+  dim: number,
+): number[] | null {
+  const acc = new Array<number>(dim).fill(0);
+  let total = 0;
+  ids.forEach((id, i) => {
+    const vector = vectors.get(id);
+    if (!vector) return;
+    const weight = weights[i] ?? 1;
+    const len = Math.min(dim, vector.length);
+    for (let j = 0; j < len; j++) acc[j] += weight * vector[j];
+    total += weight;
+  });
+  return total > 0 ? acc : null;
+}
 
-  const vectors = new Map(store.items.map((it) => [it.pin.id, it.vector]));
-  const acc = new Array<number>(store.dim).fill(0);
-  let weightSum = 0;
-  const add = (ids: string[], weight: number) => {
-    for (const id of ids) {
-      const vector = vectors.get(id);
-      if (!vector) continue;
-      const len = Math.min(acc.length, vector.length);
-      for (let i = 0; i < len; i++) acc[i] += weight * vector[i];
-      weightSum += weight;
-    }
+async function tasteFrom(profile: TasteIds): Promise<Taste | null> {
+  const store = await loadStore();
+  if (!profile.userId || store.items.length === 0) return null;
+
+  const textVectors = new Map<string, number[]>();
+  const imageVectors = new Map<string, number[]>();
+  for (const it of store.items) {
+    if (it.kind === "text") textVectors.set(it.pin.id, it.vector);
+    else imageVectors.set(it.pin.id, it.vector);
+  }
+  const likeIds = profile.likeIds;
+  const saveIds = profile.saveIds;
+  const hideIds = profile.hideIds ?? [];
+  const hidden = new Set(hideIds);
+  const all = [...likeIds, ...saveIds];
+  const weights = [...likeIds.map(() => 1), ...saveIds.map(() => 2)];
+  const text = sumVectors(all, textVectors, weights, store.dim);
+  const image = sumVectors(all, imageVectors, weights, store.dim);
+  const rawSearch = profile.search?.vector;
+  const search =
+    rawSearch && rawSearch.length === store.dim && profile.search?.count ? rawSearch : null;
+
+  if (!text && !image && !search && hidden.size === 0) return null;
+  const version = `${profile.search?.version ?? "0"}:${likeIds.length}:${saveIds.length}:${hidden.size}`;
+  const reason =
+    search && (text || image)
+      ? "подборка для вас"
+      : search
+        ? "похоже на ваши поиски"
+        : "похоже на ваши сохранения";
+  return {
+    text,
+    image,
+    search,
+    exclude: new Set([...all, ...hideIds]),
+    hidden,
+    version,
+    reason,
   };
-  add(likeIds, 1);
-  add(saveIds, 2);
-  if (weightSum === 0) return null;
-  return { vector: acc, exclude: new Set([...likeIds, ...saveIds]) };
 }
 
 async function getTaste(session: string | null | undefined): Promise<Taste | null> {
   if (!session) return null;
-  const key = createHash("sha256").update(session).digest("hex").slice(0, 16);
-  const hit = tasteCache.get(key);
-  if (hit && hit.at + TASTE_TTL_MS > Date.now()) return hit.taste;
-
-  const ids = await backendJson<TasteIds>("/api/taste/pins", { session });
-  if (!ids) return null; // бэкенд недоступен — обычная лента, не кэшируем
-  const taste = await tasteFrom(ids);
-  tasteCache.set(key, { at: Date.now(), taste });
-  return taste;
+  // Профиль не кэшируем в памяти Node: после нового поиска или «меньше
+  // такого» бэкенд сразу отдаёт новую версию истории/скрытых пинов, и лента
+  // обязана обновиться немедленно (кэш страницы уже ключуется версией).
+  // Запрос локальный и дешёвый: SQLite + сумма векторов.
+  const ids = await backendJson<TasteIds>("/api/taste/profile", { session });
+  if (!ids) return null; // бэкенд недоступен — обычная лента
+  return tasteFrom(ids);
 }
 
-// Персональные candidates: близко к vector вкуса, без того, что уже
-// лайкнуто/сохранено, в нужной категории; курсор листает подборку.
+// Персональные кандидаты: близко к вкусу и/или истории поиска, без того,
+// что уже лайкнуто/сохранено, в нужной категории; курсор листает подборку.
 async function personalizedPins(
   taste: Taste,
   category: string | undefined,
   cursor: number,
 ): Promise<Pin[]> {
-  const hits = await searchVectors(taste.vector, PERSONAL_SLOTS * (cursor + 1) + 60);
-  const pool = hits
-    .map((h) => h.pin)
-    .filter((p) => !taste.exclude.has(p.id) && (!category || p.category === category));
-  return pool.slice(cursor * PERSONAL_SLOTS, cursor * PERSONAL_SLOTS + PERSONAL_SLOTS);
+  const k = PERSONAL_SLOTS * (cursor + 1) + 60;
+  const scored = new Map<string, number>();
+  const addHits = (hits: Array<{ pin: Pin; score: number }>, weight: number) => {
+    for (const hit of hits) {
+      const value = hit.score * weight;
+      const current = scored.get(hit.pin.id);
+      if (current === undefined || value > current) scored.set(hit.pin.id, value);
+    }
+  };
+
+  if (taste.text) {
+    addHits(
+      await searchVectors(taste.text, k, undefined, "text", {
+        kinds: ["text"],
+        minScore: MIN_SCORE_TEXT,
+        centeredQuery: true,
+      }),
+      0.6,
+    );
+  }
+  if (taste.image) {
+    addHits(
+      await searchVectors(taste.image, k, undefined, "image", {
+        kinds: ["image"],
+        minScore: MIN_SCORE_IMAGE_IMAGE,
+        centeredQuery: true,
+      }),
+      0.6,
+    );
+  }
+  if (taste.search) {
+    addHits(
+      await searchVectors(taste.search, k, undefined, "text", {
+        kinds: ["text"],
+        minScore: MIN_SCORE_TEXT,
+      }),
+      0.4,
+    );
+    addHits(
+      await searchVectors(taste.search, k, undefined, "image", {
+        kinds: ["image"],
+        minScore: MIN_SCORE_IMAGE,
+      }),
+      0.4,
+    );
+  }
+
+  const store = await loadStore();
+  const byId = new Map(store.items.map((it) => [it.pin.id, it.pin]));
+  return [...scored.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([id]) => byId.get(id))
+    .filter((p): p is Pin => Boolean(p))
+    .filter((p) => !taste.exclude.has(p.id) && (!category || p.category === category))
+    .slice(cursor * PERSONAL_SLOTS, cursor * PERSONAL_SLOTS + PERSONAL_SLOTS);
 }
 
 // Счётчик сохранений для не-своих пинов (свои отдают saves сами).
@@ -249,6 +358,7 @@ function localMockSearch(query: string, cursor: number): FeedPage {
 // поэтому порог зависит от вида вектора, а не один на всё.
 const MIN_SCORE_TEXT = Number(process.env.SEARCH_TEXT_MIN_SCORE ?? 0.25);
 const MIN_SCORE_IMAGE = Number(process.env.SEARCH_IMAGE_HIT_MIN_SCORE ?? 0.05);
+const MIN_SCORE_IMAGE_IMAGE = Number(process.env.SEARCH_IMAGE_IMAGE_MIN_SCORE ?? 0.15);
 
 /** Латинская раскладка → кириллица: иначе «tort» не находит «торт». */
 const TRANSLIT: Record<string, string> = {
@@ -308,10 +418,17 @@ async function semanticSearch(query: string, limit: number): Promise<Array<{ pin
   for (let i = 0; i < usable.length; i++) {
     const emb = embeddings[i];
     if (!emb) continue;
-    const hits = await searchVectors(emb, limit);
-    for (const hit of hits) {
-      const threshold = hit.kind === "image" ? MIN_SCORE_IMAGE : MIN_SCORE_TEXT;
-      if (hit.score < threshold) continue;
+    // text-кандидаты сравниваем в пространстве mean.text, image-кандидаты —
+    // в mean.image: у каждой пары своя шкала и свой порог.
+    const textHits = await searchVectors(emb, limit, undefined, "text", {
+      kinds: ["text"],
+      minScore: MIN_SCORE_TEXT,
+    });
+    const imageHits = await searchVectors(emb, limit, undefined, "image", {
+      kinds: ["image"],
+      minScore: MIN_SCORE_IMAGE,
+    });
+    for (const hit of [...textHits, ...imageHits]) {
       const score = hit.score + lexicalBoost(hit.pin, query);
       const current = seen.get(hit.pin.id);
       if (!current || score > current.score) seen.set(hit.pin.id, { pin: hit.pin, score });
@@ -408,7 +525,11 @@ export async function getFeedPage(opts: {
   cursor?: number;
   session?: string | null;
 }): Promise<FeedPage> {
-  const key = feedKey(opts);
+  // Профиль резолвим до ключа кэша: версия истории поиска входит в ключ,
+  // иначе после нового поиска лента отдавала бы старую персональную страницу.
+  const q = opts.q?.trim();
+  const profile = !q && opts.session ? await getTaste(opts.session) : null;
+  const key = feedKey({ ...opts, profileVersion: profile?.version ?? "0" });
 
   const fresh = pageCache.get(key);
   if (fresh && fresh.at + PAGE_TTL_MS > Date.now()) return fresh.page;
@@ -418,7 +539,7 @@ export async function getFeedPage(opts: {
   const flight = pending.get(key);
   if (flight) return flight;
 
-  const task = buildFeedPage(opts).then((page) => {
+  const task = buildFeedPage({ ...opts, profile }).then((page) => {
     remember(key, page);
     return page;
   });
@@ -440,11 +561,12 @@ function feedKey(opts: {
   q?: string;
   cursor?: number;
   session?: string | null;
+  profileVersion?: string;
 }): string {
   const who = opts.session
     ? createHash("sha256").update(opts.session).digest("hex").slice(0, 16)
     : "anon";
-  return `${who}|${opts.category ?? ""}|${opts.q?.trim().toLowerCase() ?? ""}|${opts.cursor ?? 0}`;
+  return `${who}|${opts.category ?? ""}|${opts.q?.trim().toLowerCase() ?? ""}|${opts.cursor ?? 0}|${opts.profileVersion ?? "0"}`;
 }
 
 const PAGE_TTL_MS = 15_000;
@@ -468,21 +590,21 @@ async function buildFeedPage(opts: {
   q?: string;
   cursor?: number;
   session?: string | null;
+  profile?: Taste | null;
 }): Promise<FeedPage> {
-  const { category, q, cursor = 0, session } = opts;
+  const { category, q, cursor = 0, profile } = opts;
 
   const query = q?.trim();
   if (query) return searchedPins(query, category, cursor);
 
-  // Лента: свои загрузки → персональная подборка (если есть сессия и
-  // векторы) → дополнительные источники (музеи/коммонс/рецепты) → ротация
-  // категорий. Независимые запросы идут параллельно.
+  // Лента: свои загрузки → персональная подборка (вкус + история поиска) →
+  // дополнительные источники (музеи/коммонс/рецепты) → ротация категорий.
+  // Независимые запросы идут параллельно.
   const queries = queriesFor(category);
   const openversePage = Math.floor(cursor / queries.length) + 1;
 
-  const [uploads, taste, extras, organic] = await Promise.all([
+  const [uploads, extras, organic] = await Promise.all([
     cursor === 0 ? fetchUserPins({ category, limit: 6 }) : Promise.resolve([] as Pin[]),
-    getTaste(session),
     categoryExtras(category, cursor),
     searchOpenverse(
       queries[cursor % queries.length],
@@ -491,28 +613,35 @@ async function buildFeedPage(opts: {
       category ?? "Открытый контент",
     ).catch(() => null),
   ]);
-  const personal = taste ? await personalizedPins(taste, category, cursor) : [];
+  const personal = profile ? await personalizedPins(profile, category, cursor) : [];
+  const personalReason = profile?.reason ?? "похоже на ваши сохранения";
+  const withoutHidden = (pins: Pin[]) =>
+    profile?.hidden?.size ? pins.filter((p) => !profile.hidden.has(p.id)) : pins;
 
   if (organic && organic.pins.length > 0) {
     const last = openversePage >= organic.pageCount && personal.length === 0;
     return {
-      pins: mergeGroups([
-        { pins: uploads, reason: "новое на Pinly" },
-        { pins: extras, reason: category ? `к категории «${category}»` : "подборка музеев" },
-        { pins: personal, reason: "похоже на ваши сохранения" },
-        { pins: organic.pins, reason: category ? `к категории «${category}»` : "из открытых источников" },
-      ]),
+      pins: withoutHidden(
+        mergeGroups([
+          { pins: uploads, reason: "новое на Pinly" },
+          { pins: personal, reason: personalReason },
+          { pins: extras, reason: category ? `к категории «${category}»` : "подборка музеев" },
+          { pins: organic.pins, reason: category ? `к категории «${category}»` : "из открытых источников" },
+        ]),
+      ),
       nextCursor: last ? null : cursor + 1,
     };
   }
   const mock = mockPage(category, cursor);
   return {
-    pins: mergeGroups([
-      { pins: uploads, reason: "новое на Pinly" },
-      { pins: extras, reason: category ? `к категории «${category}»` : "подборка музеев" },
-      { pins: personal, reason: "похоже на ваши сохранения" },
-      { pins: mock.pins, reason: "подборка Pinly" },
-    ]),
+    pins: withoutHidden(
+      mergeGroups([
+        { pins: uploads, reason: "новое на Pinly" },
+        { pins: personal, reason: personalReason },
+        { pins: extras, reason: category ? `к категории «${category}»` : "подборка музеев" },
+        { pins: mock.pins, reason: "подборка Pinly" },
+      ]),
+    ),
     nextCursor: mock.nextCursor,
   };
 }
@@ -539,25 +668,14 @@ async function loadPinById(id: string, session?: string | null): Promise<Pin | u
 
 export const getPinById = cache(loadPinById);
 
-// Похожие: приоритет — векторы (визуально-смысловые), затем related
-// источника, для моков — теги.
+// Похожие: единый путь — бэкенд (порог по паре видов, живые карточки из БД,
+// фолбэк по категории/тегам); затем related источника, для моков — теги.
 export async function getRelated(pin: Pin, limit = 12): Promise<Pin[]> {
-  // Хранилище векторов и эмбеддинг текста независимы — ждём их вместе
-  if (embeddingsEnabled()) {
-    try {
-      const text = [pin.title, pin.description, pin.category, ...pin.tags]
-        .filter(Boolean)
-        .join(". ");
-      const [store, embeddings] = await Promise.all([loadStore(), embedTexts([text])]);
-      const emb = embeddings?.[0];
-      if (store.items.length > 0 && emb) {
-        const hits = await searchVectors(emb, limit + 1, pin.id);
-        if (hits.length > 0) return hits.map((h) => h.pin);
-      }
-    } catch {
-      // fallthrough к обычным веткам
-    }
-  }
+  const similar = await backendJson<{ pins: Pin[] }>(
+    `/api/pin/${encodeURIComponent(pin.id)}/similar?limit=${limit}`,
+    { timeoutMs: 3000 },
+  );
+  if (similar?.pins?.length) return similar.pins.slice(0, limit);
 
   const { source, rest } = splitId(pin.id);
   if (source === UPLOAD_SOURCE) {

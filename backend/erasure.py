@@ -9,7 +9,7 @@
 
 import sqlite3
 
-from . import accounts, boards, chats, groups, likes, media, moderation, notifications, pins, reactions, slides, social, uploads, wbchat
+from . import accounts, boards, chats, feed_feedback, groups, likes, media, moderation, notifications, pins, reactions, search_history, slides, social, uploads, wbchat
 from .db import connection
 
 
@@ -42,8 +42,10 @@ def erase_account(user: sqlite3.Row) -> None:
     в таблице — это ПД, которые мы больше не имеем права хранить."""
     user_id = user["id"]
     with connection() as conn:
-        # собираем артефакты заранее: каскад по users(id) их унесёт
-        rows = pins.pins_of_user(conn, user_id)
+        # собираем артефакты заранее: каскад по users(id) их унесёт.
+        # Берём ВСЕ пины, а не только публично видимые: файлы legacy-пинов
+        # без pin_slides и векторы скрытых/отклонённых тоже персональные данные
+        rows = pins.pins_of_user_any(conn, user_id)
         filenames = media.file_names_of_user(conn, user_id)
         slide_names = slides.filenames_of_user(conn, user_id)
         # Доски, пины, лайки, подписки, комментарии, уведомления и участия в
@@ -52,6 +54,8 @@ def erase_account(user: sqlite3.Row) -> None:
         # своими пинами, свои комментарии, вложения своих пинов в чужих досках.
         boards.remove_rows_of_user_pins(conn, user_id)
         likes.remove_user_rows(conn, user_id)
+        search_history.remove_user_rows(conn, user_id)
+        feed_feedback.remove_user_rows(conn, user_id)
         likes.remove_rows_of_user_pins(conn, user_id)
         reactions.remove_rows_of_user_pins(conn, user_id)
         social.remove_user_rows(conn, user_id)

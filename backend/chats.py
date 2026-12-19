@@ -140,12 +140,16 @@ def chat_cards(
 
 
 def find_pair_chat(conn: sqlite3.Connection, user_a: str, user_b: str) -> str | None:
-    """Личный чат ровно на двоих: участник-третий делал бы его групповым."""
+    """Личный чат ровно на двоих: участник-третий делал бы его групповым.
+    Общее число участников проверяем подзапросом: WHERE по user_id in (?,?)
+    сам по себе отсекал бы третьего ещё до HAVING."""
     row = conn.execute(
         "select cm.chat_id from chat_members cm "
         "join chats c on c.id = cm.chat_id "
-        "where cm.user_id in (?, ?) group by cm.chat_id "
-        "having count(*) = 2 and count(distinct cm.user_id) = 2",
+        "where cm.user_id in (?, ?) and ("
+        "select count(*) from chat_members x where x.chat_id = cm.chat_id"
+        ") = 2 group by cm.chat_id "
+        "having count(distinct cm.user_id) = 2",
         (user_a, user_b),
     ).fetchone()
     return row["chat_id"] if row else None
@@ -315,12 +319,20 @@ def unread_total(me_id: str) -> int:
 
 def delete_message(message_id: str, me_id: str) -> None:
     with connection() as conn:
-        row = conn.execute("select sender_id from messages where id = ?", (message_id,)).fetchone()
+        row = conn.execute(
+            "select chat_id, sender_id from messages where id = ?", (message_id,)
+        ).fetchone()
         if row is None:
             raise HTTPException(404, "message not found")
         if row["sender_id"] != me_id:
             raise HTTPException(403, "not your message")
         conn.execute("delete from messages where id = ?", (message_id,))
+        # время последнего сообщения могло принадлежать удалённому: пересчёт
+        # по остаткам (NULL, если чат опустел) — иначе список чатов врёт
+        last = conn.execute(
+            "select max(created_at) as m from messages where chat_id = ?", (row["chat_id"],)
+        ).fetchone()["m"]
+        conn.execute("update chats set last_message_at = ? where id = ?", (last, row["chat_id"]))
 
 
 # --- чистка (вызывается из erasure.py) ---

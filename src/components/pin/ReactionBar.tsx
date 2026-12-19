@@ -7,9 +7,13 @@ import { useToast } from "@/components/ui/Toast";
 import { apiReact, apiReactions, type ReactionKind, type Reactions } from "@/lib/api/reactions";
 import { useUser } from "@/lib/state/session";
 
-const LABELS: Record<ReactionKind, string> = { inspired: "Вдохновило", useful: "Полезно" };
-const KINDS: ReactionKind[] = ["inspired", "useful"];
-const EMPTY: Reactions = { counts: { inspired: 0, useful: 0 }, mine: [] };
+const LABELS: Record<ReactionKind, string> = {
+  inspired: "Вдохновило",
+  useful: "Полезно",
+  want: "Хочу повторить",
+};
+const KINDS: ReactionKind[] = ["inspired", "useful", "want"];
+const EMPTY: Reactions = { counts: { inspired: 0, useful: 0, want: 0 }, mine: [] };
 
 export function ReactionBar({ pinId }: { pinId: string }) {
   const { user } = useUser();

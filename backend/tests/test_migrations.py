@@ -59,8 +59,9 @@ def test_external_pin_metadata_columns_and_partial_unique_index(tmp_path):
 
     os.environ["PINLY_DATA_DIR"] = str(tmp_path)
     init_db()
-    latest = migrations.MIGRATIONS[-1]
-    assert latest.version == "0011-pin-external-meta"
+    latest = migrations.MIGRATIONS[-2]
+    assert latest.version == "0013-feed-feedback"
+    assert migrations.MIGRATIONS[-1].version == "0014-social-layer"
     with connection() as conn:
         columns = {row["name"] for row in conn.execute("pragma table_info(pins)")}
         assert {
@@ -75,3 +76,37 @@ def test_external_pin_metadata_columns_and_partial_unique_index(tmp_path):
         indexes = {row["name"] for row in conn.execute("pragma index_list(pins)")}
         assert "pins_user_canonical_idx" in indexes
         assert "pins_phash_idx" in indexes
+
+
+def test_search_history_table_and_indexes(tmp_path):
+    """Миграция 0012: таблица истории поиска и индексы для дедупликации и
+    свежей выборки."""
+    import os
+
+    from backend.db import connection
+
+    os.environ["PINLY_DATA_DIR"] = str(tmp_path)
+    init_db()
+    assert migrations.MIGRATIONS[-2].version == "0013-feed-feedback"
+    assert migrations.MIGRATIONS[-1].version == "0014-social-layer"
+    with connection() as conn:
+        tables = {row["name"] for row in conn.execute("select name from sqlite_master where type='table'")}
+        assert "feed_feedback" in tables
+        columns = {row["name"] for row in conn.execute("pragma table_info(search_history)")}
+        assert {
+            "id",
+            "user_id",
+            "kind",
+            "query",
+            "query_hash",
+            "category",
+            "vector",
+            "model",
+            "dim",
+            "uses",
+            "created_at",
+            "last_used_at",
+        } <= columns
+        indexes = {row["name"] for row in conn.execute("pragma index_list(search_history)")}
+        assert "search_history_user_hash_idx" in indexes
+        assert "search_history_user_recent_idx" in indexes

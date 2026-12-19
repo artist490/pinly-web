@@ -59,22 +59,9 @@ def write_seed() -> int:
     return len(items)
 
 
-TAG_LIMIT = 5
-
-
-def pin_text(pin: dict) -> str:
-    """Текст пина для эмбеддинга: заголовок, теги, категория, потом описание.
-
-    Порядок не случайный: контекст ruCLIP — 77 токенов, и всё после обрезки
-    модель не видит. Заголовок и теги дают больше смысла, чем описание, а
-    описание ценно только когда оно короткое — режем до 120 символов.
-    """
-    parts = [pin.get("title") or "", *[str(t) for t in (pin.get("tags") or [])][:TAG_LIMIT]]
-    description = (pin.get("description") or "").strip()
-    if description:
-        parts.append(description[:120])
-    parts.append(pin.get("category") or "")
-    return ". ".join(part for part in parts if part)
+# Единая функция текста пина живёт в embeddings: её используют vectorize и
+# индексаторы, чтобы один пин всегда давал один и тот же текст эмбеддинга.
+pin_text = embeddings.pin_text
 
 
 def _rows(limit: int) -> list:

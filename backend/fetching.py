@@ -106,7 +106,10 @@ async def fetch_capped_response(
     host, ip, target = resolve(url)
     for _ in range(MAX_REDIRECTS + 1):
         parts = urllib.parse.urlsplit(target)
-        pinned = f"https://{ip}{parts.path}"
+        # IPv6-адрес в URL обязан быть в квадратных скобках: без них
+        # urlsplit принимает «2606» за хост, а порт падает с ValueError
+        ip_host = f"[{ip}]" if ":" in ip else ip
+        pinned = f"https://{ip_host}{parts.path}"
         if parts.query:
             pinned += "?" + parts.query
         async with client.stream(

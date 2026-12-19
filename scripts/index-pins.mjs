@@ -13,16 +13,16 @@
 // чтобы «найди похожее» сравнивало фотографию с фотографией: стиль и композиция
 // в тексте описаны плохо.
 //
-// Формат записи — version 3: векторы разных моделей (и размерностей) для
-// косинуса несовместимы, поэтому хранилище помнит model и dim, а сайт при
-// несовпадении считает индекс пустым.
+// Формат записи — version 4 (центрирование): векторы разных моделей (и
+// размерностей) для косинуса несовместимы, поэтому хранилище помнит model и
+// dim, а сайт при несовпадении считает индекс пустым.
 //
 // Нужен запущенный сайт (npm start) — он же прокси картинок /api/img; без него
 // --images качать оригиналы негде.
 // Требуется EMBED_API_KEY в web/.env.local (скрипт читает файл сам).
 // Повторные запуски бесплатны: уже проиндексированные пины пропускаются.
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { STORE_PATH, embedClient, siteBase } from "./embed-client.mjs";
 import { collectFeedPins, pinDataUrl, pinText } from "./pins-source.mjs";
@@ -100,7 +100,15 @@ function compactStore(store) {
 
 async function persist(store) {
   await mkdir(dirname(STORE_PATH), { recursive: true });
-  await writeFile(STORE_PATH, compactStore(store));
+  // Атомарная замена, как в backend/embeddings.py: Python читает этот же файл
+  // и не должен увидеть полузаписанный JSON, пока идёт сохранение.
+  const tmp = `${STORE_PATH}.${process.pid}.tmp`;
+  try {
+    await writeFile(tmp, compactStore(store), "utf8");
+    await rename(tmp, STORE_PATH);
+  } finally {
+    await unlink(tmp).catch(() => {});
+  }
 }
 
 // Ключ — вид + пин: один и тот же пин может стоять в индексе и текстом, и

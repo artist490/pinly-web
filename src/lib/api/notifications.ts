@@ -12,10 +12,14 @@ export type NotificationType =
   | "comment"
   | "inspired"
   | "useful"
+  | "want"
+  | "mention"
   | "reply"
   | "comment_like"
   | "group_pin"
   | "group_poster"
+  | "board_post"
+  | "board_invite"
   | "pin_published"
   | "pin_rejected";
 
@@ -26,6 +30,7 @@ export type NotificationItem = {
   read: boolean;
   actor: { id: string; name: string; avatarUrl: string | null };
   pin: { id: string; title: string | null } | null;
+  board: { id: string; title: string | null } | null;
 };
 
 export async function apiNotifications(

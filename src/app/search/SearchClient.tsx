@@ -6,7 +6,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { InfiniteFeed } from "@/components/feed/InfiniteFeed";
 import { CategoryChips } from "@/components/ui/CategoryChips";
 import { IconSearch } from "@/components/ui/Icons";
@@ -20,12 +20,47 @@ import { usePhotoSearch } from "@/components/search/usePhotoSearch";
 // полосу, где поле и кнопка не видны одновременно.
 const PANEL = "mx-auto w-full max-w-shell px-4";
 
+async function loadJson<T>(url: string): Promise<T | null> {
+  try {
+    const res = await fetch(url);
+    return res.ok ? ((await res.json()) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
 function SearchField({ q }: { q: string }) {
   const router = useRouter();
   // Пока пользователь не печатал, поле живёт по URL (переходы по тегам и чипам
   // подставляют запрос). Состояние из эффекта здесь только плодит рассинхрон.
   const [typed, setTyped] = useState<string | null>(null);
+  const [suggestions, setSuggestions] = useState<string[]>([]);
   const value = typed ?? q;
+
+  // Подсказки: недавние запросы пользователя (если вошёл) + популярные теги.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const [history, tags] = await Promise.all([
+        loadJson<{ items?: Array<{ kind?: string; query?: string }> }>(
+          "/api/search/history?limit=8",
+        ),
+        loadJson<{ tags?: Array<{ tag?: string }> }>("/api/tags/popular?limit=12"),
+      ]);
+      if (cancelled) return;
+      const out: string[] = [];
+      for (const item of history?.items ?? []) {
+        if (item.kind === "text" && item.query) out.push(item.query);
+      }
+      for (const tag of tags?.tags ?? []) {
+        if (tag?.tag) out.push(tag.tag);
+      }
+      setSuggestions([...new Set(out)].slice(0, 14));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const submit = () => {
     const query = value.trim();
@@ -47,8 +82,14 @@ function SearchField({ q }: { q: string }) {
         onChange={(e) => setTyped(e.target.value)}
         placeholder="Найти идеи…"
         aria-label="Поиск пинов"
+        list="search-suggestions"
         className="w-full bg-transparent text-sm outline-none placeholder:text-muted"
       />
+      <datalist id="search-suggestions">
+        {suggestions.map((s) => (
+          <option key={s} value={s} />
+        ))}
+      </datalist>
       {value && (
         <button
           type="button"
@@ -102,7 +143,7 @@ function SearchResults() {
         {byPhoto ? (
           <>
             <PhotoDropZone state={photo} />
-            {!photo.busy && <PhotoResults pins={photo.pins} />}
+            {!photo.busy && <PhotoResults key={photo.searchId} pins={photo.pins} />}
           </>
         ) : !q.trim() ? (
           <p className="mt-3 text-sm text-muted">

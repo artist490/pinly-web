@@ -25,11 +25,10 @@ function ensureIndex() {
   if (existsSync(cachePath)) {
     try {
       const data = JSON.parse(readFileSync(cachePath, "utf8"));
-      // backend/embeddings.py пишет STORE_VERSION (4); старые индексы — 3.
-      // Принимаем обе актуальные версии: пересборка нужна только при смене
-      // модели или размерности, а не на каждый запуск (638 пинов — это минуты).
-      if ((data.version === 3 || data.version === 4) && data.model === model && data.dim === dim) return;
-      console.log("[index] кэш от другой модели — пересобираю");
+      // backend/embeddings.py пишет STORE_VERSION (4): старая версия 3 не
+      // центрирована и с текущими порогами несравнима, поэтому пересобираем.
+      if (data.version === 4 && data.model === model && data.dim === dim) return;
+      console.log("[index] кэш от другой модели или версии — пересобираю");
     } catch {
       console.log("[index] кэш повреждён — пересобираю");
     }

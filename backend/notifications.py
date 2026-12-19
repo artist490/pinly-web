@@ -34,6 +34,10 @@ PREF_TYPES = (
     "comment_like",
     "group_pin",
     "group_poster",
+    "want",
+    "mention",
+    "board_post",
+    "board_invite",
     # системные итоги обработки своего пина (processing.py): актор — сам
     # владелец, текст не называет автора действия
     "pin_published",
@@ -78,7 +82,14 @@ def _wants(conn: sqlite3.Connection, user_id: str, ntype: str) -> bool:
     return True if row is None else bool(row["enabled"])
 
 
-def _notify(conn: sqlite3.Connection, recipient_id: str, actor_id: str, ntype: str, pin_id: str | None) -> tuple[str, str, str, str | None] | None:
+def _notify(
+    conn: sqlite3.Connection,
+    recipient_id: str,
+    actor_id: str,
+    ntype: str,
+    pin_id: str | None,
+    ref_id: str | None = None,
+) -> tuple[str, str, str, str | None] | None:
     """Положить уведомление: себе — никогда, непрочитанный дубликат того же
     события — не плодим (лайк-анлайк-лайк не спамит). Выключенный в настройках
     тип не создаётся вовсе.
@@ -93,15 +104,16 @@ def _notify(conn: sqlite3.Connection, recipient_id: str, actor_id: str, ntype: s
         return None
     dup = conn.execute(
         "select 1 from notifications where user_id = ? and actor_id = ? and type = ? "
-        "and ifnull(pin_id, '') = ifnull(?, '') and read = 0",
-        (recipient_id, actor_id, ntype, pin_id),
+        "and ifnull(pin_id, '') = ifnull(?, '') and ifnull(ref_id, '') = ifnull(?, '') "
+        "and read = 0",
+        (recipient_id, actor_id, ntype, pin_id, ref_id),
     ).fetchone()
     if dup is not None:
         return None
     conn.execute(
-        "insert into notifications (id, user_id, actor_id, type, pin_id, created_at) "
-        "values (?, ?, ?, ?, ?, ?)",
-        (str(uuid.uuid4()), recipient_id, actor_id, ntype, pin_id, time.time()),
+        "insert into notifications (id, user_id, actor_id, type, pin_id, ref_id, created_at) "
+        "values (?, ?, ?, ?, ?, ?, ?)",
+        (str(uuid.uuid4()), recipient_id, actor_id, ntype, pin_id, ref_id, time.time()),
     )
     conn.execute(
         "delete from notifications where user_id = ? and id not in "
@@ -242,6 +254,30 @@ def notify_group_poster(owner_id: str, recipient_id: str) -> None:
         _deliver(*pending)
 
 
+def notify_mention(actor_id: str, recipient_id: str, pin_id: str) -> None:
+    """Упомянули @имя в комментарии к пину."""
+    with connection() as conn:
+        pending = _notify(conn, recipient_id, actor_id, "mention", pin_id)
+    if pending is not None:
+        _deliver(*pending)
+
+
+def notify_board_post(actor_id: str, recipient_id: str, board_id: str) -> None:
+    """Автор опубликовал подборку из доски."""
+    with connection() as conn:
+        pending = _notify(conn, recipient_id, actor_id, "board_post", None, board_id)
+    if pending is not None:
+        _deliver(*pending)
+
+
+def notify_board_invite(actor_id: str, recipient_id: str, board_id: str) -> None:
+    """Владелец пригласил в соавторы доски."""
+    with connection() as conn:
+        pending = _notify(conn, recipient_id, actor_id, "board_invite", None, board_id)
+    if pending is not None:
+        _deliver(*pending)
+
+
 def notification_json(conn: sqlite3.Connection, r: sqlite3.Row) -> dict:
     actor = conn.execute(
         "select display_name, avatar_url from users where id = ?", (r["actor_id"],)
@@ -249,6 +285,12 @@ def notification_json(conn: sqlite3.Connection, r: sqlite3.Row) -> dict:
     pin_row = (
         conn.execute("select title from pins where id = ?", (r["pin_id"],)).fetchone()
         if r["pin_id"]
+        else None
+    )
+    ref_id = r["ref_id"] if "ref_id" in r.keys() else None
+    board_row = (
+        conn.execute("select title from boards where id = ?", (ref_id,)).fetchone()
+        if ref_id
         else None
     )
     return {
@@ -264,6 +306,11 @@ def notification_json(conn: sqlite3.Connection, r: sqlite3.Row) -> dict:
         "pin": (
             {"id": r["pin_id"], "title": (pin_row["title"] if pin_row else None)}
             if r["pin_id"]
+            else None
+        ),
+        "board": (
+            {"id": ref_id, "title": board_row["title"] if board_row else None}
+            if ref_id and board_row is not None
             else None
         ),
     }

@@ -69,7 +69,9 @@ def test_static_paths_win_over_param_paths(client, user):
 ROUTES = (
     ("DELETE", "/api/auth/account"),
     ("DELETE", "/api/boards/{board_id}"),
+    ("DELETE", "/api/boards/{board_id}/collaborators/{user_id}"),
     ("DELETE", "/api/boards/{board_id}/pins/{pin_id}"),
+    ("DELETE", "/api/boards/{board_id}/post"),
     ("DELETE", "/api/comments/{comment_id}"),
     ("DELETE", "/api/comments/{comment_id}/like"),
     ("DELETE", "/api/likes/{pin_id}"),
@@ -79,6 +81,7 @@ ROUTES = (
     ("DELETE", "/api/media/{media_id}"),
     ("DELETE", "/api/messages/{message_id}"),
     ("DELETE", "/api/pins/{pin_id}"),
+    ("DELETE", "/api/users/{user_id}/block"),
     ("DELETE", "/api/users/{user_id}/follow"),
     ("DELETE", "/api/wbchat/link"),
     ("GET", "/api/auth/me"),
@@ -87,6 +90,10 @@ ROUTES = (
     ("GET", "/api/auth/qr/{token}/status"),
     ("GET", "/api/boards"),
     ("GET", "/api/boards/{board_id}/public"),
+    ("GET", "/api/boards/{board_id}/similar"),
+    ("GET", "/api/challenges/current"),
+    ("GET", "/api/me/recommendations"),
+    ("GET", "/api/pin/{pin_id}/savers"),
     ("GET", "/api/admin/reports"),
     # панель владельца (backend/admin.py): обзор, списки и действия
     ("GET", "/api/admin/overview"),
@@ -129,6 +136,8 @@ ROUTES = (
     ("GET", "/api/admin/appeals"),
     ("POST", "/api/admin/appeals/{appeal_id}/resolve"),
     ("POST", "/api/boards/ai"),
+    ("POST", "/api/boards/{board_id}/collaborators"),
+    ("POST", "/api/boards/{board_id}/post"),
     ("POST", "/api/devices"),
     ("POST", "/api/devices/remove"),
     ("GET", "/api/notifications"),
@@ -158,6 +167,12 @@ ROUTES = (
     ("GET", "/api/tags/{tag}/pins"),
     ("GET", "/api/tags/popular"),
     ("GET", "/api/taste/pins"),
+    ("GET", "/api/taste/profile"),
+    ("GET", "/api/search/history"),
+    ("POST", "/api/search/history"),
+    ("DELETE", "/api/search/history"),
+    ("DELETE", "/api/search/history/{entry_id}"),
+    ("POST", "/api/feed/feedback"),
     ("GET", "/api/uploads/{name}"),
     ("GET", "/api/user-pins"),
     ("GET", "/api/users/{user_id}"),
@@ -207,6 +222,7 @@ ROUTES = (
     ("POST", "/api/users/{user_id}/follow"),
     ("PUT", "/api/boards/{board_id}/pins/{pin_id}"),
     ("PUT", "/api/boards/{board_id}/secret"),
+    ("PUT", "/api/users/{user_id}/block"),
     ("PUT", "/api/comments/{comment_id}/like"),
     ("PUT", "/api/groups/{group_id}/pins/{pin_id}"),
     ("PUT", "/api/likes/{pin_id}"),
@@ -250,7 +266,18 @@ def test_public_board_card_shape(client, user):
 
     # анонимом, без сессии: публичная доска доступна чужим (и краулеру)
     data = client.get(f"/api/boards/{board_id}/public").json()["board"]
-    assert set(data) == {"id", "title", "createdAt", "isSecret", "pinsCount", "pins", "owner"}
+    assert set(data) == {
+        "id",
+        "title",
+        "createdAt",
+        "isSecret",
+        "pinsCount",
+        "pins",
+        "postText",
+        "postedAt",
+        "collaborators",
+        "owner",
+    }
     assert data["isSecret"] is False and data["pinsCount"] == 1
     assert data["pins"] == [pin]
     # имя при регистрации не заполняли — наружу идёт заглушка, а не почта
@@ -283,6 +310,8 @@ def test_profile_card_has_no_personal_fields(client, register):
         "following",
         "isFollowing",
         "isSelf",
+        "isBlockedByMe",
+        "badges",
         "createdAt",
     }
     assert profile["displayName"] == "Мастер"

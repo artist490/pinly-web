@@ -20,7 +20,7 @@ from .. import (
     uploads,
 )
 from ..db import connection
-from ..deps import current_user, optional_user
+from ..deps import current_user, is_admin_email, optional_user
 from ..schemas import PinFromUrlBody, PinUpdateBody
 
 router = APIRouter()
@@ -97,16 +97,20 @@ async def pins_create(
     if not chosen:
         # тот же 422, что давала валидация FastAPI, когда file был обязателен
         raise HTTPException(422, "file required")
-    names = [await uploads.save_upload(item) for item in chosen]
-    per_file = declared_sizes(sizes, len(names)) or [{"width": width, "height": height}]
+    # сохраняем по одному с накоплением: если n-й файл отклонён (битый,
+    # слишком большой), уже записанные не должны остаться сиротами на диске
+    names: list[str] = []
     try:
+        for item in chosen:
+            names.append(await uploads.save_upload(item))
+        per_file = declared_sizes(sizes, len(names)) or [{"width": width, "height": height}]
         # ffprobe и ffmpeg — внешние процессы на доли секунды: в единственном
         # воркере они встали бы поперёк всех остальных запросов, поэтому уводим
         # сборку пина в поток.
         pin = await to_thread.run_sync(
             lambda: pins.create_media(user["id"], names, per_file, title, description, category, tags)
         )
-    except HTTPException:
+    except Exception:
         # пин не завёлся — файлы не должны остаться сиротами на диске
         for name in names:
             uploads.discard(name)
@@ -222,13 +226,18 @@ def uploads_get(
     """
     if not uploads.FILENAME_RE.match(name) or not uploads.exists(name):
         raise HTTPException(404, "not found")
-    # гейт отложенной публикации: файл пина, который ещё не опубликован,
-    # отдаётся только его владельцу. Файлы без пина (аватар, медиатека)
-    # публичны как прежде; опубликованные — тоже.
+    # гейт видимости: файл неопубликованного или скрытого пина отдаётся
+    # только его владельцу или админу. Файлы без пина (аватар, медиатека)
+    # публичны как прежде; видимые опубликованные — тоже.
     with connection() as conn:
         owner_pin = pins.pin_by_filename(conn, name)
-    if owner_pin is not None and owner_pin["status"] != "published":
-        if user is None or user["id"] != owner_pin["user_id"]:
+    if owner_pin is not None and (
+        owner_pin["status"] != "published" or owner_pin["is_hidden"]
+    ):
+        allowed = user is not None and (
+            user["id"] == owner_pin["user_id"] or is_admin_email(user["email"])
+        )
+        if not allowed:
             raise HTTPException(404, "not found")
     return FileResponse(
         uploads.location(name),

@@ -11,7 +11,7 @@ import { ApiError, isStatus } from "@/lib/api/http";
 import { useUser } from "@/lib/state/session";
 
 export function PasswordForm({ email }: { email: string }) {
-  const { refreshUser } = useUser();
+  const { refreshUser, signOut } = useUser();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [oldPassword, setOldPassword] = useState("");
@@ -29,18 +29,9 @@ export function PasswordForm({ email }: { email: string }) {
     }
     setBusy(true);
     setError(null);
+    // Шаг 1: смена пароля. Ошибки здесь означают, что пароль не изменён.
     try {
       await apiChangePassword(oldPassword, newPassword);
-      // Сессия погашена сервером. Тихо перелогиниваемся с новым паролем:
-      // человеку не нужно вручную идти на /login.
-      await apiLogin(email, newPassword);
-      await refreshUser();
-      router.refresh();
-      setOpen(false);
-      setOldPassword("");
-      setNewPassword("");
-      setRepeat("");
-      setChanged(true);
     } catch (err) {
       setBusy(false);
       setError(
@@ -55,6 +46,26 @@ export function PasswordForm({ email }: { email: string }) {
               : "Сервер недоступен. Попробуйте позже.",
       );
       return;
+    }
+
+    // Пароль изменён — сервер уже погасил все сессии, включая текущую.
+    // Дальше сбой любого шага не должен запирать человека в мёртвой сессии.
+    setChanged(true);
+    setOldPassword("");
+    setNewPassword("");
+    setRepeat("");
+
+    // Шаг 2: тихо перелогиниваемся с новым паролем, чтобы не гнать на /login.
+    try {
+      await apiLogin(email, newPassword);
+      await refreshUser();
+      router.refresh();
+      setOpen(false);
+    } catch {
+      // Автовход не удался (сеть/сервер): локальную сессию гасим сами и
+      // честно говорим, что пароль уже новый.
+      await signOut();
+      setError("Пароль изменён — войдите заново с новым паролем.");
     }
     setBusy(false);
   };

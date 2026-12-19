@@ -5,6 +5,7 @@
 // перетаскивания и сетка найденного: всё действие в одном месте, а не на двух
 // концах экрана.
 
+import { useMemo, useState } from "react";
 import type { Pin } from "@/lib/pin";
 import { MasonryGrid } from "@/components/ui/MasonryGrid";
 import { IconCamera } from "@/components/ui/Icons";
@@ -12,8 +13,25 @@ import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
 import type { PhotoSearchState } from "@/components/search/usePhotoSearch";
 
 export function PhotoResults({ pins }: { pins: Pin[] | null }) {
+  const [extra, setExtra] = useState<Pin[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [exhausted, setExhausted] = useState(false);
+
+  // Новый поиск монтирует компонент заново (key={photo.searchId}), поэтому
+  // сбрасывать extra/error/exhausted эффектом не нужно.
+
+  const shown = useMemo(() => {
+    const seen = new Set<string>();
+    return [...(pins ?? []), ...extra].filter((pin) => {
+      if (seen.has(pin.id)) return false;
+      seen.add(pin.id);
+      return true;
+    });
+  }, [pins, extra]);
+
   if (!pins) return null;
-  if (pins.length === 0) {
+  if (shown.length === 0) {
     return (
       <div className="py-8 text-center">
         <EmptyIllustration name="search" size="sm" />
@@ -23,10 +41,51 @@ export function PhotoResults({ pins }: { pins: Pin[] | null }) {
       </div>
     );
   }
+
+  const seed = shown[0]?.id;
+  const loadMore = async () => {
+    if (!seed || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/pin/${encodeURIComponent(seed)}/similar?limit=24`);
+      if (!res.ok) throw new Error(String(res.status));
+      const data = (await res.json()) as { pins?: Pin[] };
+      const known = new Set(shown.map((pin) => pin.id));
+      const fresh = (data.pins ?? []).filter((pin) => !known.has(pin.id));
+      if (fresh.length === 0) setExhausted(true);
+      setExtra((prev) => [...prev, ...fresh]);
+    } catch {
+      setError("Не удалось загрузить ещё похожие.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <section className="mt-4">
-      <h2 className="mb-2 text-base font-bold">Похожие пины · {pins.length}</h2>
-      <MasonryGrid pins={pins} />
+      <h2 className="mb-2 text-base font-bold">Похожие пины · {shown.length}</h2>
+      <MasonryGrid pins={shown} />
+      {seed && !exhausted && (
+        <div className="mt-4 text-center">
+          <button
+            type="button"
+            onClick={() => void loadMore()}
+            disabled={busy}
+            className="min-h-10 rounded-full border border-border-soft px-4 text-sm font-semibold hover:bg-surface-hover disabled:opacity-50"
+          >
+            {busy ? "Загружаем…" : "Ещё похожие"}
+          </button>
+        </div>
+      )}
+      {exhausted && (
+        <p className="mt-4 text-center text-sm text-muted">Больше похожих пока нет.</p>
+      )}
+      {error && (
+        <p role="alert" className="mt-2 text-center text-sm text-danger">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

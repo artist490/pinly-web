@@ -14,6 +14,8 @@ export type PublicUser = {
   following: number;
   isFollowing: boolean;
   isSelf: boolean;
+  isBlockedByMe: boolean;
+  badges: { id: string; label: string }[];
   createdAt: number;
 };
 
@@ -24,6 +26,8 @@ export type Comment = {
   likes: number;
   likedByMe: boolean;
   author: { id: string; name: string; avatarUrl: string | null };
+  /** Упомянутые в тексте пользователи (@токен → профиль). */
+  mentions: { id: string; name: string }[];
   /** Ответы — ровно один уровень: у ответа сам список всегда пустой. */
   replies: Comment[];
 };
@@ -73,6 +77,24 @@ export async function apiSubscriptions(
   signal?: AbortSignal,
 ): Promise<{ pins: Pin[]; boards: PublicBoard[] }> {
   return requestJson<{ pins: Pin[]; boards: PublicBoard[] }>("/api/feed/subscriptions", { signal });
+}
+
+export type PinSavers = {
+  count: number;
+  users: { id: string; name: string; avatarUrl: string | null }[];
+};
+
+/** Кто сохранил пин (только публичные доски, уникальные пользователи). */
+export async function apiPinSavers(pinId: string, signal?: AbortSignal): Promise<PinSavers> {
+  try {
+    return await requestJson<PinSavers>(
+      `/api/pin/${encodeURIComponent(pinId)}/savers`,
+      { signal },
+    );
+  } catch (err) {
+    if (isStatus(err, 404)) return { count: 0, users: [] };
+    return { count: 0, users: [] };
+  }
 }
 
 export async function apiComments(pinId: string, signal?: AbortSignal): Promise<Comment[]> {

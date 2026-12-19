@@ -48,6 +48,39 @@ function emptyStore(): Store {
   return { version: STORE_VERSION, model: EMBEDDING_MODEL.name, dim: EMBEDDING_MODEL.dim, items: [] };
 }
 
+// Индекс версии 4 подразумевает центрирование: из векторов вычтен средний
+// вектор вида, запрос центрируется тем же средним. Старый/неполный файл мог
+// сохраниться без means (или с частичными means) — тогда векторы сырые, а
+// пороги центрированной шкалы дают пустую выдачу. Центрируем недостающие виды
+// в памяти (файл не переписываем): addCentering-логика идемпотентна, виды с
+// уже готовым средним и виды с <2 векторами не трогаем.
+function ensureCentered(store: Store): Store {
+  const means: Record<string, number[]> = { ...(store.means ?? {}) };
+  let changed = false;
+  for (const kind of ["text", "image"] as VectorKind[]) {
+    if (means[kind]?.length) continue;
+    const rows = store.items.filter((it) => it.kind === kind && it.vector?.length > 0);
+    if (rows.length < 2) {
+      if (means[kind]) {
+        delete means[kind];
+        changed = true;
+      }
+      continue;
+    }
+    const dim = rows[0].vector.length;
+    const mean = new Array<number>(dim).fill(0);
+    for (const it of rows) {
+      const len = Math.min(dim, it.vector.length);
+      for (let i = 0; i < len; i++) mean[i] += it.vector[i];
+    }
+    for (let i = 0; i < dim; i++) mean[i] /= rows.length;
+    means[kind] = mean;
+    changed = true;
+    for (const it of rows) it.vector = center(it.vector, mean);
+  }
+  return changed ? { ...store, means, items: store.items } : store;
+}
+
 type StoreRead = { store: Store | null; stamp: string | null; broken: boolean };
 
 async function readStore(path: string): Promise<StoreRead> {
@@ -60,7 +93,11 @@ async function readStore(path: string): Promise<StoreRead> {
         parsed.version === STORE_VERSION &&
         parsed.model === EMBEDDING_MODEL.name &&
         parsed.dim === EMBEDDING_MODEL.dim;
-      return { store: compatible ? (parsed as Store) : null, stamp, broken: false };
+      return {
+        store: compatible ? ensureCentered(parsed as Store) : null,
+        stamp,
+        broken: false,
+      };
     } catch {
       // файл на месте, но не разобрался — вероятно, идёт запись
       return { store: null, stamp: null, broken: true };
@@ -106,6 +143,11 @@ export function center(vector: number[], mean?: number[]): number[] {
   return norm === 0 ? shifted : shifted.map((v) => v / norm);
 }
 
+function normalize(vector: number[]): number[] {
+  const norm = Math.sqrt(vector.reduce((sum, v) => sum + v * v, 0));
+  return norm === 0 ? vector : vector.map((v) => v / norm);
+}
+
 export function cosine(a: number[], b: number[]): number {
   let dot = 0;
   let na = 0;
@@ -131,15 +173,24 @@ export async function searchVectors(
   topK: number,
   excludeId?: string,
   queryKind: VectorKind = "text",
+  opts: { kinds?: VectorKind[]; minScore?: number; centeredQuery?: boolean } = {},
 ): Promise<Array<{ pin: Pin; score: number; kind: VectorKind }>> {
   const store = await loadStore();
   // Запрос центрируется средним своего вида: текстовый — mean.text,
-  // картинка (поиск по фото) — mean.image.
-  const query = center(queryVector, store.means?.[queryKind]);
+  // картинка (поиск по фото) — mean.image. Готовый (уже центрированный)
+  // запрос — например, сумма векторов вкуса — не центрируем повторно.
+  const query = opts.centeredQuery
+    ? normalize(queryVector)
+    : center(queryVector, store.means?.[queryKind]);
   const best = new Map<string, { pin: Pin; score: number; kind: VectorKind }>();
   for (const it of store.items) {
     if (it.pin.id === excludeId) continue;
+    if (opts.kinds && !opts.kinds.includes(it.kind)) continue;
+    if (opts.minScore !== undefined && it.kind !== queryKind) {
+      // порог задан для пары «запрос ↔ вид кандидата» самим вызывающим
+    }
     const score = cosine(query, it.vector);
+    if (opts.minScore !== undefined && score < opts.minScore) continue;
     const current = best.get(it.pin.id);
     if (!current || score > current.score) best.set(it.pin.id, { pin: it.pin, score, kind: it.kind });
   }

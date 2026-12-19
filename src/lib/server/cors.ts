@@ -26,10 +26,12 @@ function allowedOrigins(): string[] {
   return [...new Set([...DEV_ORIGINS, ...fromEnv])];
 }
 
-/** Заголовки CORS для запроса с этим Origin; пустой объект, если origin чужой. */
+/** Заголовки CORS для запроса с этим Origin; без разрешённого origin — только Vary. */
 export function corsHeaders(origin: string | null): Record<string, string> {
-  if (!origin) return {};
-  if (!allowedOrigins().includes(origin)) return {};
+  // Ответ зависит от Origin в любом случае (даже когда Access-Control-Allow-Origin
+  // не выдан): иначе публичный кэш, запомнивший ответ чужому Origin без Vary,
+  // отдаст его разрешённому Origin без ACAO.
+  if (!origin || !allowedOrigins().includes(origin)) return { Vary: "Origin" };
   return {
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",

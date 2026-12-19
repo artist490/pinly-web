@@ -32,6 +32,10 @@ CODE_CONSUMED_DAYS = 1
 CODE_ANY_DAYS = 7
 # Ссылки восстановления: срок жизни ссылки и запас на разбор жалоб.
 RESET_RETENTION_DAYS = 30
+# История поиска: персональные данные, которым незачем жить вечно.
+SEARCH_HISTORY_RETENTION_DAYS = int(
+    os.environ.get("PINLY_SEARCH_HISTORY_RETENTION_DAYS", "90")
+)
 
 # (таблица, условие, параметр, описание) — единый список, чтобы сводка и
 # выполнение не разъезжались.
@@ -78,6 +82,12 @@ _TASKS = (
             time.time() - CODE_ANY_DAYS * 86400,
         ),
         "коды подтверждения почты через WB Chat: использованные и истёкшие",
+    ),
+    (
+        "search_history",
+        "last_used_at < ?",
+        lambda: (time.time() - SEARCH_HISTORY_RETENTION_DAYS * 86400,),
+        f"история поиска старше {SEARCH_HISTORY_RETENTION_DAYS} суток",
     ),
 )
 

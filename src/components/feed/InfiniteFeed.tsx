@@ -49,6 +49,21 @@ export function InfiniteFeed({
   const busy = useRef(false);
   const controller = useRef<AbortController | null>(null);
 
+  // История поиска: фиксируем факт запроса для авторизованного пользователя
+  // (анонимам сервер отвечает 204 без записи). Один раз на запрос.
+  const recordedQuery = useRef<string | null>(null);
+  useEffect(() => {
+    const query = q?.trim();
+    if (!query || recordedQuery.current === query) return;
+    recordedQuery.current = query;
+    void fetch("/api/search/history", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "text", query, category: category ?? "" }),
+      keepalive: true,
+    }).catch(() => undefined);
+  }, [q, category]);
+
   const loadMore = useCallback(
     async (cur: number) => {
       if (busy.current) return;

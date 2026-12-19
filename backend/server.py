@@ -46,6 +46,7 @@ from .routers import (
     wbchat as wbchat_routes,
 )
 from .routers import moderation, seo, social, tags
+from .routers import search_history as search_history_routes
 from .routers import admin as admin_routes
 
 log = logging.getLogger("pinly")
@@ -340,6 +341,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)  # /api/auth/*
     app.include_router(boards.router)  # /api/boards*
     app.include_router(likes.router)  # /api/likes*, /api/taste/pins
+    app.include_router(search_history_routes.router)  # /api/search/history, /api/taste/profile
     app.include_router(pins_routes.router)  # /api/pins*, /api/uploads/*, /api/user-pins
     app.include_router(media.router)  # /api/media*
     app.include_router(social.router)  # /api/users/*, комментарии, /api/feed/subscriptions

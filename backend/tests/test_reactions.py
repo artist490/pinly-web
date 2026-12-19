@@ -39,7 +39,7 @@ def test_reaction_counts_once_per_person(client, user, register):
     assert react(client, user, pin_id, "useful").status_code == 204
 
     body = anonymous_get(pin_id).json()
-    assert body == {"counts": {"inspired": 2, "useful": 1}, "mine": []}
+    assert body == {"counts": {"inspired": 2, "useful": 1, "want": 0}, "mine": []}
 
 
 def test_viewer_sees_own_reactions(client, user):
@@ -47,7 +47,7 @@ def test_viewer_sees_own_reactions(client, user):
     react(client, user, pin_id, "useful")
 
     body = client.get(f"/api/pin/{pin_id}/reactions", cookies=user["cookies"]).json()
-    assert body["counts"] == {"inspired": 0, "useful": 1}
+    assert body["counts"] == {"inspired": 0, "useful": 1, "want": 0}
     assert body["mine"] == ["useful"]
 
 

@@ -28,7 +28,7 @@ export function SaveControls({
   pin: Pin;
   size?: "compact" | "large" | "mini";
 }) {
-  const { setActiveBoardId, createBoard, togglePin, isSavedIn } = useBoardsActions();
+  const { setActiveBoardId, createBoard, togglePin, isSavedIn, resolveBoard } = useBoardsActions();
   // Только id/название активной доски, без массива: карточка ленты не должна
   // перерисовываться, когда доски меняются целиком.
   const { activeBoardId, activeBoardTitle, ready } = useBoardsSelection();
@@ -47,24 +47,22 @@ export function SaveControls({
     return () => document.removeEventListener("keydown", onKey);
   }, [open]);
 
-  // Быстрое сохранение: в активную доску, а если её нет — заводим «Мою доску»,
-  // как было раньше. Список досок для этого не нужен: createBoard сам добавит
-  // её в состояние и вернёт готовую запись.
+  // Быстрое сохранение: в активную доску, а если её нет или она уже удалена —
+  // в первую существующую, иначе заводим «Мою доску», как было раньше.
+  // resolveBoard проверяет список досок, не создавая ложного 404.
   const quickSave = async () => {
     try {
-      let boardId = activeBoardId;
-      let title = activeBoardTitle;
-      if (!boardId) {
-        const board = await createBoard("Моя доска");
-        boardId = board.id;
-        title = board.title;
+      let board = resolveBoard(activeBoardId);
+      if (!board) {
+        board = await createBoard("Моя доска");
       }
+      const boardId = board.id;
       const already = isSavedIn(boardId, pin.id);
       togglePin(boardId, pin);
       setActiveBoardId(boardId);
       // Тост называет доску: без него после нажатия не понять, куда лёг пин.
       if (!already) {
-        show(`Сохранено в «${title ?? "Моя доска"}»`);
+        show(`Сохранено в «${board.title || "Моя доска"}»`);
         track.pinSave(pin.id, boardId, pin.category);
       }
     } catch {

@@ -31,6 +31,9 @@ export function usePhotoSearch(enabled: boolean) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<PhotoError | null>(null);
   const [fileName, setFileName] = useState("");
+  // Номер запуска поиска: родитель использует его как key, чтобы результаты
+  // нового фото монтировались с чистым состоянием «ещё похожих».
+  const [searchId, setSearchId] = useState(0);
   const [dragOver, setDragOver] = useState(false);
   // последний файл — в состоянии: кнопка «попробовать ещё» видна в разметке
   const [lastFile, setLastFile] = useState<File | null>(null);
@@ -52,6 +55,7 @@ export function usePhotoSearch(enabled: boolean) {
       return;
     }
     setLastFile(file);
+    setSearchId((n) => n + 1);
     release();
     const url = URL.createObjectURL(file);
     objectUrlRef.current = url;
@@ -91,6 +95,7 @@ export function usePhotoSearch(enabled: boolean) {
     busy,
     error,
     fileName,
+    searchId,
     dragOver,
     lastFile,
     setDragOver,

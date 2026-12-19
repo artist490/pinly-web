@@ -130,13 +130,21 @@ def require_owner(payload: dict | None, what: str = "moderation") -> dict:
         raise HTTPException(404, f"{what} disabled")
     if owner and str(payload.get("email", "")).lower() != owner:
         raise HTTPException(403, "not owner")
-    if owner:
+    # единый гейт сессии, тот же что у current_user: подпись ещё верна, но
+    # после выхода/бана/смены пароля старый токен не открывает ни админку,
+    # ни сводку событий
+    row = user_by_id(str(payload.get("sub", "")))
+    if row is None:
+        raise HTTPException(401, "no session")
+    if session_revoked(payload, row):
+        raise HTTPException(401, "session revoked")
+    if row["is_blocked"]:
+        raise HTTPException(401, "account blocked")
+    if not row["email_verified"]:
         # email в токене — лишь первый фильтр. Право владельца подтверждаем
         # записью в базе: адрес мог занять кто угодно до проверки почты, и
         # тогда сводка/модерация достались бы ему вместе с чужим адресом.
-        row = user_by_id(str(payload.get("sub", "")))
-        if row is None or not row["email_verified"]:
-            raise HTTPException(403, "not owner")
+        raise HTTPException(403, "not owner")
     return payload
 
 
@@ -146,6 +154,4 @@ def require_admin(request: Request) -> sqlite3.Row:
     row = user_by_id(payload["sub"])
     if row is None:
         raise HTTPException(401, "no session")
-    if not row["email_verified"]:
-        raise HTTPException(403, "not owner")
     return row

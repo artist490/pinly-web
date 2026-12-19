@@ -23,6 +23,7 @@ import { DeleteAccountDialog } from "@/components/profile/DeleteAccountDialog";
 import { Section } from "@/components/settings/Section";
 import { SnowSettings } from "@/components/settings/SnowSettings";
 import { WbChatSettings } from "@/components/settings/WbChatSettings";
+import { SearchHistorySettings } from "@/components/settings/SearchHistorySettings";
 import { SignInGate } from "@/components/ui/SignInGate";
 
 // Подписи для типов уведомлений. Порядок — от частых к редким; сервер
@@ -36,6 +37,10 @@ const TYPE_LABELS: Array<{ type: string; label: string; hint: string }> = [
   { type: "follow", label: "Подписки", hint: "на вас подписались" },
   { type: "inspired", label: "Реакция «Вдохновило»", hint: "ваш пин вдохновил" },
   { type: "useful", label: "Реакция «Полезно»", hint: "ваш пин отметили полезным" },
+  { type: "want", label: "Реакция «Хочу повторить»", hint: "хотят повторить ваш пин" },
+  { type: "mention", label: "Упоминания", hint: "упомянули в комментарии" },
+  { type: "board_post", label: "Новые подборки", hint: "подписка опубликовала подборку" },
+  { type: "board_invite", label: "Соавторы досок", hint: "пригласили в соавторы" },
   { type: "group_pin", label: "Пины в ваших группах", hint: "в вашу группу добавили пин" },
   { type: "group_poster", label: "Права в группах", hint: "выдали право публиковать" },
   { type: "pin_published", label: "Публикация пинов", hint: "пин прошёл проверку и опубликован" },
@@ -228,6 +233,13 @@ export default function SettingsPage() {
           description="Уведомления в мессенджере WB Chat: привязка по одноразовому коду."
         >
           <WbChatSettings />
+        </Section>
+
+        <Section
+          title="История поиска"
+          description="Запросы и векторы фото, по которым подбирается ваша лента. Можно удалить отдельный запрос или всю историю."
+        >
+          <SearchHistorySettings />
         </Section>
 
         <Section

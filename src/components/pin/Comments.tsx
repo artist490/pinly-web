@@ -21,6 +21,40 @@ import { timeAgo } from "@/lib/time";
 import { Avatar } from "@/components/ui/Avatar";
 import { IconHeart, IconSend, IconTrash } from "@/components/ui/Icons";
 
+// Текст комментария с кликабельными @упоминаниями: токен ищем среди
+// упомянутых бэкендом пользователей по полному имени или его первому слову.
+const MENTION_RE = /(@[A-Za-zА-Яа-яЁё0-9_]+)/g;
+
+function CommentText({ comment }: { comment: Comment }) {
+  const mentions = comment.mentions ?? [];
+  const resolve = (token: string) => {
+    const query = token.slice(1).toLowerCase();
+    return mentions.find((m) => {
+      const name = m.name.toLowerCase();
+      return name === query || name.split(/\s+/)[0] === query;
+    });
+  };
+  return (
+    <p className="mt-1 text-sm break-words">
+      {comment.text.split(MENTION_RE).map((part, i) => {
+        if (!part.startsWith("@")) return part;
+        const m = resolve(part);
+        return m ? (
+          <Link
+            key={i}
+            href={`/profile/${m.id}`}
+            className="font-semibold text-accent-strong hover:underline"
+          >
+            {part}
+          </Link>
+        ) : (
+          part
+        );
+      })}
+    </p>
+  );
+}
+
 function CommentStats({ comment }: { comment: Comment }) {
   return (
     <>
@@ -131,7 +165,7 @@ function CommentItem({
           </Link>
           <CommentStats comment={comment} />
         </p>
-        <p className="mt-1 text-sm break-words">{comment.text}</p>
+        <CommentText comment={comment} />
         <CommentActions
           comment={comment}
           canDelete={canDelete(comment)}
@@ -155,7 +189,7 @@ function CommentItem({
                     </Link>
                     <CommentStats comment={reply} />
                   </p>
-                  <p className="mt-1 text-sm break-words">{reply.text}</p>
+                  <CommentText comment={reply} />
                   <CommentActions
                     comment={reply}
                     canDelete={canDelete(reply)}

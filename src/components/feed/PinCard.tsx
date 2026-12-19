@@ -99,6 +99,22 @@ export const PinCard = memo(function PinCard({
   preload?: boolean;
 }) {
   const [failed, setFailed] = useState(false);
+  const [hidden, setHidden] = useState(false);
+
+  // «Меньше такого»: минус-сигнал для ленты; после успешной отправки карточка
+  // сразу исчезает. Анонимам сервер отвечает 401 — просто ничего не меняем.
+  const lessLikeThis = async () => {
+    try {
+      const res = await fetch("/api/feed/feedback", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pinId: pin.id, kind: "less" }),
+      });
+      if (res.ok) setHidden(true);
+    } catch {
+      // без сети карточка остаётся на месте
+    }
+  };
 
   // Битая картинка — это отсутствие карточки. А вот «ещё не загрузилась»
   // прятать перестали: раньше карточка висела в display:none до готовности
@@ -106,7 +122,7 @@ export const PinCard = memo(function PinCard({
   // карточек появляются одним блоком и пересобирают раскладку (в профиле —
   // reflow на 55 мс и 453 узла). Место уже зарезервировано aspect-ratio у
   // коробки, поэтому достаточно не рисовать то, что упало.
-  if (failed) return null;
+  if (failed || hidden) return null;
 
   return (
     <div className="group relative">
@@ -170,7 +186,17 @@ export const PinCard = memo(function PinCard({
           {/* в доску неопубликованный пин не сохраняем: снапшот карточки светился бы раньше цензуры */}
           {!pin.status || pin.status === "published" ? <SaveControls pin={pin} /> : null}
         </div>
-        <p className="absolute inset-x-3 bottom-3 truncate text-sm font-semibold text-white drop-shadow">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            void lessLikeThis();
+          }}
+          className="pointer-events-auto absolute bottom-2 right-2 rounded-full bg-background/85 px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-background"
+        >
+          Меньше такого
+        </button>
+        <p className="absolute bottom-3 left-3 right-28 truncate text-sm font-semibold text-white drop-shadow">
           {pin.title}
         </p>
       </div>

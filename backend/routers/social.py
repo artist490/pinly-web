@@ -5,7 +5,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import notifications, ratelimit, social
+from .. import boards, challenges, notifications, ratelimit, recommendations, social
 from ..deps import current_user, optional_user
 from ..schemas import CommentBody
 
@@ -45,6 +45,18 @@ def unfollow(user_id: str, me: sqlite3.Row = Depends(current_user)) -> dict:
     return {"ok": True}
 
 
+@router.put("/api/users/{user_id}/block")
+def block_user(user_id: str, me: sqlite3.Row = Depends(current_user)) -> dict:
+    social.block_user(me["id"], user_id)
+    return {"ok": True}
+
+
+@router.delete("/api/users/{user_id}/block")
+def unblock_user(user_id: str, me: sqlite3.Row = Depends(current_user)) -> dict:
+    social.unblock_user(me["id"], user_id)
+    return {"ok": True}
+
+
 @router.get("/api/feed/subscriptions")
 def subscriptions_feed(me: sqlite3.Row = Depends(current_user)) -> dict:
     """Загрузки пользователей, на которых подписан + их публичные доски."""
@@ -58,6 +70,25 @@ def comments_list(
     return {"comments": social.list_comments(pin_id, viewer["id"] if viewer else None)}
 
 
+@router.get("/api/pin/{pin_id}/savers")
+def pin_savers(
+    pin_id: str,
+    limit: int = Query(12, ge=1, le=50),
+    viewer: sqlite3.Row | None = Depends(optional_user),
+) -> dict:
+    return boards.savers(pin_id, limit)
+
+
+@router.get("/api/me/recommendations")
+def me_recommendations(me: sqlite3.Row = Depends(current_user)) -> dict:
+    return recommendations.recommendations(me["id"])
+
+
+@router.get("/api/challenges/current")
+def challenge_current() -> dict:
+    return challenges.current()
+
+
 @router.post("/api/pin/{pin_id}/comments")
 def comments_create(
     pin_id: str, body: CommentBody, request: Request, me: sqlite3.Row = Depends(current_user)
@@ -69,8 +100,15 @@ def comments_create(
         parent_author = social.parent_author_id(body.parent_id)
         if parent_author:
             notifications.notify_reply(me["id"], parent_author, pin_id)
+        exclude = [me["id"]]
+        if parent_author:
+            exclude.append(parent_author)
+        for recipient in social.mention_recipients(me["id"], body.text, exclude):
+            notifications.notify_mention(me["id"], recipient, pin_id)
     else:
         notifications.notify_comment(me["id"], pin_id)
+        for recipient in social.mention_recipients(me["id"], body.text, [me["id"]]):
+            notifications.notify_mention(me["id"], recipient, pin_id)
     return {"ok": True, "id": comment_id}
 
 

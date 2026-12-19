@@ -58,6 +58,11 @@ const BACKEND_PREFIXES = [
   // хотя на бэкенде роуты есть.
   "/api/devices",
   "/api/appeals",
+  // история поиска (запись текстовых/фото-запросов) — персональная лента
+  "/api/search/history",
+  // социальный слой: рекомендации авторов/досок и челлендж недели
+  "/api/me",
+  "/api/challenges",
 ];
 
 const BACKEND_EXACT = [
@@ -69,12 +74,14 @@ const BACKEND_EXACT = [
   "/api/ev/author",
   "/api/img/download",
   "/api/feed/subscriptions",
+  "/api/feed/feedback",
   // Нативное приложение ходит в те же роуты напрямую по LAN-адресу сайта:
   // без этих точных путей его «свои пины» и счётчики пустые (404).
   "/api/my-pins",
   "/api/user-pins",
   "/api/saves-count",
   "/api/taste/pins",
+  "/api/taste/profile",
 ];
 
 function toBackend(backend: string, path: string) {
@@ -169,7 +176,10 @@ const nextConfig: NextConfig = {
         // Всё остальное, включая ответы проксированного /api/*: заголовки
         // должны быть и на JSON, и на HTML — перебор путей и MIME-sniffing
         // начинаются именно с ответов API.
-        source: "/(.*)",
+        // /embed (и /embed/*) исключён: заголовки Next накапливает, и общее
+        // правило перезаписало бы frame-ancestors * на 'none' и вернуло
+        // X-Frame-Options: DENY, запретив встраивание пина на чужих сайтах.
+        source: "/((?!embed(?:/|$)).*)",
         headers: SECURITY_HEADERS,
       },
     ];
@@ -184,6 +194,7 @@ const nextConfig: NextConfig = {
         ]),
         ...BACKEND_EXACT.map((path) => toBackend(backend, path)),
         toBackend(backend, "/api/pin/:pid/comments"),
+        toBackend(backend, "/api/pin/:pid/savers"),
         toBackend(backend, "/api/pin/:pid/reactions"),
         toBackend(backend, "/api/pin/:pid/reactions/:kind"),
         // Деталь своего пина и «похожие пины» нужны приложению так же,

@@ -105,9 +105,13 @@ async def enqueue(kind: str, payload: dict | None = None, delay_s: float = 0.0) 
     же, что у прямого вызова до появления очереди. Сбой обработчика в этом
     режиме роняет запрос, как и раньше: тест видит ошибку.
     """
-    if not enabled():
-        return None
     job = {"kind": kind, "payload": json.dumps(payload or {}), "attempts": 0}
+    if not enabled():
+        # очередь выключена аварийным рычагом: обработка пина всё равно
+        # обязана выполниться, иначе пин навсегда останется в processing
+        if kind == "process_pin":
+            await _run_job(job)
+        return None
     if inline():
         await _run_job(job)
         return None
@@ -131,9 +135,11 @@ def enqueue_sync(kind: str, payload: dict | None = None, delay_s: float = 0.0) -
     Вызывать только вне открытой транзакции: запись в jobs из другого
     соединения ждёт коммита и упрётся в busy_timeout.
     """
-    if not enabled():
-        return None
     job = {"kind": kind, "payload": json.dumps(payload or {}), "attempts": 0}
+    if not enabled():
+        if kind == "process_pin":
+            asyncio.run(_run_job(job))
+        return None
     if inline():
         asyncio.run(_run_job(job))
         return None

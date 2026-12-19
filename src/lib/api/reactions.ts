@@ -1,8 +1,8 @@
-// Реакции «вдохновило» и «полезно» на пин (backend/reactions.py).
+// Реакции «вдохновило», «полезно» и «хочу повторить» на пин (backend/reactions.py).
 
 import { requestJson } from "@/lib/api/http";
 
-export type ReactionKind = "inspired" | "useful";
+export type ReactionKind = "inspired" | "useful" | "want";
 
 export type Reactions = {
   counts: Record<ReactionKind, number>;

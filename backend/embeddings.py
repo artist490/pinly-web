@@ -40,6 +40,21 @@ STORE_VERSION = 4
 BATCH = 32
 TIMEOUT_S = 30.0
 
+# Единый текст пина для эмбеддинга: заголовок, теги, короткое описание, категория.
+# Одинаковый порядок и обрезка во всех путях (загрузка, индекс, запрос «похожих»)
+# — иначе один и тот же пин получает разные векторы и плохо находит соседей.
+TAG_LIMIT = 5
+DESCRIPTION_LIMIT = 120
+
+
+def pin_text(pin: dict) -> str:
+    parts = [pin.get("title") or "", *[str(t) for t in (pin.get("tags") or [])][:TAG_LIMIT]]
+    description = (pin.get("description") or "").strip()
+    if description:
+        parts.append(description[:DESCRIPTION_LIMIT])
+    parts.append(pin.get("category") or "")
+    return ". ".join(part for part in parts if part)
+
 
 # --- выбор бэкенда ---
 
@@ -134,6 +149,27 @@ def base36(n: int) -> str:
     return out or "0"
 
 
+TAG_LIMIT = 5
+DESCRIPTION_LIMIT = 120
+
+
+def pin_text(pin: dict) -> str:
+    """Единый текст пина для эмбеддинга: заголовок, теги (до 5), описание
+    (до 120 символов) и категория через «. ».
+
+    Порядок не случайный: контекст ruCLIP — 77 токенов, и всё после обрезки
+    модель не видит. Заголовок и теги дают больше смысла, чем описание, а
+    описание ценно только когда оно короткое. Общая функция для vectorize и
+    обоих индексаторов — векторы одного пина должны считаться от одного текста.
+    """
+    parts = [pin.get("title") or "", *[str(t) for t in (pin.get("tags") or [])][:TAG_LIMIT]]
+    description = (pin.get("description") or "").strip()
+    if description:
+        parts.append(description[:DESCRIPTION_LIMIT])
+    parts.append(pin.get("category") or "")
+    return ". ".join(part for part in parts if part)
+
+
 # --- векторное хранилище (.cache/vectors.json, общий с Node-версией) ---
 
 class VectorStore:
@@ -168,18 +204,36 @@ class VectorStore:
         из сида, пока ничего своего не загружено.
         """
         self.items = []
+        self.means = {}
         self.model = ""
         local = self._read(STORE_PATH)
         if local is not None and local.get("items"):
             self.items = local["items"]
-            self.means = local.get("means", {})
+            self.means = local.get("means") or {}
             self.model = embed_model()
+            # Старый индекс v4 без means (или с частичными means) центрируем
+            # на лету: иначе пороги центрированной шкалы работают на сырых
+            # векторах и выдача ломается. add_centering пропускает виды, у
+            # которых среднее уже есть, и виды с <2 векторами.
+            add_centering(self)
             return
         seed = self._read(SEED_PATH)
         if seed is not None and seed.get("items"):
             self.items = seed["items"]
-            self.means = seed.get("means", {})
+            self.means = seed.get("means") or {}
             self.model = embed_model()
+            add_centering(self)
+        else:
+            seed = self._read(SEED_PATH)
+            if seed is not None and seed.get("items"):
+                self.items = seed["items"]
+                self.means = seed.get("means") or {}
+                self.model = embed_model()
+        # Старый v4-индекс без means (или сид без средних) центрируем в памяти:
+        # add_centering идемпотентна — виды с уже готовым средним и виды с <2
+        # векторами она пропускает, а повторно среднее не вычитает.
+        if self.items:
+            add_centering(self)
 
     def save(self) -> None:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -218,6 +272,23 @@ class VectorStore:
             if not (it["pin"].get("id") == pin.get("id") and it.get("kind", "text") == kind)
         ]
         self.items.append({"pin": pin, "vector": vector, "kind": kind})
+        # Если средств для вида ещё нет, но векторов уже ≥2 — считаем среднее
+        # и центрируем вид целиком; последующие upsert'ы центрируются по нему.
+        if not self.means.get(kind):
+            add_centering(self)
+        # Появился второй вектор вида — среднее ещё не посчитано: центрируем
+        # вид сейчас. Дальше upsert будет центрировать новые векторы этим же
+        # средним, а add_centering перестанет трогать вид (means уже есть).
+        if not self.means.get(kind):
+            add_centering(self)
+
+    def vectors_of(self, pin_id: str) -> dict[str, list[float]]:
+        """Все доступные векторы пина по видам: text и/или image."""
+        out: dict[str, list[float]] = {}
+        for it in self.items:
+            if it["pin"].get("id") == pin_id and it.get("vector"):
+                out[it.get("kind", "text")] = it["vector"]
+        return out
 
     def update_pin(self, pin: dict) -> bool:
         """Обновить снимок карточки пина в индексе, не трогая векторы.
@@ -258,6 +329,38 @@ class VectorStore:
             if it["pin"].get("id") == pin_id:
                 return it.get("kind", "text")
         return None
+
+    def top_k_kind(
+        self,
+        vector: list[float],
+        k: int,
+        kind: str,
+        exclude_id: str | None = None,
+    ) -> list[tuple[str, float]]:
+        """k ближайших пинов только указанного вида (text или image).
+
+        Нужен, чтобы сравнивать запрос с векторами той же шкалы: text-запрос
+        с text-векторами (центрированы mean.text), картинка — с image, а
+        кросс-пару считать отдельным проходом со своим порогом.
+        """
+        scored: list[tuple[float, str]] = []
+        for it in self.items:
+            if it.get("kind", "text") != kind:
+                continue
+            pin_id = it["pin"].get("id")
+            if not pin_id or pin_id == exclude_id:
+                continue
+            other = it.get("vector")
+            if not other:
+                continue
+            scored.append((_cosine(vector, other), pin_id))
+        scored.sort(key=lambda row: -row[0])
+        best: dict[str, float] = {}
+        for score, pin_id in scored:
+            if pin_id not in best or score > best[pin_id]:
+                best[pin_id] = score
+        top = sorted(best.items(), key=lambda kv: -kv[1])[:k]
+        return [(pin_id, score) for pin_id, score in top]
 
     def top_k(
         self,
@@ -352,7 +455,7 @@ def add_centering(store: "VectorStore") -> None:
             it["vector"] = center_vector(it["vector"], mean)
 
 
-def _cosine(a: list[float], b: list[float]) -> float:
+def cosine(a: list[float], b: list[float]) -> float:
     """Косинус двух векторов. Нулевой знаменатель — сходства нет (0.0)."""
     dot = sum(x * y for x, y in zip(a, b))
     na = sum(x * x for x in a) ** 0.5
@@ -360,6 +463,9 @@ def _cosine(a: list[float], b: list[float]) -> float:
     if not na or not nb:
         return 0.0
     return dot / (na * nb)
+
+
+_cosine = cosine
 
 
 store = VectorStore()

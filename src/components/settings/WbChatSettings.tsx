@@ -28,17 +28,21 @@ export function WbChatSettings() {
   const { show } = useToast();
   const [status, setStatus] = useState<WbChatStatus | null>(null);
   const [code, setCode] = useState<WbChatLinkCode | null>(null);
+  const [codeExpired, setCodeExpired] = useState(false);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
+  // markFailed: первичная загрузка честно показывает ошибку, а тики опроса
+  // не должны раз за разом ронять экран из-за единичного сбоя сети.
+  const load = useCallback(async (signal?: AbortSignal, markFailed = true) => {
     try {
       const next = await apiWbChatStatus(signal);
       setStatus(next);
+      setFailed(false);
       return next;
     } catch (err) {
       if ((err as Error)?.name === "AbortError") return null;
-      setFailed(true);
+      if (markFailed) setFailed(true);
       return null;
     }
   }, []);
@@ -60,25 +64,59 @@ export function WbChatSettings() {
     };
   }, [load]);
 
+  // Повтор после ошибки: сбрасываем failed и перечитываем статус.
+  const retry = () => {
+    setFailed(false);
+    void load().then((next) => {
+      if (next?.linked) setCode(null);
+    });
+  };
+
+  // Код протух по времени: помечаем и больше не опрашиваем статус.
+  useEffect(() => {
+    if (!code || codeExpired || status?.linked) return;
+    const ms = code.expiresAt - Date.now();
+    const id = window.setTimeout(
+      () => setCodeExpired(true),
+      Math.max(0, ms),
+    );
+    return () => window.clearTimeout(id);
+  }, [code, codeExpired, status?.linked]);
+
   // Пока показан код — проверяем, не привязался ли чат уже.
   useEffect(() => {
-    if (!code || status?.linked) return;
-    const timer = window.setInterval(() => {
-      void load().then((next) => {
+    if (!code || codeExpired || status?.linked) return;
+    const tick = () => {
+      if (document.hidden) return;
+      if (Date.now() >= code.expiresAt) {
+        setCodeExpired(true);
+        return;
+      }
+      void load(undefined, false).then((next) => {
         if (next?.linked) {
           setCode(null);
           show("WB Chat привязан: уведомления придут в чат.");
         }
       });
-    }, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [code, status?.linked, load, show]);
+    };
+    const timer = window.setInterval(tick, POLL_MS);
+    // Вернулись на вкладку — сразу проверяем, не привязали ли чат в фоне.
+    const onVisibility = () => {
+      if (!document.hidden) tick();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [code, codeExpired, status?.linked, load, show]);
 
   const getCode = async () => {
     setBusy(true);
     try {
       const next = await apiWbChatLinkCode();
       setCode(next);
+      setCodeExpired(false);
     } catch {
       show("Не удалось получить код. Попробуйте ещё раз.");
     } finally {
@@ -111,7 +149,18 @@ export function WbChatSettings() {
   };
 
   if (failed) {
-    return <p className="text-sm text-muted">Настройки WB Chat недоступны: сервер не отвечает.</p>;
+    return (
+      <div>
+        <p className="text-sm text-muted">Настройки WB Chat недоступны: сервер не отвечает.</p>
+        <button
+          type="button"
+          onClick={retry}
+          className="mt-3 min-h-11 rounded-full border border-border-soft px-5 text-sm font-semibold hover:bg-surface-hover"
+        >
+          Повторить
+        </button>
+      </div>
+    );
   }
   if (!status) {
     return <p className="text-sm text-muted">Загрузка…</p>;
@@ -159,29 +208,58 @@ export function WbChatSettings() {
 
       {code ? (
         <div className="mt-3 rounded-2xl border border-border-soft bg-surface-hover p-4">
-          <p className="text-xs text-muted">Одноразовый код, действует 10 минут:</p>
-          <p className="mt-1 font-mono text-2xl font-extrabold tracking-[0.2em]">
-            {code.code}
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => void copyCode()}
-              className="min-h-11 rounded-full bg-foreground px-5 text-sm font-semibold text-background hover:opacity-90"
-            >
-              Скопировать код
-            </button>
-            <button
-              type="button"
-              onClick={() => setCode(null)}
-              className="min-h-11 rounded-full border border-border-soft px-5 text-sm font-semibold hover:bg-surface-hover"
-            >
-              Скрыть
-            </button>
-          </div>
-          <p className="mt-3 text-xs text-muted">
-            Код одноразовый: после привязки он погаснет. Отвязать чат можно здесь же.
-          </p>
+          {codeExpired ? (
+            <>
+              <p className="text-sm font-semibold">Срок действия кода истёк.</p>
+              <p className="mt-1 text-xs text-muted">
+                Получите новый код и снова отправьте боту{" "}
+                <code className="font-mono">/start КОД</code>.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void getCode()}
+                  disabled={busy}
+                  className="min-h-11 rounded-full bg-foreground px-5 text-sm font-semibold text-background hover:opacity-90 disabled:opacity-50"
+                >
+                  {busy ? "Получаем код…" : "Получить новый код"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCode(null)}
+                  className="min-h-11 rounded-full border border-border-soft px-5 text-sm font-semibold hover:bg-surface-hover"
+                >
+                  Скрыть
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="text-xs text-muted">Одноразовый код, действует 10 минут:</p>
+              <p className="mt-1 font-mono text-2xl font-extrabold tracking-[0.2em]">
+                {code.code}
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void copyCode()}
+                  className="min-h-11 rounded-full bg-foreground px-5 text-sm font-semibold text-background hover:opacity-90"
+                >
+                  Скопировать код
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCode(null)}
+                  className="min-h-11 rounded-full border border-border-soft px-5 text-sm font-semibold hover:bg-surface-hover"
+                >
+                  Скрыть
+                </button>
+              </div>
+              <p className="mt-3 text-xs text-muted">
+                Код одноразовый: после привязки он погаснет. Отвязать чат можно здесь же.
+              </p>
+            </>
+          )}
         </div>
       ) : (
         <button

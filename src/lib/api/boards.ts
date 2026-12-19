@@ -3,6 +3,12 @@
 import type { Pin } from "@/lib/pin";
 import { isStatus, requestJson } from "@/lib/api/http";
 
+export type BoardCollaborator = {
+  id: string;
+  name: string;
+  avatarUrl: string | null;
+};
+
 export type Board = {
   id: string;
   title: string;
@@ -11,6 +17,12 @@ export type Board = {
   // Полное число пинов: список досок отдаёт pins срезом (экономия payload)
   pinsCount?: number;
   pins: Pin[];
+  // Роль в списке своих досок: владелец или соавтор
+  role?: "owner" | "collab";
+  // Подборка-пост: текст и момент публикации в ленту подписок
+  postText?: string;
+  postedAt?: number | null;
+  collaborators?: BoardCollaborator[];
 };
 
 // Публичная доска: наружу всегда отдаётся владелец, а секрет помечен явно.
@@ -87,6 +99,57 @@ export async function apiBoardPublic(
     return data.board;
   } catch (err) {
     if (isStatus(err, 404)) return null;
+    throw err;
+  }
+}
+
+/** Опубликовать подборку доски в ленту подписок (только владелец). */
+export async function apiBoardPost(boardId: string, text: string): Promise<Board> {
+  const data = await requestJson<{ board: Board }>(
+    `/api/boards/${encodeURIComponent(boardId)}/post`,
+    { method: "POST", body: JSON.stringify({ text }) },
+  );
+  return data.board;
+}
+
+/** Убрать подборку из ленты подписок. */
+export async function apiBoardUnpost(boardId: string): Promise<void> {
+  await requestJson(`/api/boards/${encodeURIComponent(boardId)}/post`, { method: "DELETE" });
+}
+
+/** Добавить соавтора в открытую доску; возвращает обновлённый список. */
+export async function apiBoardAddCollaborator(
+  boardId: string,
+  userId: string,
+): Promise<BoardCollaborator[]> {
+  const data = await requestJson<{ collaborators: BoardCollaborator[] }>(
+    `/api/boards/${encodeURIComponent(boardId)}/collaborators`,
+    { method: "POST", body: JSON.stringify({ user_id: userId }) },
+  );
+  return data.collaborators ?? [];
+}
+
+export async function apiBoardRemoveCollaborator(boardId: string, userId: string): Promise<void> {
+  await requestJson(
+    `/api/boards/${encodeURIComponent(boardId)}/collaborators/${encodeURIComponent(userId)}`,
+    { method: "DELETE" },
+  );
+}
+
+/** Пины, похожие на всю доску; пустой список — если доска пуста/секретна. */
+export async function apiBoardSimilar(
+  boardId: string,
+  limit = 12,
+  signal?: AbortSignal,
+): Promise<Pin[]> {
+  try {
+    const data = await requestJson<{ pins: Pin[] }>(
+      `/api/boards/${encodeURIComponent(boardId)}/similar?limit=${limit}`,
+      { signal },
+    );
+    return data.pins ?? [];
+  } catch (err) {
+    if (isStatus(err, 404)) return [];
     throw err;
   }
 }

@@ -2,3 +2,5 @@
 -r requirements.txt
 # 8.4.2 страдал CVE-2025-71176 (tmpdir) — минимум для тестового контура
 pytest>=9.0.3,<10
+# pytest.ini задаёт addopts = -n 4: без xdist pytest не запустится
+pytest-xdist>=3,<4

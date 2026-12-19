@@ -17,6 +17,7 @@ import {
   apiUserPins,
   type ProfileData,
 } from "@/lib/api/social";
+import { apiBlockUser, apiUnblockUser } from "@/lib/api/social-ext";
 import { useUser } from "@/lib/state/session";
 import { countLabel } from "@/lib/plural";
 import { Avatar } from "@/components/ui/Avatar";
@@ -51,6 +52,7 @@ export function PublicProfile({
     initial ? { id, data: initial } : null,
   );
   const [busy, setBusy] = useState(false);
+  const [blockBusy, setBlockBusy] = useState(false);
   const [messaging, setMessaging] = useState(false);
   const [widening, setWidening] = useState(false);
 
@@ -97,6 +99,22 @@ export function PublicProfile({
       show(wasFollowing ? "Отписаться не вышло." : "Подписка не оформилась — попробуйте ещё раз.");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const toggleBlock = async () => {
+    if (!data || blockBusy) return;
+    setBlockBusy(true);
+    const wasBlocked = data.profile.isBlockedByMe;
+    try {
+      if (wasBlocked) await apiUnblockUser(data.profile.id);
+      else await apiBlockUser(data.profile.id);
+      const updated = await apiPublicUser(data.profile.id);
+      if (updated) replace({ ...data, profile: updated });
+    } catch {
+      show(wasBlocked ? "Разблокировать не получилось." : "Заблокировать не получилось.");
+    } finally {
+      setBlockBusy(false);
     }
   };
 
@@ -173,29 +191,50 @@ export function PublicProfile({
           </div>
           {!profile.isSelf &&
             (user ? (
-              <div className="flex w-full flex-wrap gap-2 sm:ml-auto sm:w-auto">
-                <button
-                  type="button"
-                  onClick={startChat}
-                  disabled={messaging}
-                  className="profile-btn profile-btn-secondary profile-btn-sm"
-                >
-                  <IconMessage size={16} />
-                  Написать
-                </button>
-                <button
-                  type="button"
-                  onClick={toggleFollow}
-                  disabled={busy}
-                  aria-pressed={profile.isFollowing}
-                  className={`profile-btn profile-btn-sm ${
-                    profile.isFollowing ? "profile-btn-secondary" : "profile-btn-primary"
-                  }`}
-                >
-                  {profile.isFollowing ? <IconUserCheck size={16} /> : <IconUserPlus size={16} />}
-                  {profile.isFollowing ? "Вы подписаны" : "Подписаться"}
-                </button>
-              </div>
+              profile.isBlockedByMe ? (
+                <div className="flex w-full flex-wrap gap-2 sm:ml-auto sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => void toggleBlock()}
+                    disabled={blockBusy}
+                    className="profile-btn profile-btn-secondary profile-btn-sm"
+                  >
+                    Разблокировать
+                  </button>
+                </div>
+              ) : (
+                <div className="flex w-full flex-wrap gap-2 sm:ml-auto sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={startChat}
+                    disabled={messaging}
+                    className="profile-btn profile-btn-secondary profile-btn-sm"
+                  >
+                    <IconMessage size={16} />
+                    Написать
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleFollow}
+                    disabled={busy}
+                    aria-pressed={profile.isFollowing}
+                    className={`profile-btn profile-btn-sm ${
+                      profile.isFollowing ? "profile-btn-secondary" : "profile-btn-primary"
+                    }`}
+                  >
+                    {profile.isFollowing ? <IconUserCheck size={16} /> : <IconUserPlus size={16} />}
+                    {profile.isFollowing ? "Вы подписаны" : "Подписаться"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void toggleBlock()}
+                    disabled={blockBusy}
+                    className="profile-btn profile-btn-secondary profile-btn-sm"
+                  >
+                    Заблокировать
+                  </button>
+                </div>
+              )
             ) : (
               <Link
                 href="/login"
@@ -206,6 +245,16 @@ export function PublicProfile({
             ))}
         </div>
       </header>
+
+      {(profile.badges ?? []).length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {(profile.badges ?? []).map((badge) => (
+            <span key={badge.id} className="profile-chip">
+              {badge.label}
+            </span>
+          ))}
+        </div>
+      )}
 
       {(pins.length > 0 || profile.pinsCount > 0) && (
         <section className="mt-10">

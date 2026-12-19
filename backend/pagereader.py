@@ -2,10 +2,11 @@
 """Чтение внешней страницы для «Сохранить по ссылке».
 
 Забирает только https-страницы через SSRF-безопасный fetching.py, разбирает
-Open Graph, JSON-LD Schema.org, canonical, nopin и license, затем проверяет
-картинку через разрешённый allowlist backend/images.py и снимает её размеры и
-pHash. Никаких внешних библиотек разбора HTML: стандартный HTMLParser, чтобы
-не тянуть лишние зависимости и не исполнять скрипты страницы.
+Open Graph, JSON-LD Schema.org, canonical, nopin и license, затем скачивает
+картинку с любого публичного https-хоста через тот же SSRF-безопасный fetching
+и снимает её размеры и pHash. Никаких внешних библиотек разбора HTML:
+стандартный HTMLParser, чтобы не тянуть лишние зависимости и не исполнять
+скрипты страницы.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ import numpy as np
 from fastapi import HTTPException
 from PIL import Image, UnidentifiedImageError
 
-from . import fetching, images
+from . import fetching
 
 MAX_PAGE_BYTES = 512 * 1024
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -242,7 +243,12 @@ def parse_page_html(html_text: str, base_url: str) -> dict:
         pass
 
     objects = _jsonld_objects(parser)
-    nopin = "nopin" in parser.meta
+    # стандартный формат запрета — <meta name="pinterest" content="nopin">;
+    # старый вариант <meta name="nopin" ...> тоже поддерживаем
+    nopin = (
+        "nopin" in parser.meta
+        or _first_meta(parser, "pinterest").strip().lower() == "nopin"
+    )
 
     title = _clean(
         _first_meta(parser, "og:title", "twitter:title")
@@ -370,11 +376,11 @@ async def read_page(url: str) -> dict:
         if not image_url:
             raise HTTPException(422, "no image")
         try:
-            image_host = urllib.parse.urlsplit(image_url).hostname or ""
+            urllib.parse.urlsplit(image_url).hostname
         except ValueError:
             raise HTTPException(400, "bad image url")
-        if not images.is_allowed_img_host(image_host):
-            raise HTTPException(400, "image host not allowed")
+        # любой публичный https-хост: SSRF-проверка адреса, порт 443, лимит
+        # байт и Content-Type image/ уже внутри fetching.fetch_capped_response
         image_body, _image_type, _image_final = await fetching.fetch_capped_response(
             client,
             image_url,
@@ -386,6 +392,7 @@ async def read_page(url: str) -> dict:
         {
             "page_url": final_url,
             "image_url": image_url,
+            "image_bytes": image_body,
             "width": width,
             "height": height,
             "phash": phash,

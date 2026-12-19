@@ -313,16 +313,17 @@ CI (`.github/workflows/ci.yml`) гоняет четыре работы: `fronten
 ## Продакшн и Docker
 
 ```bash
-docker build -t pinly .
+docker build -t pinly --build-arg NEXT_PUBLIC_SITE_URL=https://pinly.example .
 docker run -d -p 3000:3000 -v pinly-data:/app/.data \
   -e PINLY_JWT_SECRET="$(openssl rand -hex 32)" \
   -e PINLY_ENV=production \
-  -e NEXT_PUBLIC_SITE_URL=https://pinly.example \
   -e PINLY_BREVO_API_KEY="xkeysib-..." \
   -e PINLY_MAIL_FROM="no-reply@example.com" \
   -e PINLY_TRUST_PROXY=1 \
   pinly
 ```
+
+`NEXT_PUBLIC_SITE_URL` передаётся именно при **сборке** образа (`--build-arg`), а не в `docker run -e`: `NEXT_PUBLIC_*` подставляется в бандл во время `npm run build`, и значение, заданное при запуске контейнера, до canonical, `og:url` и `sitemap.xml` уже не доходит. Для гарантии, что домен не забыт, добавьте `--build-arg PINLY_REQUIRE_SITE_URL=1` — тогда сборка без `NEXT_PUBLIC_SITE_URL` упадёт с понятной ошибкой вместо тихого `localhost` в ссылках. Без build-аргумента сборка остаётся возможной (ссылками будет `http://localhost:3000`).
 
 Без Docker: `npm run build && npm start` рядом с `uvicorn backend.app:app --port 8000`, за nginx или Caddy. Наружу проксируется только 3000-й порт — `/api/*` проксируются внутри Next.
 

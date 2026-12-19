@@ -67,8 +67,8 @@ export function useChatThread(chatId: string) {
     let alive = true;
     const controller = new AbortController();
     Promise.all([
-      apiChat(chatId),
-      apiChatMessages(chatId, { limit: PAGE }),
+      apiChat(chatId, controller.signal),
+      apiChatMessages(chatId, { limit: PAGE }, controller.signal),
     ])
       .then(([chatData, msgs]) => {
         if (!alive) return;
@@ -80,8 +80,10 @@ export function useChatThread(chatId: string) {
         apiChatRead(chatId).catch(() => undefined);
         requestAnimationFrame(scrollToBottom);
       })
-      .catch(() => {
-        if (alive) setError("Чат недоступен: не удалось загрузить переписку.");
+      .catch((err) => {
+        if (!alive) return;
+        if ((err as Error)?.name === "AbortError") return;
+        setError("Чат недоступен: не удалось загрузить переписку.");
       });
     return () => {
       alive = false;
@@ -92,10 +94,16 @@ export function useChatThread(chatId: string) {
   // --- поллинг новых сообщений ---
   useEffect(() => {
     if (!ready || !enabled || !user) return;
+    const controller = new AbortController();
     const poll = async () => {
       if (document.hidden || !loadedRef.current) return;
       try {
-        const fresh = await apiChatMessages(chatId, { after: lastTsRef.current });
+        const fresh = await apiChatMessages(
+          chatId,
+          { after: lastTsRef.current },
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
         if (fresh.length > 0) {
           lastTsRef.current = fresh[fresh.length - 1].createdAt;
           setMessages((prev) => mergeMessages(prev ?? [], fresh));
@@ -116,6 +124,7 @@ export function useChatThread(chatId: string) {
     return () => {
       clearInterval(timer);
       offLive();
+      controller.abort();
     };
   }, [chatId, ready, enabled, user, scrollToBottom]);
 

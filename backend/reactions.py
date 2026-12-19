@@ -10,7 +10,7 @@ import time
 
 from .db import connection
 
-KINDS = ("inspired", "useful")
+KINDS = ("inspired", "useful", "want")
 
 
 def summary(pin_id: str, viewer_id: str | None) -> dict:

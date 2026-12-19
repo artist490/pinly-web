@@ -133,6 +133,22 @@ def build_export(user: sqlite3.Row) -> dict:
             ).fetchall()
         ]
 
+        search_history = [
+            {
+                "kind": r["kind"],
+                "query": r["query"],
+                "category": r["category"],
+                "createdAt": int((r["created_at"] or 0) * 1000),
+                "lastUsedAt": int((r["last_used_at"] or 0) * 1000),
+                "uses": int(r["uses"] or 1),
+            }
+            for r in conn.execute(
+                "select kind, query, category, uses, created_at, last_used_at "
+                "from search_history where user_id = ? order by created_at asc",
+                (uid,),
+            ).fetchall()
+        ]
+
         wbchat_link = conn.execute(
             "select chat_id, created_at from wbchat_links where user_id = ?", (uid,)
         ).fetchone()
@@ -149,6 +165,8 @@ def build_export(user: sqlite3.Row) -> dict:
         "following": following,
         "followers": followers,
         "groups": groups,
+        # история поиска: без векторов, только то, что человек сам искал
+        "searchHistory": search_history,
         # привязка мессенджера — персональные данные: человек вправе видеть,
         # к какому чату привязан аккаунт
         "wbchat": (

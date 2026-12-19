@@ -24,10 +24,12 @@ from .db import connection
 log = logging.getLogger("pinly.pins")
 from .embeddings import (
     center_vector,
+    cosine,
     embed_image,
     embed_texts,
     embeddings_enabled,
     pin_image_bytes,
+    pin_text,
     store as vector_store,
 )
 from .images import is_allowed_img_host
@@ -197,9 +199,10 @@ def get_user_pin(pin_id: str, viewer_id: str | None = None) -> dict | None:
             return None
         if status_of(row) == "published" and not row["is_hidden"]:
             return pin_json(conn, row)
-        # владелец видит свой обрабатывающийся/отклонённый пин: превью
-        # страницы, трекер обработки и апелляцию без неё не показать
-        if viewer_id and row["user_id"] == viewer_id and status_of(row) != "published":
+        # владелец видит свой пин при любой невидимости публично: обработка,
+        # отклонение, ручное скрытие — превью страницы, трекер обработки и
+        # апелляцию без неё не показать
+        if viewer_id and row["user_id"] == viewer_id:
             return pin_json(conn, row)
         return None
 
@@ -288,10 +291,11 @@ def popular_tags(limit: int = 12) -> list[dict]:
 
 
 def pins_of_user(conn: sqlite3.Connection, user_id: str, limit: int | None = None) -> list[sqlite3.Row]:
-    """Все пины автора (так их вычитывает стирание аккаунта) либо первые `limit`.
+    """Публично видимые пины автора (профиль) либо первые `limit`.
 
     Потолок нужен серверному рендеру профиля: без него страница мастера с
-    тысячей загрузок отдаёт тысячу карточек в HTML.
+    тысячей загрузок отдаёт тысячу карточек в HTML. Стирание аккаунта ходит
+    сюда без фильтра видимости — через pins_of_user_any.
     """
     query = f"select * from pins where user_id = ? and {visible_clause()} order by created_at desc"
     args: list = [user_id]
@@ -323,24 +327,41 @@ def pins_of_user_any(
 
 def pin_by_filename(conn: sqlite3.Connection, name: str) -> sqlite3.Row | None:
     """Пин по имени файла на диске (обложка или носитель): нужен гейту
-    /api/uploads, чтобы файл неопубликованного пина не отдавался гостям.
-    Файлы без пина (аватар, медиатека) сюда не попадают — None."""
+    /api/uploads, чтобы файл скрытого или неопубликованного пина не
+    отдавался гостям. Файлы без пина (аватар, медиатека) сюда не попадают — None."""
     row = conn.execute(
-        "select id as pin_id, user_id, status from pins where file = ? limit 1", (name,)
+        "select id as pin_id, user_id, status, is_hidden from pins where file = ? limit 1",
+        (name,),
     ).fetchone()
     if row is not None:
         return row
     return conn.execute(
-        "select p.id as pin_id, p.user_id, p.status from pins p "
+        "select p.id as pin_id, p.user_id, p.status, p.is_hidden from pins p "
         "join pin_slides s on s.pin_id = p.id "
         "where s.file = ? or s.poster = ? limit 1",
         (name, name),
     ).fetchone()
 
 
-def clean_tags(raw: str) -> list[str]:
-    tags = [t.strip().lstrip("#") for t in (raw or "").split(",")]
-    return [t for t in tags if t][:8]
+MAX_TAGS = 8
+MAX_TAG_LEN = 40
+
+
+def clean_tags(raw: str | list[str]) -> list[str]:
+    """Нормализовать теги: убрать пробелы и «#», обрезать длину и число.
+
+    Принимает и строку из формы (через запятую), и список из PATCH — у
+    создания и правки пина должны быть одни и те же правила.
+    """
+    items = raw if isinstance(raw, (list, tuple)) else (raw or "").split(",")
+    tags: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            continue
+        tag = item.strip().lstrip("#").strip()[:MAX_TAG_LEN]
+        if tag:
+            tags.append(tag)
+    return tags[:MAX_TAGS]
 
 
 def create_media(
@@ -436,12 +457,14 @@ def _safe_page_url(raw: str) -> str:
 def create_from_url(
     user_id: str, body: PinFromUrlBody, page_meta: dict | None = None
 ) -> tuple[dict, bool]:
-    """Пин с картинкой на внешнем хостинге: файл не скачиваем, только
-    записываем ссылку. Хост картинки должен быть в разрешённых —
-    раздача всё равно идёт через наш прокси /api/img.
+    """Пин из ссылки: с локальной картинкой в uploads и атрибуцией страницы.
 
     page_meta приходит от backend/pagereader.py для «Сохранить по ссылке»;
-    без него сохраняется обратная совместимость со старым source_url картинки.
+    если в нём есть уже скачанные байты картинки (image_bytes), сохраняем её
+    к себе и обнуляем source_url — карточка раздаётся с /api/uploads и не
+    зависит от чужого хостинга. Без байтов (старые вызовы и тесты) остаётся
+    прежний путь с внешним source_url и allowlist хостов.
+
     Возвращает (карточка, признак дубля).
     """
     page_url = ""
@@ -450,6 +473,7 @@ def create_from_url(
     fetch_status = ""
     fetched_at: float | None = None
     phash = ""
+    image_bytes: bytes | None = None
     if page_meta is not None:
         url = (page_meta.get("image_url") or "").strip()
         title = body.title.strip() or (page_meta.get("title") or "").strip() or "Без названия"
@@ -466,6 +490,9 @@ def create_from_url(
         if not isinstance(fetched_at, (int, float)):
             fetched_at = time.time()
         phash = (page_meta.get("phash") or "").strip()[:32]
+        raw_image = page_meta.get("image_bytes")
+        if isinstance(raw_image, (bytes, bytearray)) and raw_image:
+            image_bytes = bytes(raw_image)
     else:
         url = body.source_url.strip()
         title = body.title.strip() or "Без названия"
@@ -481,7 +508,10 @@ def create_from_url(
         host = urllib.parse.urlsplit(url).hostname or ""
     except ValueError:
         raise HTTPException(400, "bad url")
-    if not is_allowed_img_host(host):
+    # скачанная через SSRF-безопасный fetching картинка уже проверена по
+    # адресу, лимиту и Content-Type; allowlist нужен только для внешнего
+    # source_url, который раздаётся через прокси /api/img
+    if image_bytes is None and not is_allowed_img_host(host):
         raise HTTPException(400, "host not allowed")
 
     pin_id = f"up-{uuid.uuid4().hex}"
@@ -490,65 +520,79 @@ def create_from_url(
     title = (title.strip() or "Без названия")[:120]
     description = description.strip()[:2000]
     category = body.category.strip()[:40]
-    tags_json = json.dumps(body.tags[:8], ensure_ascii=False)
+    tags_json = json.dumps(clean_tags(body.tags), ensure_ascii=False)
     width = max(1, min(width, 20000))
     height = max(1, min(height, 20000))
-    with connection() as conn:
-        existing = None
-        if page_url:
-            existing = conn.execute(
-                "select * from pins where user_id = ? and canonical_url = ? limit 1",
-                (user_id, page_url),
-            ).fetchone()
-        if existing is None and phash:
-            existing = conn.execute(
-                "select * from pins where user_id = ? and phash = ? limit 1",
-                (user_id, phash),
-            ).fetchone()
-        if existing is not None:
-            return pin_json(conn, existing), True
-        try:
-            conn.execute(
-                "insert into pins (id, user_id, title, description, category, tags, width, height, "
-                "file, source_url, status, published_at, created_at, license, license_url, "
-                "canonical_url, fetch_status, fetched_at, is_external, phash) "
-                "values (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    pin_id,
-                    user_id,
-                    title,
-                    description,
-                    category,
-                    tags_json,
-                    width,
-                    height,
-                    url,
-                    "processing" if gated else "published",
-                    None if gated else now,
-                    now,
-                    license_text,
-                    license_url,
-                    page_url,
-                    fetch_status,
-                    fetched_at,
-                    1,
-                    phash,
-                ),
-            )
-        except sqlite3.IntegrityError:
-            # гонка двух одновременных сохранений той же страницы: уникальный
-            # индекс уже содержит строку — отдаём её, а не плодим копии
+    local_file = ""
+    try:
+        with connection() as conn:
+            existing = None
             if page_url:
                 existing = conn.execute(
                     "select * from pins where user_id = ? and canonical_url = ? limit 1",
                     (user_id, page_url),
                 ).fetchone()
+            if existing is None and phash:
+                existing = conn.execute(
+                    "select * from pins where user_id = ? and phash = ? limit 1",
+                    (user_id, phash),
+                ).fetchone()
             if existing is not None:
                 return pin_json(conn, existing), True
-            raise
-        init_processing_steps(conn, pin_id)
-        row = row_by_id(conn, pin_id)
-        pin = pin_json(conn, row)
+            if image_bytes is not None:
+                # картинка скачана безопасно: нормализуем и храним локально
+                local_file = uploads.store_image(image_bytes, source=url)
+            source_url = "" if local_file else url
+            try:
+                conn.execute(
+                    "insert into pins (id, user_id, title, description, category, tags, width, height, "
+                    "file, source_url, status, published_at, created_at, license, license_url, "
+                    "canonical_url, fetch_status, fetched_at, is_external, phash) "
+                    "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        pin_id,
+                        user_id,
+                        title,
+                        description,
+                        category,
+                        tags_json,
+                        width,
+                        height,
+                        local_file,
+                        source_url,
+                        "processing" if gated else "published",
+                        None if gated else now,
+                        now,
+                        license_text,
+                        license_url,
+                        page_url,
+                        fetch_status,
+                        fetched_at,
+                        1,
+                        phash,
+                    ),
+                )
+            except sqlite3.IntegrityError:
+                # гонка двух одновременных сохранений той же страницы: уникальный
+                # индекс уже содержит строку — отдаём её, а не плодим копии
+                if page_url:
+                    existing = conn.execute(
+                        "select * from pins where user_id = ? and canonical_url = ? limit 1",
+                        (user_id, page_url),
+                    ).fetchone()
+                if existing is not None:
+                    if local_file:
+                        uploads.discard(local_file)
+                        local_file = ""
+                    return pin_json(conn, existing), True
+                raise
+            init_processing_steps(conn, pin_id)
+            row = row_by_id(conn, pin_id)
+            pin = pin_json(conn, row)
+    except Exception:
+        if local_file:
+            uploads.discard(local_file)
+        raise
     return pin, False
 
 
@@ -561,9 +605,8 @@ def update(user_id: str, pin_id: str, body: PinUpdateBody) -> dict:
         title = (body.title if body.title is not None else row["title"]).strip()[:120] or "Без названия"
         description = (body.description if body.description is not None else row["description"]).strip()[:2000]
         category = (body.category if body.category is not None else row["category"]).strip()[:40]
-        tags = json.dumps(
-            body.tags[:8] if body.tags is not None else json.loads(row["tags"]), ensure_ascii=False
-        )
+        raw_tags = body.tags if body.tags is not None else json.loads(row["tags"])
+        tags = json.dumps(clean_tags(raw_tags), ensure_ascii=False)
         conn.execute(
             "update pins set title = ?, description = ?, category = ?, tags = ? where id = ?",
             (title, description, category, tags, pin_id),
@@ -683,7 +726,7 @@ async def vectorize(pin: dict) -> None:
         return
     changed = False
     try:
-        text = ". ".join([pin["title"], pin["description"], pin["category"], *pin["tags"]])
+        text = pin_text(pin)
         embs = await embed_texts([text])
         if embs and embs[0]:
             vector_store.upsert(pin, embs[0], "text")
@@ -708,7 +751,50 @@ async def vectorize(pin: dict) -> None:
 # шкале (верное совпадение ~0.07 при шуме 0.02), поэтому порог выбирается по
 # виду вектора, а не один на всё.
 MIN_SCORE_TEXT = float(os.environ.get("SEARCH_TEXT_MIN_SCORE", "0.25"))
+# Кросс-пара «текст ↔ картинка» живёт на более низкой шкале, чем text↔text.
 MIN_SCORE_IMAGE = float(os.environ.get("SEARCH_IMAGE_HIT_MIN_SCORE", "0.05"))
+# Картинка ↔ картинка (центрированные векторы): верные соседи ~0.15–0.35.
+MIN_SCORE_IMAGE_IMAGE = float(os.environ.get("SEARCH_IMAGE_IMAGE_MIN_SCORE", "0.15"))
+# Сырые пороги — только если для вида ещё нельзя посчитать среднее (<2 векторов).
+MIN_SCORE_TEXT_RAW = float(os.environ.get("SEARCH_TEXT_MIN_SCORE_RAW", "0.6"))
+MIN_SCORE_IMAGE_RAW = float(os.environ.get("SEARCH_IMAGE_HIT_MIN_SCORE_RAW", "0.25"))
+MIN_SCORE_IMAGE_IMAGE_RAW = float(os.environ.get("SEARCH_IMAGE_IMAGE_MIN_SCORE_RAW", "0.8"))
+
+
+def _pair_threshold(own_kind: str, cand_kind: str, centered: bool) -> float:
+    """Порог косинуса по паре видов вектора (с учётом центрирован ли индекс)."""
+    if own_kind == "text" and cand_kind == "text":
+        return MIN_SCORE_TEXT if centered else MIN_SCORE_TEXT_RAW
+    if own_kind == "image" and cand_kind == "image":
+        return MIN_SCORE_IMAGE_IMAGE if centered else MIN_SCORE_IMAGE_IMAGE_RAW
+    return MIN_SCORE_IMAGE if centered else MIN_SCORE_IMAGE_RAW
+
+
+def _min_score(from_kind: str, to_kind: str, centered: bool) -> float:
+    """Порог косинуса для пары видов и состояния центрирования.
+
+    Значения читаются из env в момент вызова: локальный стенд и тесты могут
+    переопределить порог, не перезагружая модуль. Для сырого (нецентрированного)
+    индекса шкала CLIP другая — пороги выше и задаются суффиксом _RAW.
+    """
+    if from_kind == to_kind == "text":
+        centered_key, centered_default = "SEARCH_TEXT_MIN_SCORE", 0.25
+        raw_key, raw_default = "SEARCH_TEXT_MIN_SCORE_RAW", 0.6
+    elif from_kind == to_kind == "image":
+        centered_key, centered_default = "SEARCH_IMAGE_IMAGE_MIN_SCORE", 0.15
+        raw_key, raw_default = "SEARCH_IMAGE_IMAGE_MIN_SCORE_RAW", 0.8
+    else:
+        centered_key, centered_default = "SEARCH_IMAGE_HIT_MIN_SCORE", 0.05
+        raw_key, raw_default = "SEARCH_IMAGE_HIT_MIN_SCORE_RAW", 0.25
+    key, default = (
+        (centered_key, centered_default) if centered else (raw_key, raw_default)
+    )
+    return float(os.environ.get(key, str(default)))
+
+
+def _pair_is_centered(from_kind: str, to_kind: str) -> bool:
+    """Оба вектора сравнения живут в центрированном пространстве вида."""
+    return bool(vector_store.means.get(from_kind)) and bool(vector_store.means.get(to_kind))
 
 
 async def semantic_search(q: str, limit: int = 12, exclude_ids: list[str] | None = None) -> list[dict]:
@@ -727,17 +813,36 @@ async def semantic_search(q: str, limit: int = 12, exclude_ids: list[str] | None
         embs = await embed_texts([query])
         if not embs or not embs[0]:
             return []
-        # Запрос центрируется тем же средним, что и индекс (vector-store, v4).
-        centered = center_vector(embs[0], vector_store.means.get("text"))
-        hits = vector_store.top_k(centered, max(limit, len(exclude_ids or [])) * 3, with_kind=True)
         skip = set(exclude_ids or [])
-        candidates = [
-            pid
-            for pid, score, kind in hits
-            if score >= (MIN_SCORE_IMAGE if kind == "image" else MIN_SCORE_TEXT) and pid not in skip
-        ]
+        top_n = max(limit, len(skip)) * 3
+        # Своя шкала у text-кандидатов (центрирование mean.text) и у image-
+        # кандидатов (центрирование mean.image): считаем их отдельными
+        # проходами, чтобы не смешивать пространства и пороги.
+        candidates: list[str] = []
+        scores: dict[str, float] = {}
+        text_mean = vector_store.means.get("text")
+        text_q = center_vector(embs[0], text_mean)
+        text_thr = MIN_SCORE_TEXT if text_mean else MIN_SCORE_TEXT_RAW
+        for pid, score in vector_store.top_k_kind(text_q, top_n, "text"):
+            if score >= text_thr and pid not in skip:
+                candidates.append(pid)
+                scores[pid] = score
+        image_mean = vector_store.means.get("image")
+        if image_mean:
+            image_q = center_vector(embs[0], image_mean)
+            image_thr = MIN_SCORE_IMAGE
+        else:
+            image_q = embs[0]
+            image_thr = MIN_SCORE_IMAGE_RAW
+        for pid, score in vector_store.top_k_kind(image_q, top_n, "image"):
+            if score >= image_thr and pid not in skip and pid not in scores:
+                candidates.append(pid)
+                scores[pid] = score
         if not candidates:
             return []
+        # Ранжируем внутри каждой шкалы отдельно: text-хиты выше image-хитов,
+        # потому что их косинусы на другой (более высокой) шкале.
+        candidates.sort(key=lambda pid: -scores[pid])
         with connection() as conn:
             marks = ",".join("?" for _ in candidates)
             rows = conn.execute(
@@ -761,21 +866,136 @@ def similar_pins(pin_id: str, limit: int = 12) -> list[dict]:
     даёт и свежие счётчики, и фильтр видимости."""
     if not pin_id:
         return []
-    vector = vector_store.vector_of(pin_id)
-    if vector:
-        # Вектор пина может быть и текстовым, и картинным — сравнение с ним
-        # идёт по шкале его вида (как в семантическом поиске).
-        own_kind = vector_store.kind_of(pin_id) or "text"
-        hits = vector_store.top_k(vector, limit * 2, exclude_id=pin_id, with_kind=True)
-        candidates = [
-            pid
-            for pid, score, kind in hits
-            if score >= (MIN_SCORE_IMAGE if kind == "image" and own_kind == "image" else MIN_SCORE_TEXT)
+    own_vectors = vector_store.vectors_of(pin_id)
+    candidates: list[str] = []
+    if own_vectors:
+        # Сравниваем все доступные виды пина (text и/или image) со всеми видами
+        # кандидатов: у пары своя шкала и свой порог (центрированный или сырой).
+        best: dict[str, float] = {}
+        for it in vector_store.items:
+            pid = it["pin"].get("id")
+            if not pid or pid == pin_id:
+                continue
+            other = it.get("vector")
+            if not other:
+                continue
+            other_kind = it.get("kind", "text")
+            for own_kind, own_vector in own_vectors.items():
+                if len(own_vector) != len(other):
+                    continue
+                score = cosine(own_vector, other)
+                centered = _pair_is_centered(own_kind, other_kind)
+                if score < _min_score(own_kind, other_kind, centered):
+                    continue
+                if pid not in best or score > best[pid]:
+                    best[pid] = score
+        ordered = sorted(best.items(), key=lambda kv: -kv[1])
+        # запас на скрытые/удалённые в БД, но не весь индекс
+        candidates = [pid for pid, _ in ordered[: max(limit * 4, 40)]]
+    if candidates:
+        with connection() as conn:
+            marks = ",".join("?" for _ in candidates)
+            rows = conn.execute(
+                f"select * from pins where id in ({marks}) and {visible_clause()}",
+                candidates,
+            ).fetchall()
+            # порядок — по убыванию похожести из индекса
+            order = {pid: i for i, pid in enumerate(candidates)}
+            rows = sorted(rows, key=lambda r: order.get(r["id"], len(order)))
+            result = cards(conn, rows[:limit])
+            if result:
+                return result
+    # фолбэк: внешние пины (ov-…, wc-…) вектора не имеют, у свежих
+    # пользовательских вектор появляется после фоновой задачи vectorize,
+    # а после порога кандидатов в БД может не остаться вовсе
+    fallback = _similar_by_meta(pin_id, limit)
+    if not fallback:
+        return []
+    with connection() as conn:
+        marks = ",".join("?" for _ in fallback)
+        rows = conn.execute(
+            f"select * from pins where id in ({marks}) and {visible_clause()}",
+            fallback,
+        ).fetchall()
+        order = {pid: i for i, pid in enumerate(fallback)}
+        rows = sorted(rows, key=lambda r: order.get(r["id"], len(order)))
+        return cards(conn, rows[:limit])
+
+
+def similar_to_board(
+    board_id: str, viewer_id: str | None = None, limit: int = 12
+) -> list[dict]:
+    """Пины, похожие на содержимое доски: усреднённый вектор её пинов.
+
+    Секретную доску видит только владелец (как в public_board). Центроиды
+    считаются раздельно по видам (text/image), кандидаты — только видимые
+    пины из БД, сама доска из выдачи исключается.
+    """
+    limit = max(1, min(int(limit or 12), 40))
+    with connection() as conn:
+        board = conn.execute(
+            "select id, user_id, is_secret from boards where id = ?", (board_id,)
+        ).fetchone()
+        if board is None:
+            raise HTTPException(404, "board not found")
+        if board["is_secret"] and board["user_id"] != viewer_id:
+            raise HTTPException(404, "board not found")
+        board_ids = [
+            r["pin_id"]
+            for r in conn.execute(
+                "select pin_id from board_pins where board_id = ? "
+                "order by added_at desc limit 200",
+                (board_id,),
+            ).fetchall()
         ]
-    else:
-        # фолбэк: внешние пины (ov-…, wc-…) вектора не имеют, а у свежих
-        # пользовательских вектор появляется после фоновой задачи vectorize
-        candidates = _similar_by_meta(pin_id, limit * 2)
+    if not board_ids:
+        return []
+    board_set = set(board_ids)
+
+    centroids: dict[str, list[float]] = {}
+    for kind in ("text", "image"):
+        acc: list[float] | None = None
+        count = 0
+        for it in vector_store.items:
+            if (
+                it["pin"].get("id") not in board_set
+                or it.get("kind", "text") != kind
+                or not it.get("vector")
+            ):
+                continue
+            vec = it["vector"]
+            if acc is None:
+                acc = [0.0] * len(vec)
+            for i, x in enumerate(vec):
+                if i < len(acc):
+                    acc[i] += x
+            count += 1
+        if acc and count > 0:
+            norm = sum(x * x for x in acc) ** 0.5
+            if norm > 0:
+                centroids[kind] = [x / norm for x in acc]
+    if not centroids:
+        return []
+
+    centered = bool(vector_store.means)
+    best: dict[str, float] = {}
+    for it in vector_store.items:
+        pid = it["pin"].get("id")
+        if not pid or pid in board_set:
+            continue
+        cand_kind = it.get("kind", "text")
+        query = centroids.get(cand_kind)
+        vec = it.get("vector")
+        if query is None or not vec:
+            continue
+        score = cosine(query, vec)
+        if score < _min_score(cand_kind, cand_kind, centered):
+            continue
+        if score > best.get(pid, -1.0):
+            best[pid] = score
+    candidates = [
+        pid for pid, _ in sorted(best.items(), key=lambda kv: -kv[1])[: limit * 4]
+    ]
     if not candidates:
         return []
     with connection() as conn:
@@ -784,29 +1004,49 @@ def similar_pins(pin_id: str, limit: int = 12) -> list[dict]:
             f"select * from pins where id in ({marks}) and {visible_clause()}",
             candidates,
         ).fetchall()
-        # порядок — по убыванию похожести из индекса
         order = {pid: i for i, pid in enumerate(candidates)}
         rows = sorted(rows, key=lambda r: order.get(r["id"], len(order)))
         return cards(conn, rows[:limit])
 
 
+def _tags_of(raw) -> set[str]:
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw or "[]")
+        except (ValueError, TypeError):
+            return set()
+    if not isinstance(raw, (list, tuple)):
+        return set()
+    return {str(tag).strip().lower() for tag in raw if str(tag).strip()}
+
+
 def _similar_by_meta(pin_id: str, limit: int) -> list[str]:
-    """Фолбэк без вектора: та же категория, при тегах — пересечение хотя бы
-    по одному. Схожесть не ранжируем, порядок — свежие сверху."""
+    """Фолбэк без вектора: та же категория или общие теги.
+
+    Ранжирование — по числу общих тегов (убыв.), затем свежие сверху. Если
+    ни категории, ни тегов нет (или совпадений не нашлось) — пустой список:
+    «любые свежие» не являются похожими."""
+    if limit <= 0:
+        return []
     with connection() as conn:
         row = row_by_id(conn, pin_id)
         if row is None:
             return []
-        if row["category"]:
-            rows = conn.execute(
-                f"select id from pins where category = ? and id != ? and {visible_clause()} "
-                "order by created_at desc limit ?",
-                (row["category"], pin_id, limit),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                f"select id from pins where id != ? and {visible_clause()} "
-                "order by created_at desc limit ?",
-                (pin_id, limit),
-            ).fetchall()
-        return [r["id"] for r in rows]
+        own_category = (row["category"] or "").strip()
+        own_tags = _tags_of(row["tags"])
+        if not own_category and not own_tags:
+            return []
+        rows = conn.execute(
+            f"select id, category, tags, created_at from pins where id != ? and {visible_clause()} "
+            "order by created_at desc",
+            (pin_id,),
+        ).fetchall()
+        scored: list[tuple[int, float, str]] = []
+        for r in rows:
+            same_category = bool(own_category) and (r["category"] or "").strip() == own_category
+            common = len(own_tags & _tags_of(r["tags"]))
+            if not same_category and common == 0:
+                continue
+            scored.append((-common, -float(r["created_at"] or 0), r["id"]))
+        scored.sort()
+        return [pid for _common, _created, pid in scored[:limit]]

@@ -37,5 +37,9 @@ def message_text(
         "group_pin": f"{name} добавил пин в вашу группу",
         "group_poster": f"{name} разрешил вам публиковать в группу",
         "message": f"Новое сообщение от {name}",
+        "want": f"{name} хочет повторить ваш пин{quotes}",
+        "mention": f"{name} упомянул вас в комментарии",
+        "board_post": f"{name} опубликовал новую подборку",
+        "board_invite": f"{name} пригласил вас в соавторы доски",
     }
     return texts.get(ntype)

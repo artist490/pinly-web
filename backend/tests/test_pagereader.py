@@ -138,15 +138,15 @@ def test_read_page_rejects_nopin_before_image_fetch(monkeypatch):
     assert seen == ["https://blog.test/page"]
 
 
-def test_read_page_rejects_image_host_outside_allowlist(monkeypatch):
+def test_read_page_allows_image_host_outside_old_allowlist(monkeypatch):
     page_html = '<html><head><meta property="og:image" content="https://example.com/a.png"></head></html>'
     seen: list[str] = []
     _fake_transport(monkeypatch, page_html, seen=seen)
-    with pytest.raises(HTTPException) as err:
-        asyncio.run(pagereader.read_page("https://blog.test/page"))
-    assert err.value.status_code == 400
-    assert err.value.detail == "image host not allowed"
-    assert seen == ["https://blog.test/page"]
+    page = asyncio.run(pagereader.read_page("https://blog.test/page"))
+    assert page["image_url"] == "https://example.com/a.png"
+    assert page["width"] >= 1 and page["height"] >= 1
+    assert page["image_bytes"]
+    assert seen == ["https://blog.test/page", "https://example.com/a.png"]
 
 
 def test_phash_stable_for_same_image_and_differs_for_other():

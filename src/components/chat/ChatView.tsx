@@ -17,6 +17,12 @@ import { SignInGate } from "@/components/ui/SignInGate";
 import { useUser } from "@/lib/state/session";
 
 export function ChatView({ chatId }: { chatId: string }) {
+  // key перемонтирует нить при смене чата: состояние и запросы прошлой
+  // переписки не переезжают в чужой заголовок и не доживают до ответа сервера.
+  return <ChatThreadView key={chatId} chatId={chatId} />;
+}
+
+function ChatThreadView({ chatId }: { chatId: string }) {
   const { user, ready, enabled } = useUser();
   const {
     chat,
