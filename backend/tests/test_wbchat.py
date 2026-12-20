@@ -338,6 +338,111 @@ def test_admin_appeal_restore_from_chat(
     assert wbchat.user_of_chat(owner_chat)["id"] == owner["id"]
 
 
+def test_profile_and_notification_toggles_from_chat(client, user, enabled, sent):
+    chat_id = _chat_id()
+    _link(client, user, chat_id)
+
+    asyncio.run(wbbot.handle_update(_message(chat_id, "/profile")))
+    assert any(
+        "Pinly · профиль" in item["text"] and f"/profile/{user['id']}" in item["text"]
+        for item in sent["messages"]
+    )
+
+    asyncio.run(wbbot.handle_update(_message(chat_id, "/notifications")))
+    payload = next(item for item in reversed(sent["messages"]) if item["markup"])
+    buttons = [b for row in payload["markup"]["inline_keyboard"] for b in row]
+    like = next(b for b in buttons if b["callback_data"] == "nt:like")
+    assert like["text"].startswith("✓")
+
+    asyncio.run(wbbot.handle_update(_callback(chat_id, "nt:like")))
+    from backend import notifications as notifications_mod
+
+    assert notifications_mod.prefs_of(user["id"])["like"] is False
+    assert any(item["text"] == "Выключено" for item in sent["answers"])
+    assert sent["edits"] and "Лайки" in sent["edits"][-1]["text"]
+
+    asyncio.run(wbbot.handle_update(_callback(chat_id, "nt:like")))
+    assert notifications_mod.prefs_of(user["id"])["like"] is True
+
+
+def test_admin_users_ban_and_pin_hide_from_chat(
+    client, user, register, enabled, sent, monkeypatch
+):
+    owner, owner_chat = _owner_setup(client, register, monkeypatch, sent)
+    target = register(display_name="Нарушитель")
+    target_email = target.json()["user"]["email"]
+    target_id = target.json()["user"]["id"]
+    pin = upload(
+        {"client": client, "cookies": target.cookies}, title="Сомнительный пин"
+    ).json()["pin"]
+
+    asyncio.run(wbbot.handle_update(_message(owner_chat, "/users Нарушитель")))
+    assert any(
+        "Нарушитель" in item["text"] and target_email in item["text"]
+        for item in sent["messages"]
+    )
+
+    asyncio.run(wbbot.handle_update(_message(owner_chat, f"/user {target_email}")))
+    card = next(item for item in reversed(sent["messages"]) if item["markup"])
+    data = [
+        b["callback_data"]
+        for row in card["markup"]["inline_keyboard"]
+        for b in row
+    ]
+    assert f"adm:u:{target_id}:ask_ban" in data
+
+    sent["edits"].clear()
+    asyncio.run(
+        wbbot.handle_update(_callback(owner_chat, f"adm:u:{target_id}:ask_ban"))
+    )
+    confirm = next(item for item in reversed(sent["edits"]) if item["markup"])
+    confirm_data = [
+        b["callback_data"]
+        for row in confirm["markup"]["inline_keyboard"]
+        for b in row
+    ]
+    assert f"adm:u:{target_id}:ban" in confirm_data
+    with connection() as conn:
+        row = conn.execute(
+            "select is_blocked from users where id = ?", (target_id,)
+        ).fetchone()
+    assert row["is_blocked"] == 0, "первый тап только спрашивает подтверждение"
+
+    asyncio.run(wbbot.handle_update(_callback(owner_chat, f"adm:u:{target_id}:ban")))
+    with connection() as conn:
+        row = conn.execute(
+            "select is_blocked from users where id = ?", (target_id,)
+        ).fetchone()
+        audit = conn.execute(
+            "select action from admin_audit where target_id = ? order by id desc limit 1",
+            (target_id,),
+        ).fetchone()
+    assert row["is_blocked"] == 1
+    assert audit["action"] == "user.block"
+    assert any(item["text"] == "Пользователь забанен" for item in sent["answers"])
+
+    asyncio.run(wbbot.handle_update(_message(owner_chat, f"/pin {pin['id']}")))
+    pin_card = next(item for item in reversed(sent["messages"]) if item["markup"])
+    pin_data = [
+        b["callback_data"]
+        for row in pin_card["markup"]["inline_keyboard"]
+        for b in row
+    ]
+    assert f"adm:p:{pin['id']}:hide" in pin_data
+
+    asyncio.run(wbbot.handle_update(_callback(owner_chat, f"adm:p:{pin['id']}:hide")))
+    with connection() as conn:
+        hidden = conn.execute(
+            "select is_hidden from pins where id = ?", (pin["id"],)
+        ).fetchone()["is_hidden"]
+    assert hidden == 1
+    assert any(item["text"] == "Пин скрыт" for item in sent["answers"])
+
+    asyncio.run(wbbot.handle_update(_message(owner_chat, "/audit")))
+    assert any("user.block" in item["text"] for item in sent["messages"])
+    assert owner["id"]
+
+
 def test_api_error_never_contains_token(monkeypatch):
     monkeypatch.setenv("PINLY_WBCHAT_BOT_TOKEN", "SECRET-TOKEN")
     monkeypatch.setenv("PINLY_WBCHAT_API_BASE", "https://wb.example/api")

@@ -19,7 +19,7 @@ import logging
 
 from fastapi import HTTPException
 
-from . import admin, moderation, wbchat, wbchat_api
+from . import admin, moderation, notifications, social, wbchat, wbchat_api
 from .deps import is_admin_email
 
 log = logging.getLogger("pinly.wbbot")
@@ -28,9 +28,26 @@ POLL_TIMEOUT_S = 25
 ERROR_BACKOFF_S = 5.0
 MAX_ITEMS = 5  # сколько карточек жалоб/апелляций показывать за раз
 
+# Типы уведомлений, которыми можно управлять прямо из чата. Полный список
+# остаётся в /settings; здесь — самые частые, чтобы клавиатура не распухала.
+NOTIFY_TYPES = (
+    ("like", "Лайки"),
+    ("save", "Сохранения"),
+    ("follow", "Подписчики"),
+    ("comment", "Комментарии"),
+    ("reply", "Ответы"),
+    ("comment_like", "Лайки комментариев"),
+    ("mention", "Упоминания"),
+    ("pin_published", "Публикация пина"),
+    ("pin_rejected", "Отклонение пина"),
+)
+
 HELP = (
     "Pinly-бот.\n"
     "/start — привязать аккаунт по коду из настроек\n"
+    "/profile — сводка профиля\n"
+    "/notifications — какие уведомления присылать\n"
+    "/settings — ссылка на настройки\n"
     "/status — состояние привязки\n"
     "/stop — отвязать этот чат\n"
     "/help — эта справка"
@@ -39,7 +56,11 @@ ADMIN_HELP = (
     "Админ-команды:\n"
     "/admin — сводка и очередь\n"
     "/reports — открытые жалобы\n"
-    "/appeals — открытые апелляции"
+    "/appeals — открытые апелляции\n"
+    "/users [поиск] — пользователи\n"
+    "/user <email или имя> — карточка и бан/разбан\n"
+    "/pin <id или название> — карточка и скрыть/показать\n"
+    "/audit — последние действия админов"
 )
 
 
@@ -73,7 +94,127 @@ def _settings_hint() -> str:
     return f"{wbchat.public_url()}/settings"
 
 
+# --- личные экраны ---
+
+
+def _profile_payload(user) -> str:
+    data = social.profile(user["id"], user["id"])
+    return "\n".join(
+        [
+            f"Pinly · профиль «{data['displayName']}»",
+            f"Пины: {data['pinsCount']} · Доски: {data['boardsCount']}",
+            f"Подписчики: {data['followers']} · Подписки: {data['following']}",
+            f"{wbchat.public_url()}/profile/{user['id']}",
+        ]
+    )
+
+
+def _notifications_payload(user_id: str) -> tuple[str, dict]:
+    prefs = notifications.prefs_of(user_id)
+    off = [label for key, label in NOTIFY_TYPES if not prefs.get(key, True)]
+    lines = [
+        "Уведомления в чате",
+        "Нажмите на тип, чтобы включить или выключить его.",
+        "Выключены: " + ", ".join(off) + "." if off else "Все основные типы включены.",
+        f"Полные настройки: {_settings_hint()}",
+    ]
+    rows = []
+    for index in range(0, len(NOTIFY_TYPES), 2):
+        row = []
+        for key, label in NOTIFY_TYPES[index : index + 2]:
+            on = prefs.get(key, True)
+            row.append(_btn(f"{'✓' if on else '✕'} {label}", f"nt:{key}"))
+        rows.append(row)
+    return "\n".join(lines), _kb(rows)
+
+
 # --- админские экраны ---
+
+
+def _user_markup(u: dict) -> dict:
+    uid = u["id"]
+    if u["isBlocked"]:
+        return _kb([[_btn("Разбанить", f"adm:u:{uid}:unblock", "success")]])
+    return _kb([[_btn("Забанить", f"adm:u:{uid}:ask_ban", "danger")]])
+
+
+def _user_text(u: dict) -> str:
+    counts = u["counts"]
+    return "\n".join(
+        [
+            f"Пользователь «{u['displayName']}»",
+            f"Email: {u['email']}",
+            f"ID: {u['id']}",
+            f"Статус: {'забанен' if u['isBlocked'] else 'активен'} · "
+            f"почта подтверждена: {'да' if u['emailVerified'] else 'нет'}",
+            f"Пины: {counts['pins']} · Доски: {counts['boards']} · Комментарии: {counts['comments']}",
+            f"Подписчики: {counts['followers']} · Подписки: {counts['following']}",
+        ]
+    )
+
+
+def _users_text(query: str = "") -> str:
+    data = admin.list_users(q=query, limit=MAX_ITEMS)
+    users = data["users"]
+    if not users:
+        return "Пользователи не найдены." if query else "Пользователей пока нет."
+    lines = [f"Пользователи: показаны {len(users)} из {data['total']}"]
+    for u in users:
+        flags = []
+        if u["isBlocked"]:
+            flags.append("забанен")
+        if not u["emailVerified"]:
+            flags.append("почта не подтверждена")
+        suffix = f" ({', '.join(flags)})" if flags else ""
+        lines.append(f"• {u['displayName']} — {u['email']}{suffix}")
+    lines.append("Карточка: /user <email или имя>")
+    return "\n".join(lines)
+
+
+def _find_user(query: str) -> dict | None:
+    found = admin.list_users(q=query, limit=1)["users"]
+    return found[0] if found else None
+
+
+def _pin_markup(p: dict) -> dict:
+    pid = p["id"]
+    if p["isHidden"] or p["status"] != "published":
+        return _kb([[_btn("Показать", f"adm:p:{pid}:unhide", "success")]])
+    return _kb([[_btn("Скрыть", f"adm:p:{pid}:hide", "danger")]])
+
+
+def _pin_text(p: dict) -> str:
+    flags = ["скрыт" if p["isHidden"] else "виден"]
+    if p["status"] != "published":
+        flags.insert(0, f"статус: {p['status']}")
+    return "\n".join(
+        [
+            f"Пин «{p['title']}»",
+            f"ID: {p['id']}",
+            f"Автор: {p.get('author') or '—'}",
+            " · ".join(flags),
+            f"Лайки: {p['likes']} · Сохранения: {p['saves']} · Комментарии: {p['commentsCount']}",
+        ]
+    )
+
+
+def _find_pin(query: str) -> dict | None:
+    found = admin.list_pins(q=query, limit=1)["pins"]
+    return found[0] if found else None
+
+
+def _audit_text() -> str:
+    items = admin.audit_list(limit=MAX_ITEMS)
+    if not items:
+        return "Журнал действий админов пуст."
+    lines = ["Последние действия админов:"]
+    for item in items:
+        actor = item["actorEmail"] or "—"
+        detail = f" · {item['detail']}" if item["detail"] else ""
+        lines.append(
+            f"• {item['action']} ({item['targetType']} {str(item['targetId'])[:8]}) — {actor}{detail}"
+        )
+    return "\n".join(lines)
 
 
 def _overview_payload() -> tuple[str, dict]:
@@ -202,7 +343,8 @@ async def _on_message(msg: dict) -> None:
         # Свободный текст в личке — короткая подсказка, а не молчание
         await wbchat_api.send_message(
             int(chat["id"]),
-            "Я понимаю команды: /start, /status, /stop, /help.",
+            "Я понимаю команды: /start, /status, /profile, /notifications, "
+            "/settings, /stop, /help.",
         )
         return
     chat_id = int(chat["id"])
@@ -280,6 +422,31 @@ async def _on_message(msg: dict) -> None:
             )
         return
 
+    if command in ("/profile", "/me"):
+        if user is None:
+            await wbchat_api.send_message(
+                chat_id,
+                f"Чат не привязан. Получите код в настройках: {_settings_hint()}",
+            )
+        else:
+            await wbchat_api.send_message(chat_id, _profile_payload(user))
+        return
+
+    if command == "/settings":
+        await wbchat_api.send_message(chat_id, f"Настройки Pinly: {_settings_hint()}")
+        return
+
+    if command in ("/notifications", "/notify"):
+        if user is None:
+            await wbchat_api.send_message(
+                chat_id,
+                f"Чат не привязан. Получите код в настройках: {_settings_hint()}",
+            )
+        else:
+            text_out, markup = _notifications_payload(user["id"])
+            await wbchat_api.send_message(chat_id, text_out, markup)
+        return
+
     if command in ("/stop", "/unlink"):
         if user is None:
             await wbchat_api.send_message(chat_id, "Этот чат и так не привязан.")
@@ -290,7 +457,15 @@ async def _on_message(msg: dict) -> None:
             )
         return
 
-    if command in ("/admin", "/reports", "/appeals"):
+    if command in (
+        "/admin",
+        "/reports",
+        "/appeals",
+        "/users",
+        "/user",
+        "/pin",
+        "/audit",
+    ):
         if not _is_admin(user):
             await wbchat_api.send_message(chat_id, "Команда только для владельца Pinly.")
             return
@@ -299,8 +474,34 @@ async def _on_message(msg: dict) -> None:
             await wbchat_api.send_message(chat_id, overview_text, overview_markup)
         elif command == "/reports":
             await _send_reports(chat_id)
-        else:
+        elif command == "/appeals":
             await _send_appeals(chat_id)
+        elif command == "/users":
+            await wbchat_api.send_message(chat_id, _users_text(arg))
+        elif command == "/user":
+            if not arg:
+                await wbchat_api.send_message(chat_id, "Использование: /user <email или имя>")
+            else:
+                found = _find_user(arg)
+                if found is None:
+                    await wbchat_api.send_message(chat_id, "Пользователь не найден.")
+                else:
+                    await wbchat_api.send_message(
+                        chat_id, _user_text(found), _user_markup(found)
+                    )
+        elif command == "/pin":
+            if not arg:
+                await wbchat_api.send_message(chat_id, "Использование: /pin <id или название>")
+            else:
+                found_pin = _find_pin(arg)
+                if found_pin is None:
+                    await wbchat_api.send_message(chat_id, "Пин не найден.")
+                else:
+                    await wbchat_api.send_message(
+                        chat_id, _pin_text(found_pin), _pin_markup(found_pin)
+                    )
+        else:
+            await wbchat_api.send_message(chat_id, _audit_text())
         return
 
     await wbchat_api.send_message(
@@ -318,6 +519,9 @@ def _resolve_error_text(exc: HTTPException) -> str:
         "already resolved": "Уже решено",
         "not a pin report": "Эта жалоба не на пин",
         "appeal not found": "Апелляция уже удалена",
+        "user not found": "Пользователь не найден",
+        "pin not found": "Пин не найден",
+        "cannot act on yourself": "Нельзя забанить себя",
         "unknown action": "Неизвестное действие",
     }
     return mapping.get(detail, "Действие не выполнено")
@@ -336,12 +540,31 @@ async def _on_callback(cq: dict) -> None:
     if not chat_id:
         return
     user = wbchat.user_of_chat(chat_id)
+    data = str(cq.get("data") or "")
+    msg_id = msg.get("message_id")
+
+    # Переключатели уведомлений доступны любому привязанному человеку: это
+    # его собственные настройки, а не админ-действие.
+    if data.startswith("nt:"):
+        ntype = data[3:]
+        if user is None or ntype not in notifications.PREF_TYPES:
+            await wbchat_api.answer_callback_query(cq_id, "Недоступно", show_alert=True)
+            return
+        current = notifications.prefs_of(user["id"]).get(ntype, True)
+        updated = notifications.set_prefs(user["id"], {ntype: not current})
+        on = updated.get(ntype, True)
+        await wbchat_api.answer_callback_query(cq_id, "Включено" if on else "Выключено")
+        text, markup = _notifications_payload(user["id"])
+        if msg_id:
+            try:
+                await wbchat_api.edit_message_text(chat_id, int(msg_id), text, markup)
+            except wbchat_api.WbChatError as exc:
+                log.warning("wbchat: настройки уведомлений не обновлены: %s", exc)
+        return
+
     if not _is_admin(user):
         await wbchat_api.answer_callback_query(cq_id, "Нет доступа", show_alert=True)
         return
-
-    data = str(cq.get("data") or "")
-    msg_id = msg.get("message_id")
 
     if data == "adm:overview":
         await wbchat_api.answer_callback_query(cq_id)
@@ -361,6 +584,85 @@ async def _on_callback(cq: dict) -> None:
         return
 
     parts = data.split(":")
+    if len(parts) == 4 and parts[0] == "adm" and parts[1] == "u":
+        _, _, uid, action = parts
+        if action not in ("ask_ban", "ban", "cancel", "unblock"):
+            await wbchat_api.answer_callback_query(cq_id, "Неизвестное действие", show_alert=True)
+            return
+        try:
+            if action == "ask_ban":
+                found = admin.user_detail(uid)
+                await wbchat_api.answer_callback_query(cq_id, "Подтвердите бан")
+                confirm = _kb(
+                    [
+                        [
+                            _btn("Подтвердить бан", f"adm:u:{uid}:ban", "danger"),
+                            _btn("Отмена", f"adm:u:{uid}:cancel"),
+                        ]
+                    ]
+                )
+                if msg_id:
+                    await wbchat_api.edit_message_text(
+                        chat_id,
+                        int(msg_id),
+                        _user_text(found) + "\n\nЗабанить этого пользователя?",
+                        confirm,
+                    )
+                return
+            if action == "cancel":
+                found = admin.user_detail(uid)
+                await wbchat_api.answer_callback_query(cq_id)
+                if msg_id:
+                    await wbchat_api.edit_message_text(
+                        chat_id, int(msg_id), _user_text(found), _user_markup(found)
+                    )
+                return
+            target = "block" if action == "ban" else "unblock"
+            admin.user_action(user, uid, target)
+            label = "Пользователь забанен" if action == "ban" else "Пользователь разбанен"
+            found = admin.user_detail(uid)
+        except HTTPException as exc:
+            await wbchat_api.answer_callback_query(
+                cq_id, _resolve_error_text(exc), show_alert=True
+            )
+            return
+        await wbchat_api.answer_callback_query(cq_id, label)
+        if msg_id:
+            try:
+                await wbchat_api.edit_message_text(
+                    chat_id, int(msg_id), _user_text(found), _user_markup(found)
+                )
+            except wbchat_api.WbChatError as exc:
+                log.warning("wbchat: карточка пользователя не обновлена: %s", exc)
+        return
+
+    if len(parts) == 4 and parts[0] == "adm" and parts[1] == "p":
+        _, _, pid, action = parts
+        if action not in ("hide", "unhide"):
+            await wbchat_api.answer_callback_query(cq_id, "Неизвестное действие", show_alert=True)
+            return
+        try:
+            admin.pin_action(user, pid, action)
+            found_pin = _find_pin(pid)
+        except HTTPException as exc:
+            await wbchat_api.answer_callback_query(
+                cq_id, _resolve_error_text(exc), show_alert=True
+            )
+            return
+        label = "Пин скрыт" if action == "hide" else "Пин показан"
+        await wbchat_api.answer_callback_query(cq_id, label)
+        if msg_id and found_pin is not None:
+            try:
+                await wbchat_api.edit_message_text(
+                    chat_id,
+                    int(msg_id),
+                    _pin_text(found_pin) + f"\n\n{label}",
+                    _pin_markup(found_pin),
+                )
+            except wbchat_api.WbChatError as exc:
+                log.warning("wbchat: карточка пина не обновлена: %s", exc)
+        return
+
     if len(parts) == 4 and parts[0] == "adm" and parts[1] == "r":
         _, _, report_id, action = parts
         labels = {

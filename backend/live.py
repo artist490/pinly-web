@@ -22,6 +22,7 @@
 # в очередь кладём через loop.call_soon_threadsafe, а реестр защищён Lock.
 
 import asyncio
+import json
 import logging
 import threading
 
@@ -45,7 +46,39 @@ _subscribers: dict[str, list[tuple[asyncio.AbstractEventLoop, asyncio.Queue]]] =
 # --- виды событий (kind в payload) ---
 # Список закрытый: клиент подписан на каналы, а не разбирает произвольные
 # строки. Новый вид события добавляется здесь и в src/lib/live.ts.
-KINDS = ("notifications", "chats", "pins")
+KINDS = ("notifications", "chats", "pins", "comments")
+
+
+def pin_topic(pin_id: str) -> str:
+    """Ключ подписки на комментарии одного пина: тот же реестр, что у людей.
+    Публичные комментарии видят все, поэтому поток привязан к пину, а не к
+    пользователю; права проверяет маршрут до подписки."""
+    return f"pin:{pin_id}"
+
+
+def event_line(payload: dict) -> str:
+    """Одна SSE-запись. ensure_ascii=False — кириллица не раздувается."""
+    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+async def stream(request, key: str):
+    """SSE-поток для ключа реестра: ready, события и ping-пульс."""
+    queue = subscribe(key)
+    try:
+        yield event_line({"kind": "ready"})
+        while True:
+            if await request.is_disconnected():
+                break
+            try:
+                payload = await asyncio.wait_for(queue.get(), timeout=HEARTBEAT_S)
+            except asyncio.TimeoutError:
+                # Комментарий, а не data: браузер его не покажет, но
+                # соединение останется живым (см. HEARTBEAT_S).
+                yield ": ping\n\n"
+                continue
+            yield event_line(payload)
+    finally:
+        unsubscribe(key, queue)
 
 
 def subscribe(user_id: str) -> asyncio.Queue:

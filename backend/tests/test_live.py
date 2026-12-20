@@ -113,6 +113,20 @@ def test_stream_opens_for_user(user, client):
     assert live.count() == 0, "поток обязан снимать подписку при закрытии"
 
 
+def test_comment_kind_and_pin_topic():
+    """Комментарии пина живут в теме pin:<id>: событие будит только
+    открытые страницы этого пина и несёт тот же kind, что ждёт клиент."""
+    async def scenario():
+        topic = live.pin_topic("pin-1")
+        queue = live.subscribe(topic)
+        live.publish(topic, "comments", pinId="pin-1")
+        await asyncio.sleep(0)
+        assert queue.get_nowait() == {"kind": "comments", "pinId": "pin-1"}
+        live.unsubscribe(topic, queue)
+
+    asyncio.run(scenario())
+
+
 def test_notification_wakes_the_recipient(user):
     """Сквозной смысл канала: действие человека будит вкладку получателя.
 
