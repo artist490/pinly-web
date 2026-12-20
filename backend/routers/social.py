@@ -3,13 +3,20 @@
 
 import sqlite3
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
 
-from .. import boards, challenges, notifications, ratelimit, recommendations, social
+from .. import boards, challenges, live, notifications, ratelimit, recommendations, social
 from ..deps import current_user, optional_user
 from ..schemas import CommentBody
 
 router = APIRouter()
+
+
+def _publish_comments(pin_id: str | None) -> None:
+    """Разбудить открытые страницы пина: они перечитают комментарии обычным GET."""
+    if pin_id:
+        live.publish(live.pin_topic(pin_id), "comments", pinId=pin_id)
 
 
 @router.get("/api/users/{user_id}")
@@ -70,6 +77,26 @@ def comments_list(
     return {"comments": social.list_comments(pin_id, viewer["id"] if viewer else None)}
 
 
+@router.get("/api/pin/{pin_id}/comments/live")
+async def comments_live(
+    pin_id: str, request: Request, viewer: sqlite3.Row | None = Depends(optional_user)
+) -> StreamingResponse:
+    """SSE-поток комментариев пина: публичный пин открыт гостям, скрытый
+    или неопубликованный — только владельцу (иначе поток утекал бы фактом
+    существования и временем изменений)."""
+    if not social.pin_visible(pin_id, viewer["id"] if viewer else None):
+        raise HTTPException(404, "pin not found")
+    return StreamingResponse(
+        live.stream(request, live.pin_topic(pin_id)),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 @router.get("/api/pin/{pin_id}/savers")
 def pin_savers(
     pin_id: str,
@@ -109,23 +136,31 @@ def comments_create(
         notifications.notify_comment(me["id"], pin_id)
         for recipient in social.mention_recipients(me["id"], body.text, [me["id"]]):
             notifications.notify_mention(me["id"], recipient, pin_id)
+    _publish_comments(pin_id)
     return {"ok": True, "id": comment_id}
 
 
 @router.delete("/api/comments/{comment_id}")
 def comments_delete(comment_id: str, me: sqlite3.Row = Depends(current_user)) -> Response:
+    pin_id = social.pin_id_of_comment(comment_id)
     social.delete_comment(me["id"], comment_id)
+    _publish_comments(pin_id)
     return Response(status_code=204)
 
 
 @router.put("/api/comments/{comment_id}/like")
 def comment_like(comment_id: str, request: Request, me: sqlite3.Row = Depends(current_user)) -> dict:
     ratelimit.rate_limit(request, "comment_like", limit=300, window_s=60.0)
+    pin_id = social.pin_id_of_comment(comment_id)
     likes = social.like_comment(me["id"], comment_id)
     notifications.notify_comment_like(me["id"], comment_id)
+    _publish_comments(pin_id)
     return {"ok": True, "likes": likes}
 
 
 @router.delete("/api/comments/{comment_id}/like")
 def comment_unlike(comment_id: str, me: sqlite3.Row = Depends(current_user)) -> dict:
-    return {"ok": True, "likes": social.unlike_comment(me["id"], comment_id)}
+    pin_id = social.pin_id_of_comment(comment_id)
+    likes = social.unlike_comment(me["id"], comment_id)
+    _publish_comments(pin_id)
+    return {"ok": True, "likes": likes}

@@ -226,6 +226,8 @@ export function Comments({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  // Тик перерисовки: относительное время «N минут назад» не должно застывать.
+  const [, setTick] = useState(0);
 
   const reload = useCallback(async () => {
     try {
@@ -251,6 +253,68 @@ export function Comments({
       controller.abort();
     };
   }, [pinId]);
+
+  // Живой поток комментариев пина: сервер будит вкладку при добавлении,
+  // удалении и лайках, и список перечитывается без перезагрузки страницы.
+  // Если EventSource недоступен или оборвался, работает запасной опрос;
+  // при возврате на вкладку данные обновляются сразу.
+  useEffect(() => {
+    if (!enabled) return;
+    let closed = false;
+    let poll: ReturnType<typeof setInterval> | null = null;
+    let source: EventSource | null = null;
+
+    const refresh = () => {
+      if (closed || document.visibilityState === "hidden") return;
+      void reload();
+    };
+    const startPolling = () => {
+      if (poll === null) poll = setInterval(refresh, 15000);
+    };
+    const stopPolling = () => {
+      if (poll !== null) {
+        clearInterval(poll);
+        poll = null;
+      }
+    };
+
+    if (typeof EventSource !== "undefined") {
+      source = new EventSource(
+        `/api/pin/${encodeURIComponent(pinId)}/comments/live`,
+      );
+      source.onmessage = (event: MessageEvent<string>) => {
+        try {
+          const payload = JSON.parse(event.data) as { kind?: string };
+          if (payload.kind === "comments" || payload.kind === "ready") refresh();
+        } catch {
+          // битая строка от прокси — не повод ронять страницу
+        }
+      };
+      source.onopen = stopPolling;
+      source.onerror = startPolling;
+    } else {
+      startPolling();
+    }
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+
+    const tick = setInterval(() => {
+      if (document.visibilityState !== "hidden") setTick((n) => n + 1);
+    }, 30000);
+
+    return () => {
+      closed = true;
+      stopPolling();
+      source?.close();
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+      clearInterval(tick);
+    };
+  }, [enabled, pinId, reload]);
 
   const countAll = items.reduce((sum, c) => sum + 1 + c.replies.length, 0);
   useEffect(() => {

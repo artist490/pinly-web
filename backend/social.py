@@ -442,6 +442,22 @@ def _pin_visible(conn: sqlite3.Connection, pin_id: str, viewer_id: str | None) -
     return bool(viewer_id) and row["user_id"] == viewer_id and row["status"] != "published"
 
 
+def pin_visible(pin_id: str, viewer_id: str | None = None) -> bool:
+    """Виден ли пин зрителю: нужно потоку комментариев до подписки, чтобы
+    скрытый или неопубликованный пин не открывал события посторонним."""
+    with connection() as conn:
+        return _pin_visible(conn, pin_id, viewer_id)
+
+
+def pin_id_of_comment(comment_id: str) -> str | None:
+    """Пин комментария: поток комментариев шлём в тему этого пина."""
+    with connection() as conn:
+        row = conn.execute(
+            "select pin_id from comments where id = ?", (comment_id,)
+        ).fetchone()
+        return row["pin_id"] if row is not None else None
+
+
 def list_comments(pin_id: str, viewer_id: str | None = None) -> list[dict]:
     with connection() as conn:
         if not _pin_visible(conn, pin_id, viewer_id):

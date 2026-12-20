@@ -6,7 +6,8 @@
 
 import sqlite3
 
-from backend.db import DB_PATH
+from backend import live
+from backend.db import DB_PATH, connection
 
 from conftest import PNG, upload
 
@@ -132,6 +133,46 @@ def test_comment_like_notifies_author(client, user, register):
 
     items = client.get("/api/notifications", cookies=commenter["cookies"]).json()["items"]
     assert any(i["type"] == "comment_like" and i["actor"]["id"] == user["id"] for i in items)
+
+
+def test_comment_actions_publish_live_events(client, user, monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        live, "publish", lambda key, kind, **data: events.append((key, kind, data))
+    )
+    pin = upload(user, content=PNG).json()["pin"]
+    expected = (live.pin_topic(pin["id"]), "comments", {"pinId": pin["id"]})
+
+    comment_id = client.post(
+        f"/api/pin/{pin['id']}/comments", json={"text": "динамика"}, cookies=user["cookies"]
+    ).json()["id"]
+    assert expected in events
+
+    events.clear()
+    assert client.put(f"/api/comments/{comment_id}/like", cookies=user["cookies"]).status_code == 200
+    assert expected in events
+
+    events.clear()
+    assert client.delete(f"/api/comments/{comment_id}/like", cookies=user["cookies"]).status_code == 200
+    assert expected in events
+
+    events.clear()
+    assert client.delete(f"/api/comments/{comment_id}", cookies=user["cookies"]).status_code == 204
+    assert expected in events
+
+
+def test_comments_live_stream_is_public_for_visible_pin(client, user):
+    pin = upload(user, content=PNG).json()["pin"]
+    with client.stream("GET", f"/api/pin/{pin['id']}/comments/live") as response:
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/event-stream")
+        for line in response.iter_lines():
+            if line.startswith("data: "):
+                assert '"kind": "ready"' in line
+                break
+    with connection() as conn:
+        conn.execute("update pins set is_hidden = 1 where id = ?", (pin["id"],))
+    assert client.get(f"/api/pin/{pin['id']}/comments/live").status_code == 404
 
 
 def test_deleting_parent_removes_replies_and_likes(client, user, register):
