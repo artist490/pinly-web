@@ -17,7 +17,7 @@
 // для каждого варианта, а медиазапросы в globals.css (.masonry-*) выбирают
 // нужную. Геометрия — правила там, схема — здесь.
 
-import { memo, type CSSProperties } from "react";
+import { memo, useCallback, useState, type CSSProperties } from "react";
 import type { Pin } from "@/lib/pin";
 import { PinCard } from "@/components/feed/PinCard";
 import { pinImageSize } from "@/lib/pin";
@@ -76,13 +76,26 @@ export const MasonryGrid = memo(function MasonryGrid({
   // related — подборка к одной работе: до четырёх колонок вместо пяти.
   variant?: "feed" | "related";
 }) {
-  const positions = place(pins);
+  // Карточки, которые не смогли показать картинку (или их скрыли кнопкой
+  // «Меньше такого»). Иначе ячейка остаётся в сетке пустой и оставляет дыру:
+  // Masonry пересчитывает раскладку без них, и остальные сдвигаются на место.
+  const [dead, setDead] = useState<ReadonlySet<string>>(() => new Set());
+  const bury = useCallback((id: string) => {
+    setDead((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  }, []);
+  const live = dead.size > 0 ? pins.filter((pin) => !dead.has(pin.id)) : pins;
+  const positions = place(live);
   return (
     <div className={`masonry${variant === "related" ? " masonry--max4" : ""}`}>
       <div className="masonry-grid">
-        {pins.map((pin, i) => (
+        {live.map((pin, i) => (
           <div key={pin.id} className="masonry-item" style={positions[i]}>
-            <PinCard pin={pin} priority={i < ABOVE_THE_FOLD} />
+            <PinCard pin={pin} priority={i < ABOVE_THE_FOLD} onDead={bury} />
           </div>
         ))}
       </div>

@@ -88,3 +88,9 @@ castle.html
 
 # презентации продукта (бинарники в корне)
 pinly-product-presentation*.pptx
+
+# RAM++ теггер: int8-ONNX 873 МБ в git не кладём (GitHub не примет такой файл),
+# маленькие списки тегов и порогов рядом коммитятся
+/backend/models/ram-plus/ram_plus_int8.onnx
+# лог запуска start-pinly.bat / run-all.mjs
+run-all.log

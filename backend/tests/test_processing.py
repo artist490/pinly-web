@@ -87,6 +87,7 @@ def test_upload_processing_until_job_then_published(client, user, no_inline, mon
         "prepare": "done",
         "moderation_local": "queued",
         "moderation_text": "queued",
+        "tags": "queued",
         "embeddings": "queued",
     }
 
@@ -329,3 +330,22 @@ def test_chain_has_no_nemotron():
 
     assert not hasattr(autoreview, "nemotron_complete")
     assert not hasattr(autoreview, "review_pin")
+
+
+def test_autotags_step_appends_ram_tags(client, user, monkeypatch):
+    """Шаг tags: RAM++-теги дописываются после пользовательских, до MAX_TAGS."""
+    monkeypatch.setattr(processing.ram_tagger, "enabled", lambda: True)
+    monkeypatch.setattr(
+        processing.ram_tagger,
+        "tag_image",
+        lambda data, limit=8: [("coffee", 0.93), ("table", 0.81), ("sky", 0.5)],
+    )
+    pin = upload(user, content=PNG, tags="утро").json()["pin"]
+    track = client.get(
+        f"/api/pins/{pin['id']}/processing", cookies=user["cookies"]
+    ).json()
+    steps = {s["step"]: s for s in track["steps"]}
+    assert steps["tags"]["status"] == "done"
+    assert steps["tags"]["detail"]["added"] == ["coffee", "table", "sky"]
+    fresh = client.get(f"/api/pin/{pin['id']}").json()
+    assert fresh["tags"] == ["утро", "coffee", "table", "sky"]

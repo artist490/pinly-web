@@ -27,7 +27,7 @@ export const ALL_FEED_PAGES = 10;
 // паузы 33 страницы подряд частично падают с 429 — индекс получался бы
 // неполным. Между страницами внутри одного запроса пробел меньше — дёргается
 // один органический источник, а не вся категория.
-export const FEED_DELAY_MS = 4000;
+export const FEED_DELAY_MS = Number(process.env.INDEX_FEED_DELAY_MS ?? 4000);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

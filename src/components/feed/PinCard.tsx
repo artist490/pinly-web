@@ -93,10 +93,14 @@ export const PinCard = memo(function PinCard({
   pin,
   priority = false,
   preload = false,
+  onDead,
 }: {
   pin: Pin;
   priority?: boolean;
   preload?: boolean;
+  /** Карточка не покажет картинку (ошибка загрузки или «меньше такого») —
+   *  сетка должна убрать её ячейку, иначе на её месте остаётся дыра. */
+  onDead?: (id: string) => void;
 }) {
   const [failed, setFailed] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -110,7 +114,10 @@ export const PinCard = memo(function PinCard({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ pinId: pin.id, kind: "less" }),
       });
-      if (res.ok) setHidden(true);
+      if (res.ok) {
+        setHidden(true);
+        onDead?.(pin.id);
+      }
     } catch {
       // без сети карточка остаётся на месте
     }
@@ -142,7 +149,10 @@ export const PinCard = memo(function PinCard({
               sizes={CARD_SIZES}
               priority={priority}
               preload={preload}
-              onError={() => setFailed(true)}
+              onError={() => {
+                setFailed(true);
+                onDead?.(pin.id);
+              }}
             />
           </div>
         </div>

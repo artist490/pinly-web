@@ -67,6 +67,13 @@ function addCentering(store) {
 }
 
 const IMAGE_MODE = process.argv.includes("--images");
+// --both: текст и картинки за один обход ленты (обход — самая долгая часть).
+const BOTH_MODE = process.argv.includes("--both");
+// Эндпоинт картинок бэкенда ограничен 120 запросами в минуту: без паузы
+// быстрый проход по индексу начинал получать 429 и молча пропускал пины.
+const IMAGE_PACE_MS = 500;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function readStore(config) {
   try {
@@ -157,6 +164,7 @@ async function indexImages(client, pins, store) {
       failed++;
       console.log(`\nпропущен ${pin.id}: ${err.message}`);
     }
+    await sleep(IMAGE_PACE_MS);
     process.stdout.write(`\rкартинки: ${++done}/${todo.length} (ошибок: ${failed})`);
   }
   console.log("");
@@ -188,7 +196,10 @@ async function main() {
   }
 
   const store = await readStore(client.config);
-  if (IMAGE_MODE) await indexImages(client, pins, store);
+  if (BOTH_MODE) {
+    await indexText(client, pins, store);
+    await indexImages(client, pins, store);
+  } else if (IMAGE_MODE) await indexImages(client, pins, store);
   else await indexText(client, pins, store);
 
   // Центрирование — последним шагом и только по готовому индексу: среднее

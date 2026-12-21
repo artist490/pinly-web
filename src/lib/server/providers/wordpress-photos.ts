@@ -10,9 +10,24 @@ type WpPhoto = {
   title?: { rendered?: string };
   content?: { rendered?: string };
   "photo-thumbnail-url"?: string;
+  featured_media?: number;
+};
+
+type WpMediaSize = { width?: number; height?: number; source_url?: string };
+
+type WpMedia = {
+  source_url?: string;
+  width?: number;
+  height?: number;
+  media_details?: {
+    width?: number;
+    height?: number;
+    sizes?: Record<string, WpMediaSize>;
+  };
 };
 
 const WP_API = "https://wordpress.org/photos/wp-json/wp/v2/photos";
+const WP_MEDIA_API = "https://wordpress.org/photos/wp-json/wp/v2/media";
 
 const ENTITIES: Record<string, string> = {
   "&hellip;": "…",
@@ -32,26 +47,69 @@ function decode(value: string): string {
     .trim();
 }
 
-// Превью API отдаёт размером 300px; рядом на том же CDN лежат большие
-// варианты (1024px), их и берём — карточке ленты нужно ~730px на retina.
-function sizedImage(thumb: string): { url: string; width: number; height: number } | null {
+// Размеры миниатюры из её URL: …-225x300.jpeg → 225×300.
+function thumbSize(thumb: string): { url: string; width: number; height: number } | null {
   const m = thumb.match(/^(https:\/\/pd\.w\.org\/.+-)(\d+)x(\d+)(\.\w+)$/);
   if (!m) return null;
-  const tw = Number(m[2]);
-  const th = Number(m[3]);
-  if (!tw || !th) return null;
-  const width = 1024;
-  return {
-    url: `${m[1]}${width}x${Math.round((width * th) / tw)}${m[4]}`,
-    width,
-    height: Math.max(200, Math.round((width * th) / tw)),
-  };
+  const width = Number(m[2]);
+  const height = Number(m[3]);
+  if (!width || !height) return null;
+  return { url: thumb, width, height };
 }
 
-function wpPinFrom(p: WpPhoto, category: string): Pin | null {
+// Целевая ширина превью карточки ленты на retina (5 колонок ~ 330 px).
+// Реальные размеры WP Photo Directory у каждого фото свои: у части нет
+// варианта -1024x… (404), а URL, собранный из пропорций миниатюры, расходится
+// с фактическим именем файла на пару пикселей по высоте и тоже даёт 404.
+// Поэтому берём точные размеры из wp/v2/media, а не угадываем URL.
+const TARGET_WIDTH = 1024;
+
+function pickSize(media: WpMedia): { url: string; width: number; height: number } | null {
+  const sizes = media.media_details?.sizes ?? {};
+  const candidates: Array<{ url: string; width: number; height: number }> = [];
+  for (const s of Object.values(sizes)) {
+    if (s?.source_url && s.width && s.height) {
+      candidates.push({ url: s.source_url, width: s.width, height: s.height });
+    }
+  }
+  if (media.source_url && media.width && media.height) {
+    candidates.push({ url: media.source_url, width: media.width, height: media.height });
+  }
+  if (candidates.length === 0) return null;
+
+  // Берём самый широкий из вариантов до TARGET_WIDTH; если таких нет —
+  // ближайший крупный вариант, но не квадратную «thumbnail» 150×150.
+  const wide = candidates.filter((c) => c.width >= 640);
+  if (wide.length > 0) {
+    const within = wide.filter((c) => c.width <= TARGET_WIDTH);
+    if (within.length > 0) return within.reduce((a, b) => (b.width > a.width ? b : a));
+    return wide.reduce((a, b) => (b.width < a.width ? b : a));
+  }
+  return candidates.reduce((a, b) => (b.width > a.width ? b : a));
+}
+
+async function resolveImage(p: WpPhoto): Promise<{ url: string; width: number; height: number } | null> {
   const thumb = p["photo-thumbnail-url"];
-  if (!thumb) return null;
-  const img = sizedImage(thumb);
+  // Запасной вариант — сама миниатюра из списка: маленькая картинка лучше,
+  // чем битая ячейка и дыра в masonry-сетке.
+  const fallback = thumb ? thumbSize(thumb) : null;
+  if (!p.featured_media) return fallback;
+  try {
+    const media = await cached<WpMedia>(`wpp-media:${p.featured_media}`, async () => {
+      const res = await fetch(`${WP_MEDIA_API}/${p.featured_media}`, {
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) throw new Error(`wordpress media ${res.status}`);
+      return (await res.json()) as WpMedia;
+    });
+    return pickSize(media) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+async function wpPinFrom(p: WpPhoto, category: string): Promise<Pin | null> {
+  const img = await resolveImage(p);
   if (!img) return null;
   return {
     id: `wpp-${p.id}`,
@@ -80,7 +138,7 @@ export async function getWordpressPhotoPin(id: string): Promise<Pin | undefined>
       if (!res.ok) throw new Error(`wordpress photos ${res.status}`);
       return (await res.json()) as WpPhoto;
     });
-    return wpPinFrom(photo, "идеи") ?? undefined;
+    return (await wpPinFrom(photo, "идеи")) ?? undefined;
   } catch {
     return undefined;
   }
@@ -105,9 +163,10 @@ export async function wordpressPhotoPins(
       if (!res.ok) throw new Error(`wordpress photos ${res.status}`);
       return (await res.json()) as WpPhoto[];
     });
-    return (Array.isArray(list) ? list : [])
-      .map((p) => wpPinFrom(p, category))
-      .filter((p): p is Pin => p !== null);
+    const pins = await Promise.all(
+      (Array.isArray(list) ? list : []).map((p) => wpPinFrom(p, category)),
+    );
+    return pins.filter((p): p is Pin => p !== null);
   } catch {
     return [];
   }

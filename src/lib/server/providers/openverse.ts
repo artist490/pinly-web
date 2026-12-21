@@ -13,7 +13,15 @@ const API = "https://api.openverse.org/v1/images/";
 // следующие запросы сразу получают fallback на моки.
 const TIMEOUT_MS = 3000;
 
+// Когда Openverse ответил 429, он присылает Retry-After (у анонимного лимита
+// это может быть почти сутки). Пока пауза не вышла, не шлём новые запросы:
+// иначе каждый курсор ленты ждёт таймаут и тратит лимит впустую.
+let blockedUntil = 0;
+
 async function fetchJson(url: string): Promise<unknown> {
+  if (blockedUntil > Date.now()) {
+    throw new Error("Openverse: лимит исчерпан, ждём Retry-After");
+  }
   // Одна попытка без повтора: на горячем пути (SSR ленты) повтор при сетевой
   // ошибке удваивал бы ожидание именно тогда, когда источник и так недоступен.
   // OPENVERSE_API_KEY поднимает лимиты с 200/день до 10000/день
@@ -25,6 +33,13 @@ async function fetchJson(url: string): Promise<unknown> {
     signal: AbortSignal.timeout(TIMEOUT_MS),
     headers,
   });
+  if (res.status === 429) {
+    const retryAfter = Number(res.headers.get("retry-after"));
+    const waitMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 60_000;
+    const maxMs = 24 * 60 * 60 * 1000;
+    blockedUntil = Date.now() + Math.min(Math.max(waitMs, 30_000), maxMs);
+    throw new Error(`Openverse 429 (retry after ${retryAfter}s)`);
+  }
   if (!res.ok) throw new Error(`Openverse ${res.status} @ ${url}`);
   return res.json();
 }

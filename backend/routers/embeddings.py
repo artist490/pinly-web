@@ -70,6 +70,29 @@ async def embeddings_text(payload: TextRequest, request: Request) -> dict:
     return {**_info(), "vectors": vectors}
 
 
+class IndexPinsRequest(BaseModel):
+    pins: list[dict] = Field(default_factory=list)
+
+
+@router.post("/api/embeddings/index-pins")
+async def embeddings_index_pins(payload: IndexPinsRequest, request: Request) -> dict:
+    """Доиндексация карточек из ленты (внешние пины: ov-…, wh-…, wpp-…).
+
+    Внутренний маршрут: только с этой машины, как и остальные /api/embeddings/*.
+    Вызывается Node-стороной в фоне после сборки страницы ленты; повторный
+    вызов для уже проиндексированного пина ничего не делает.
+    """
+    _guard(request)
+    ratelimit.rate_limit(request, "embeddings-index", limit=120, window_s=60)
+    if not embeddings.embeddings_enabled():
+        raise HTTPException(503, "векторы недоступны: нет весов локальной модели")
+    pins = [p for p in (payload.pins or []) if isinstance(p, dict) and p.get("id")][:40]
+    if not pins:
+        return {**_info(), "text": 0, "image": 0}
+    result = await embeddings.index_pins(pins)
+    return {**_info(), **result}
+
+
 @router.post("/api/embeddings/image")
 async def embeddings_image(request: Request, file: UploadFile = File(...)) -> dict:
     _guard(request)

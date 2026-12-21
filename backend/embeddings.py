@@ -21,6 +21,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 
@@ -550,3 +551,90 @@ def pin_image_bytes(pin: dict) -> bytes | None:
         return path.read_bytes()
     except OSError:
         return None
+
+
+# --- доиндексация карточек из ленты (внешние пины) ---
+# Загруженные пины попадают в индекс из таблицы pins (index_vectors.py и
+# vectorize при публикации). Внешние (ov-…, wh-…, wpp-…, музеи…) в БД не живут
+# вовсе — их карточки знает только Node-лента, поэтому бэкенд доиндексирует их
+# по внутреннему запросу /api/embeddings/index-pins: текст одним батчем,
+# картинку — через прокси сайта /api/img. Тогда лайк/сохранение любого пина из
+# ленты даёт вектор вкуса, а «похожие» находят соседей и для внешних пинов.
+_INDEX_LOCK = asyncio.Lock()
+MAX_FETCH_IMAGE_BYTES = 8 * 1024 * 1024
+FETCH_IMAGE_TIMEOUT_S = 10.0
+
+
+async def fetch_pin_image(pin: dict) -> bytes | None:
+    """Байты картинки пина: свои — с диска, внешние — через прокси сайта."""
+    data = pin_image_bytes(pin)
+    if data:
+        return data
+    source = pin.get("sourceUrl") or ""
+    if not source.startswith(("http://", "https://")):
+        return None
+    site = os.environ.get("PINLY_SITE_URL", "http://127.0.0.1:3000").rstrip("/")
+    url = f"{site}/api/img?u={quote(source, safe='')}"
+    try:
+        async with httpx.AsyncClient(timeout=FETCH_IMAGE_TIMEOUT_S) as client:
+            res = await client.get(url)
+        if res.status_code != 200:
+            return None
+        body = res.content
+        if not body or len(body) > MAX_FETCH_IMAGE_BYTES:
+            return None
+        return body
+    except httpx.HTTPError:
+        return None
+
+
+async def index_pins(pins: list[dict]) -> dict:
+    """Доиндексировать карточки пинов в хранилище (идемпотентно).
+
+    Пин с уже готовым вектором вида пропускается. Перед записью хранилище
+    перечитывается с диска: CLI- или Node-индексатор могли обновить файл, пока
+    бэкенд держал в памяти старую копию, и save() затёр бы их работу.
+    """
+    dedup: dict[str, dict] = {}
+    for pin in pins:
+        if isinstance(pin, dict) and pin.get("id"):
+            dedup.setdefault(str(pin["id"]), pin)
+    todo = list(dedup.values())
+    if not todo or not embeddings_enabled():
+        return {"text": 0, "image": 0}
+
+    async with _INDEX_LOCK:
+        store.load()
+        kinds: dict[str, set[str]] = {}
+        for it in store.items:
+            pid = it["pin"].get("id")
+            if pid:
+                kinds.setdefault(pid, set()).add(it.get("kind", "text"))
+
+        text_todo = [p for p in todo if "text" not in kinds.get(p["id"], set())]
+        text_done = 0
+        if text_todo:
+            vectors = await embed_texts([pin_text(p) for p in text_todo])
+            for pin, vec in zip(text_todo, vectors or []):
+                if vec:
+                    store.upsert(pin, vec, "text")
+                    text_done += 1
+            if text_done:
+                store.save()  # текст сохраняем сразу: вкус уже работает
+
+        image_todo = [p for p in todo if "image" not in kinds.get(p["id"], set())]
+        image_done = 0
+        for pin in image_todo:
+            data = await fetch_pin_image(pin)
+            if not data:
+                continue
+            try:
+                vec = await embed_image(data)
+            except Exception:  # noqa: BLE001 — битый файл не должен рвать пачку
+                vec = None
+            if vec:
+                store.upsert(pin, vec, "image")
+                image_done += 1
+        if image_done:
+            store.save()
+        return {"text": text_done, "image": image_done}

@@ -126,6 +126,10 @@ def recommendations(me_id: str) -> dict:
             uid = row["id"]
             if uid in excluded_users:
                 continue
+            # Автор без опубликованных пинов не рекомендация: в фолбэке такие
+            # аккаунты (с подписчиками, но пустым профилем) занимали верх списка.
+            if row["pins_count"] <= 0:
+                continue
             authors_candidates.append(
                 {
                     "id": uid,

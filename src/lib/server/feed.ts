@@ -134,8 +134,42 @@ const WORDPRESS_TERMS: Record<string, string> = {
 // Таксоны iNaturalist для категории «Природа»: листаются по кругу курсором.
 const NATURE_TAXA = ["Aves", "Mammalia", "Insecta", "Plantae"];
 
-async function categoryExtras(category: string | undefined, cursor: number): Promise<Pin[]> {
-  const page = cursor + 1;
+// Категории с собственными живыми источниками — из них собирается подстраховка
+// общей ленты, когда Openverse не ответил. Порядок задаёт ротацию по курсорам.
+// «Природу» и «Космос» сюда не берём: iNaturalist и NASA на холодном кэше
+// отвечают дольше бюджета страницы (и часть фото iNaturalist не проходит
+// лицензионный фильтр), из-за чего страница выходила пустой; в своих
+// категориях эти источники остаются.
+const FALLBACK_CATEGORIES = [
+  "Обои",
+  "Мемы",
+  "Рецепты",
+  "Интерьер",
+  "Искусство",
+  "Архитектура",
+  "Мода",
+  "Путешествия",
+  "Рукоделие",
+  "Фитнес",
+  "Книги и рабочее место",
+];
+
+// Подстраховка общей ленты без Openverse: на каждом курсоре — следующая
+// категория из списка; внутри категории курсор перебирает её запросы, а
+// страница источника растёт только после полного круга запросов.
+async function fallbackCategoryExtras(cursor: number): Promise<Pin[]> {
+  const cat = FALLBACK_CATEGORIES[cursor % FALLBACK_CATEGORIES.length];
+  const round = Math.floor(cursor / FALLBACK_CATEGORIES.length);
+  const page = Math.floor(round / queriesFor(cat).length) + 1;
+  return categoryExtras(cat, round, page);
+}
+
+async function categoryExtras(category: string | undefined, cursor: number, page: number): Promise<Pin[]> {
+  // page — тот же номер страницы, что и у Openverse: курсор перебирает
+  // запросы ротации (queries[cursor % queries.length]), и только пройдя весь
+  // круг, переходит к следующей странице каждого запроса. Раньше здесь стояло
+  // cursor + 1, и резервные источники запрашивали 11-ю страницу уже на 10-м
+  // курсоре — почти всегда пустую, из-за чего лента обрывалась без Openverse.
   try {
     if (category === "Рецепты") return await mealdbPins(page, 8);
 
@@ -146,7 +180,7 @@ async function categoryExtras(category: string | undefined, cursor: number): Pro
       const query = MEME_QUERIES[cursor % MEME_QUERIES.length];
       const [meme, comics] = await Promise.all([
         commonsPins(query, "Мемы", page, 5),
-        xkcdPins(page, 3),
+        xkcdPins(cursor + 1, 3),
       ]);
       return [...meme, ...comics];
     }
@@ -206,8 +240,8 @@ async function categoryExtras(category: string | undefined, cursor: number): Pro
     // страницы не совпадали и лента не выглядела однообразной.
     if (!category) {
       const groups: Array<Promise<Pin[]>> = [common];
-      if (cursor % 3 === 0) groups.push(xkcdPins(page, 3));
-      if (cursor % 4 === 0) groups.push(wallhavenPins("abstract", "Обои", page, 4));
+      if (cursor % 3 === 0) groups.push(xkcdPins(Math.floor(cursor / 3) + 1, 3));
+      if (cursor % 4 === 0) groups.push(wallhavenPins("abstract", "Обои", Math.floor(cursor / 4) + 1, 4));
       return (await Promise.all(groups)).flat();
     }
 
@@ -331,7 +365,15 @@ async function getTaste(session: string | null | undefined): Promise<Taste | nul
   );
   if (!ids) return null; // бэкенд недоступен — обычная лента
   const userId = ids.userId ?? "";
-  const fingerprint = createHash("sha1").update(JSON.stringify(ids)).digest("hex").slice(0, 16);
+  // Число векторов в хранилище входит в отпечаток: пока лайкнутый внешний пин
+  // доиндексируется в фоне, вкус по нему ещё пуст; как только вектор появился,
+  // ключ меняется и вкус пересчитывается сразу, не дожидаясь TTL кэша.
+  const store = await loadStore();
+  const fingerprint = createHash("sha1")
+    .update(JSON.stringify(ids))
+    .update(`:${store.items.length}`)
+    .digest("hex")
+    .slice(0, 16);
   const key = `${userId}:${fingerprint}`;
   const hit = tasteCache.get(key);
   if (hit && hit.at + TASTE_TTL_MS > Date.now()) return hit.taste;
@@ -342,6 +384,67 @@ async function getTaste(session: string | null | undefined): Promise<Taste | nul
   }
   tasteCache.set(key, { at: Date.now(), taste });
   return taste;
+}
+
+// ── Фоновая доиндексация пинов из ленты ──────────────────────────────────
+// Векторный индекс покрывает загруженные пины и то, что успел обойти
+// индексатор. Внешние пины (Openverse, Wallhaven, WP Photo Directory, музеи…)
+// приходят в ленту динамически, и без вектора лайк такого пина не даёт вкуса,
+// а «похожие» на него пусты. Поэтому при сборке страницы просим бэкенд в фоне
+// доиндексировать новые карточки (POST /api/embeddings/index-pins). Запрос не
+// задерживает ответ ленты; при сбое метка попытки снимается, и следующая
+// страница попробует снова.
+const WARM_TTL_MS = 30 * 60 * 1000;
+const WARM_MAX_IN_FLIGHT = 2;
+const WARM_BATCH = 20;
+const warmTried = new Map<string, number>();
+let warmInFlight = 0;
+
+async function warmVectorIndex(pins: Pin[]): Promise<void> {
+  try {
+    const candidates = pins.filter((pin) => pin.sourceUrl);
+    if (candidates.length === 0 || warmInFlight >= WARM_MAX_IN_FLIGHT) return;
+    const store = await loadStore();
+    const kinds = new Map<string, Set<string>>();
+    for (const item of store.items) {
+      let set = kinds.get(item.pin.id);
+      if (!set) kinds.set(item.pin.id, (set = new Set()));
+      set.add(item.kind);
+    }
+    const now = Date.now();
+    const todo = candidates.filter((pin) => {
+      const have = kinds.get(pin.id);
+      if (have?.has("text") && have?.has("image")) return false;
+      const tried = warmTried.get(pin.id);
+      return !tried || now - tried >= WARM_TTL_MS;
+    });
+    if (todo.length === 0) return;
+    const batch = todo.slice(0, WARM_BATCH);
+    for (const pin of batch) warmTried.set(pin.id, now);
+    if (warmTried.size > 4000) {
+      for (const [id, at] of warmTried) if (now - at >= WARM_TTL_MS) warmTried.delete(id);
+    }
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    const token = process.env.PINLY_EMBED_TOKEN;
+    if (token) headers["x-pinly-embed"] = token;
+    warmInFlight++;
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/embeddings/index-pins`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ pins: batch }),
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (!res.ok) throw new Error(`index-pins ${res.status}`);
+    } catch (err) {
+      for (const pin of batch) warmTried.delete(pin.id);
+      throw err;
+    } finally {
+      warmInFlight--;
+    }
+  } catch {
+    // Фон: недоступный бэкенд не должен ломать выдачу ленты
+  }
 }
 
 // Персональные кандидаты: близко к вкусу и/или истории поиска, без того,
@@ -641,6 +744,7 @@ export async function getFeedPage(opts: {
   const task = buildFeedPage({ ...opts, profile }).then((page) => {
     remember(key, page);
     if (!opts.session) void writeDiskPage(key, page);
+    void warmVectorIndex(page.pins);
     return page;
   });
   pending.set(key, task);
@@ -739,27 +843,44 @@ async function buildFeedPage(opts: {
   // время страницы = максимум веток, а не сумма. Каждая ветка ограничена общим
   // бюджетом и при опоздании отдаёт пустой результат (лента всё равно соберётся
   // из того, что успело прийти, — моки и дисковый кеш провайдеров уже есть).
-  const [uploads, extras, organic, personal] = await Promise.all([
+  const organicTask = withDeadline(
+    searchOpenverse(
+      queries[cursor % queries.length],
+      openversePage,
+      PAGE_SIZE,
+      category ?? "Открытый контент",
+    ).catch(() => null),
+    null,
+  );
+  const restTask = Promise.all([
     cursor === 0
       ? withDeadline(fetchUserPins({ category, limit: 6 }), [] as Pin[])
       : Promise.resolve([] as Pin[]),
-    withDeadline(categoryExtras(category, cursor), [] as Pin[]),
-    withDeadline(
-      searchOpenverse(
-        queries[cursor % queries.length],
-        openversePage,
-        PAGE_SIZE,
-        category ?? "Открытый контент",
-      ).catch(() => null),
-      null,
-    ),
+    withDeadline(categoryExtras(category, cursor, openversePage), [] as Pin[]),
     profile
       ? withDeadline(personalizedPins(profile, category, cursor), [] as Pin[])
       : Promise.resolve([] as Pin[]),
   ]);
+
+  const organic = await organicTask;
+  // Openverse не ответил (429/таймаут) или его выдача пуста, а категория не
+  // задана: общие английские фразы в Commons и WP Photo Directory дают 0–2
+  // карточки на страницу. Подстраховываемся подборкой из категорий — у каждой
+  // свои живые источники (Wallhaven, iNaturalist, NASA, MealDB, музеи).
+  const fallbackTask =
+    (!organic || organic.pins.length === 0) && !category
+      ? withDeadline(fallbackCategoryExtras(cursor), [] as Pin[])
+      : Promise.resolve([] as Pin[]);
+
+  const [uploads, extras, personal] = await restTask;
+  const fallback = await fallbackTask;
   const personalReason = profile?.reason ?? "похоже на ваши сохранения";
+  // Лайкнутые, сохранённые и скрытые («меньше такого») пины в ленту не
+  // возвращаем ни в одной группе: taste.exclude — их объединение. Раньше здесь
+  // фильтровались только скрытые, и лайкнутый пин снова попадался в выдаче.
+  const excluded = profile?.exclude;
   const withoutHidden = (pins: Pin[]) =>
-    profile?.hidden?.size ? pins.filter((p) => !profile.hidden.has(p.id)) : pins;
+    excluded?.size ? pins.filter((pin) => !excluded.has(pin.id)) : pins;
 
   if (organic && organic.pins.length > 0) {
     const last = openversePage >= organic.pageCount && personal.length === 0;
@@ -776,16 +897,28 @@ async function buildFeedPage(opts: {
     };
   }
   const mock = mockPage(category, cursor);
+  const pins = withoutHidden(
+    mergeGroups([
+      { pins: uploads, reason: "новое на Pinly" },
+      { pins: personal, reason: personalReason },
+      { pins: extras, reason: category ? `к категории «${category}»` : "подборка музеев" },
+      { pins: fallback, reason: "из разных разделов" },
+      { pins: mock.pins, reason: "подборка Pinly" },
+    ]),
+  );
+  // Сбой Openverse (429/таймаут/обрыв) — не конец ленты: моки кончаются на
+  // 10-й странице, и раньше вместе с ними обрывалось листание. Следующий
+  // курсор уводит на другой запрос ротации и даёт источнику шанс ответить
+  // из кэша или после паузы. Пустую страницу клиент обрабатывает сам.
+  if (!organic) {
+    return { pins, nextCursor: cursor + 1 };
+  }
+  // Openverse ответил, но пусто: продолжаем, пока живы моки или есть
+  // персональные пины; дальше — честный конец выдачи.
+  const exhausted = openversePage >= organic.pageCount && personal.length === 0 && mock.nextCursor === null;
   return {
-    pins: withoutHidden(
-      mergeGroups([
-        { pins: uploads, reason: "новое на Pinly" },
-        { pins: personal, reason: personalReason },
-        { pins: extras, reason: category ? `к категории «${category}»` : "подборка музеев" },
-        { pins: mock.pins, reason: "подборка Pinly" },
-      ]),
-    ),
-    nextCursor: mock.nextCursor,
+    pins,
+    nextCursor: exhausted ? null : cursor + 1,
   };
 }
 

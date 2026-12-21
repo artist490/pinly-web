@@ -47,6 +47,12 @@ os.environ["PINLY_JOBS_INLINE"] = "1"
 # с 8-поточным инференсом каждый садят CPU в 100% и душат друг друга.
 # Качество в тестах не страдает: потоки влияют только на скорость.
 os.environ["RUCLIP_THREADS"] = "1"
+os.environ["RAM_TAGGER_THREADS"] = "1"
+# RAM++-теггер в тестах выключен: веса лежат в backend/models/ram-plus, и
+# иначе каждый тестовый upload получал бы английские авто-теги (и считал бы
+# 873-МБ модель), ломая проверки тегов. Тесты шага включают его точечно
+# через monkeypatch (test_processing.test_autotags_step_appends_ram_tags).
+os.environ["RAM_TAGGER_DIR"] = tempfile.mkdtemp(prefix="pinly-ram-")
 os.environ["MODERATION_THREADS"] = "1"
 os.environ["TRANSLATE_THREADS"] = "1"
 # WB Chat-бот в тестах выключен: .env.local может содержать боевой токен, и

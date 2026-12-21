@@ -20,6 +20,7 @@ const STEP_LABELS: Record<string, string> = {
   prepare: "Подготовка изображения",
   moderation_local: "Цензура · локальная NSFW-модель",
   moderation_text: "Текст · мат, спам и фишинг",
+  tags: "Теги · распознавание объектов (RAM++)",
   embeddings: "Векторы для поиска и похожих пинов",
 };
 
@@ -61,6 +62,15 @@ function StepMark({ status }: { status: string }) {
 function stepHint(step: string, status: string, detail: PinProcessingPayload["steps"][number]["detail"]): string | null {
   if (!detail) return null;
   if (typeof detail.error === "string" && detail.error) return detail.error;
+  if (step === "tags") {
+    if (detail.reason === "disabled") return "Модель выключена — шаг пропущен";
+    if (detail.reason === "tags_full") return "Теги уже заполнены — авто-теги не добавлены";
+    const added = Array.isArray(detail.added)
+      ? detail.added.filter((tag): tag is string => typeof tag === "string")
+      : [];
+    if (added.length > 0) return `Добавлены теги: ${added.join(", ")}`;
+    return status === "done" ? "Подходящих тегов не найдено" : null;
+  }
   if (step === "moderation_local" && typeof detail.maxNsfw === "number") {
     const pct = Math.round(detail.maxNsfw * 100);
     if (detail.verdict === "rejected") return `Вероятность NSFW — ${pct}%`;

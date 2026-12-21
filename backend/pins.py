@@ -67,6 +67,7 @@ def init_processing_steps(conn: sqlite3.Connection, pin_id: str) -> None:
             (pin_id, "prepare", "done", now, now),
             (pin_id, "moderation_local", "queued", None, None),
             (pin_id, "moderation_text", "queued", None, None),
+            (pin_id, "tags", "queued", None, None),
             (pin_id, "embeddings", "queued", None, None),
         ],
     )
@@ -905,20 +906,12 @@ def similar_pins(pin_id: str, limit: int = 12) -> list[dict]:
         candidates = [pid for pid, _ in ordered[: max(limit * 4, 40)]]
     if candidates:
         with connection() as conn:
-            marks = ",".join("?" for _ in candidates)
-            rows = conn.execute(
-                f"select * from pins where id in ({marks}) and {visible_clause()}",
-                candidates,
-            ).fetchall()
-            # порядок — по убыванию похожести из индекса
-            order = {pid: i for i, pid in enumerate(candidates)}
-            rows = sorted(rows, key=lambda r: order.get(r["id"], len(order)))
-            result = cards(conn, rows[:limit])
+            result = _cards_with_snapshots(conn, candidates, limit)
             if result:
                 return result
-    # фолбэк: внешние пины (ov-…, wc-…) вектора не имеют, у свежих
-    # пользовательских вектор появляется после фоновой задачи vectorize,
-    # а после порога кандидатов в БД может не остаться вовсе
+    # фолбэк: у пина нет вектора (внешний ещё не проиндексирован, у свежего
+    # пользовательского вектор появляется после фоновой задачи vectorize, а
+    # после порога кандидатов в БД может не остаться вовсе)
     fallback = _similar_by_meta(pin_id, limit)
     if not fallback:
         return []
@@ -1010,14 +1003,41 @@ def similar_to_board(
     if not candidates:
         return []
     with connection() as conn:
-        marks = ",".join("?" for _ in candidates)
-        rows = conn.execute(
-            f"select * from pins where id in ({marks}) and {visible_clause()}",
-            candidates,
-        ).fetchall()
-        order = {pid: i for i, pid in enumerate(candidates)}
-        rows = sorted(rows, key=lambda r: order.get(r["id"], len(order)))
-        return cards(conn, rows[:limit])
+        return _cards_with_snapshots(conn, candidates, limit)
+
+
+def _cards_with_snapshots(conn, candidates: list[str], limit: int) -> list[dict]:
+    """Карточки кандидатов в порядке убывания похожести.
+
+    Свои пины (up-…) берём свежими из БД — с актуальными счётчиками и
+    фильтром видимости. Внешние (ov-…, wh-…, wpp-…, музеи…) в таблице pins не
+    хранятся вовсе: их снимок лежит в векторном индексе, его и отдаём. Для
+    своих снимок из индекса не используем — иначе скрытый или удалённый пин
+    всплыл бы в «похожих».
+    """
+    if not candidates:
+        return []
+    marks = ",".join("?" for _ in candidates)
+    rows = conn.execute(
+        f"select * from pins where id in ({marks}) and {visible_clause()}",
+        candidates,
+    ).fetchall()
+    by_id = {r["id"]: r for r in rows}
+    cand_set = set(candidates)
+    snapshot: dict[str, dict] = {}
+    for it in vector_store.items:
+        pid = it["pin"].get("id")
+        if pid in cand_set and pid not in by_id and pid not in snapshot:
+            snapshot[pid] = it["pin"]
+    result: list[dict] = []
+    for pid in candidates:
+        if pid in by_id:
+            result.extend(cards(conn, [by_id[pid]]))
+        elif not pid.startswith("up-") and pid in snapshot:
+            result.append(snapshot[pid])
+        if len(result) >= limit:
+            break
+    return result[:limit]
 
 
 def _tags_of(raw) -> set[str]:

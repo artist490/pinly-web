@@ -64,9 +64,10 @@ export async function cached<T>(key: string, fetcher: () => Promise<T>): Promise
     return hitMem.data;
   }
 
-  const retryAfter = failedUntil.get(key) ?? 0;
-  if (retryAfter > Date.now()) throw new Error(`cached: backoff for ${key}`);
-
+  // Устаревшая запись (из памяти или с диска) — запасной ответ, если внешний
+  // API временно недоступен (429, таймаут, обрыв). Без него истёкший кэш
+  // Openverse превращался в ошибку провайдера и обрывал ленту посреди листания.
+  let stale: Entry<T> | null = hitMem ?? null;
   try {
     const raw = await readFile(diskPath(key), "utf8");
     const hit = JSON.parse(raw) as Entry<T>;
@@ -74,8 +75,15 @@ export async function cached<T>(key: string, fetcher: () => Promise<T>): Promise
       memory.set(key, hit);
       return hit.data;
     }
+    stale = hit;
   } catch {
     // нет файла на диске — норма для первого запроса
+  }
+
+  const retryAfter = failedUntil.get(key) ?? 0;
+  if (retryAfter > Date.now()) {
+    if (stale) return stale.data;
+    throw new Error(`cached: backoff for ${key}`);
   }
 
   let data: T;
@@ -89,6 +97,7 @@ export async function cached<T>(key: string, fetcher: () => Promise<T>): Promise
     const attempts = (failedTimes.get(key) ?? 0) + 1;
     failedTimes.set(key, attempts);
     failedUntil.set(key, Date.now() + Math.min(FAIL_TTL_BASE_MS * 2 ** attempts, FAIL_TTL_MAX_MS));
+    if (stale) return stale.data;
     throw err;
   }
   failedUntil.delete(key);

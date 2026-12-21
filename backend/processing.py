@@ -30,7 +30,7 @@ import os
 import time
 import uuid
 
-from . import autoreview, live, local_moderation, local_text_moderation, notifications, pins, wbchat
+from . import autoreview, live, local_moderation, local_text_moderation, notifications, pins, ram_tagger, wbchat
 from .db import connection
 
 log = logging.getLogger("pinly.processing")
@@ -38,7 +38,7 @@ log = logging.getLogger("pinly.processing")
 THRESHOLD = float(os.environ.get("LOCAL_MODERATION_THRESHOLD", "0.5"))
 REVIEW_THRESHOLD = float(os.environ.get("LOCAL_MODERATION_REVIEW_THRESHOLD", "0.35"))
 
-STEPS = ("prepare", "moderation_local", "moderation_text", "embeddings")
+STEPS = ("prepare", "moderation_local", "moderation_text", "tags", "embeddings")
 
 
 def _ms(value: float | None) -> int | None:
@@ -54,7 +54,7 @@ def status_payload(conn, pin_id: str) -> dict | None:
     for step_row in conn.execute(
         "select * from pin_processing_steps where pin_id = ? "
         "order by case step when 'prepare' then 1 when 'moderation_local' then 2 "
-        "when 'moderation_text' then 3 else 4 end",
+        "when 'moderation_text' then 3 when 'tags' then 4 when 'embeddings' then 5 else 6 end",
         (pin_id,),
     ).fetchall():
         detail = None
@@ -205,6 +205,58 @@ async def _embed(conn, pin_id: str) -> tuple[str, dict]:
         return "failed", {"error": str(exc)[:500]}
 
 
+async def _autotags(conn, pin_id: str) -> tuple[str, dict]:
+    """Шаг авто-тегирования (RAM++ int8, ONNX): не гейтит публикацию.
+
+    Теги модели английские (словарь RAM++ — объекты/сцены/атрибуты). Локальный
+    OPUS-MT-tiny на одиночных словах переводит ненадёжно («table» → «Таблица»,
+    «bookshelf» → «книжный полeh»), поэтому канонические английские теги
+    сохраняем как есть: поиск ищет по подстроке и их тоже находит.
+    """
+    if not ram_tagger.enabled():
+        return "skipped", {"reason": "disabled"}
+    try:
+        row = pins.row_by_id(conn, pin_id)
+        if row is None:
+            return "skipped", {"reason": "pin gone"}
+        images = await autoreview.slide_images(conn, pin_id)
+        if not images:
+            return "skipped", {"reason": "no_classifiable_image"}
+        _name, _mime, data = images[0]
+        try:
+            existing = [str(t) for t in json.loads(row["tags"] or "[]")]
+        except (TypeError, ValueError):
+            existing = []
+        free = max(0, pins.MAX_TAGS - len(existing))
+        if free == 0:
+            return "skipped", {"reason": "tags_full", "added": []}
+        found = await asyncio.to_thread(ram_tagger.tag_image, data, min(free + 4, 12))
+        seen = {t.strip().lower() for t in existing}
+        added: list[str] = []
+        for raw_tag, _prob in found:
+            tag = raw_tag.strip()[: pins.MAX_TAG_LEN]
+            if not tag or tag.lower() in seen:
+                continue
+            seen.add(tag.lower())
+            added.append(tag)
+            if len(existing) + len(added) >= pins.MAX_TAGS:
+                break
+        if added:
+            merged = pins.clean_tags([*existing, *added])
+            conn.execute(
+                "update pins set tags = ? where id = ?",
+                (json.dumps(merged, ensure_ascii=False), pin_id),
+            )
+        return "done", {
+            "added": added,
+            "candidates": [{"tag": tag, "score": round(prob, 4)} for tag, prob in found],
+            "model": "ram-plus-int8",
+        }
+    except Exception as exc:
+        log.exception("autotags step failed for pin %s", pin_id)
+        return "failed", {"error": str(exc)[:500]}
+
+
 def _report(conn, pin_id: str, detail_text: str, reason: str = "offensive") -> None:
     """Жалоба системы в существующую очередь админа (auto_review=1):
     админ решает, как раньше при авто-скрытии."""
@@ -323,6 +375,20 @@ async def run_pin_processing(pin_id: str) -> None:
                     "skipped",
                     {"reason": "moderation verdict"},
                     finish=True,
+                )
+
+        if final_verdict == "pass":
+            with connection() as conn:
+                _set_step(conn, pin_id, "tags", "running", start=True)
+            with connection() as conn:
+                tags_status, tags_detail = await _autotags(conn, pin_id)
+            with connection() as conn:
+                _set_step(conn, pin_id, "tags", tags_status, tags_detail, finish=True)
+        else:
+            with connection() as conn:
+                _set_step(
+                    conn, pin_id, "tags", "skipped",
+                    {"reason": "moderation verdict"}, finish=True,
                 )
 
         if final_verdict == "pass":

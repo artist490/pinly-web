@@ -45,9 +45,16 @@ export function InfiniteFeed({
   const [loading, setLoading] = useState(!hasInitial);
   const [error, setError] = useState<string | null>(null);
   const [cap, setCap] = useState(MAX_VISIBLE);
+  // Страница не дала новых карточек, но сервер обещает продолжение (внешний
+  // источник временно недоступен) — не крутим запросы по кругу, ждём клик.
+  const [stalled, setStalled] = useState(false);
   const sentinel = useRef<HTMLDivElement>(null);
   const busy = useRef(false);
   const controller = useRef<AbortController | null>(null);
+  const pinsRef = useRef<Pin[]>(pins);
+  useEffect(() => {
+    pinsRef.current = pins;
+  }, [pins]);
 
   // История поиска: фиксируем факт запроса для авторизованного пользователя
   // (анонимам сервер отвечает 204 без записи). Один раз на запрос.
@@ -72,14 +79,18 @@ export function InfiniteFeed({
       const signal = (controller.current = new AbortController()).signal;
       try {
         const page = await fetchFeedPage({ category, q, cursor: cur, signal });
-        setPins((prev) => {
-          // Разные запросы Openverse могут вернуть одну картинку —
-          // дубли на стыке страниц убираем.
-          const seen = new Set(cur === 0 ? [] : prev.map((p) => p.id));
-          const fresh = page.pins.filter((p) => !seen.has(p.id));
-          return cur === 0 ? page.pins : [...prev, ...fresh];
-        });
+        // Разные запросы Openverse могут вернуть одну картинку — дубли на
+        // стыке страниц убираем. Пустая порция при живом курсоре — это
+        // «источник не ответил», а не «лента кончилась»: помечаем остановку,
+        // чтобы наблюдатель не слал запросы без остановки.
+        const prev = pinsRef.current;
+        const seen = new Set(cur === 0 ? [] : prev.map((p) => p.id));
+        const fresh = cur === 0 ? page.pins : page.pins.filter((p) => !seen.has(p.id));
+        const nextPins = cur === 0 ? page.pins : fresh.length > 0 ? [...prev, ...fresh] : prev;
+        pinsRef.current = nextPins;
+        setPins(nextPins);
         setCursor(page.nextCursor);
+        setStalled(fresh.length === 0 && page.nextCursor !== null);
         setError(null);
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
@@ -110,7 +121,7 @@ export function InfiniteFeed({
   // виден сразу, поэтому первая страница приходит в первом же проходе.
   useEffect(() => {
     const el = sentinel.current;
-    if (!el || cursor === null || pins.length >= cap) return;
+    if (!el || cursor === null || pins.length >= cap || stalled) return;
     const io = new IntersectionObserver(
       (entries) => {
         if (!entries[0].isIntersecting) return;
@@ -121,7 +132,7 @@ export function InfiniteFeed({
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [cursor, loadMore, pins.length, cap]);
+  }, [cursor, loadMore, pins.length, cap, stalled]);
 
   const retry = () => {
     // При пустой первой порции курсор null («страниц больше нет»), но начинать
@@ -186,6 +197,15 @@ export function InfiniteFeed({
         <button
           type="button"
           onClick={() => setCap((c) => c + MAX_VISIBLE)}
+          className="mx-auto mt-4 block rounded-full bg-surface px-6 py-3 text-sm font-semibold hover:bg-surface-card"
+        >
+          Показать ещё
+        </button>
+      )}
+      {stalled && !reachedCap && !loading && !error && cursor !== null && (
+        <button
+          type="button"
+          onClick={() => setStalled(false)}
           className="mx-auto mt-4 block rounded-full bg-surface px-6 py-3 text-sm font-semibold hover:bg-surface-card"
         >
           Показать ещё
