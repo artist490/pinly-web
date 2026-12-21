@@ -24,6 +24,7 @@ import { Section } from "@/components/settings/Section";
 import { SnowSettings } from "@/components/settings/SnowSettings";
 import { WbChatSettings } from "@/components/settings/WbChatSettings";
 import { SearchHistorySettings } from "@/components/settings/SearchHistorySettings";
+import { WbChatLogo } from "@/components/ui/WbChatLogo";
 import { SignInGate } from "@/components/ui/SignInGate";
 
 // Подписи для типов уведомлений. Порядок — от частых к редким; сервер
@@ -231,6 +232,7 @@ export default function SettingsPage() {
         <Section
           title="WB Chat"
           description="Уведомления в мессенджере WB Chat: привязка по одноразовому коду."
+          icon={<WbChatLogo size={24} className="h-6 w-6 shrink-0" />}
         >
           <WbChatSettings />
         </Section>

@@ -12,6 +12,7 @@ import {
 } from "@/lib/api/auth";
 import { ApiError, isStatus } from "@/lib/api/http";
 import { AuthError } from "@/components/auth/AuthShell";
+import { WbChatLogo } from "@/components/ui/WbChatLogo";
 
 function formatBot(name: string | undefined, url: string | undefined): string {
   return name || url ? name || "Pinly" : "Pinly";
@@ -99,6 +100,10 @@ export function WbChatVerifyStep({
   if (!start) {
     return (
       <div className="mt-8 space-y-4">
+        <div className="flex items-center gap-2.5">
+          <WbChatLogo size={32} className="h-8 w-8 shrink-0" />
+          <span className="text-base font-semibold">WB Chat</span>
+        </div>
         <p className="text-sm leading-relaxed text-muted">
           Активируйте аккаунт через{" "}
           <span className="font-semibold text-foreground">WB Chat</span>: получите
@@ -116,8 +121,9 @@ export function WbChatVerifyStep({
           type="button"
           onClick={() => void begin()}
           disabled={busy}
-          className="w-full rounded-full bg-foreground py-3 text-sm font-semibold text-background transition-transform duration-150 ease-pop hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
+          className="flex w-full items-center justify-center gap-2 rounded-full bg-foreground py-3 text-sm font-semibold text-background transition-transform duration-150 ease-pop hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
         >
+          <WbChatLogo size={24} className="h-6 w-6 shrink-0" />
           {busy ? "Получаем код…" : "Получить код в WB Chat"}
         </button>
         <button
@@ -135,6 +141,10 @@ export function WbChatVerifyStep({
 
   return (
     <div className="mt-8 space-y-4">
+      <div className="flex items-center gap-2.5">
+        <WbChatLogo size={32} className="h-8 w-8 shrink-0" />
+        <span className="text-base font-semibold">WB Chat</span>
+      </div>
       <p className="text-sm leading-relaxed text-muted">
         Отправьте боту{" "}
         <span className="font-semibold text-foreground">{botName}</span> в WB Chat

@@ -14,6 +14,7 @@ import {
   type WbChatStatus,
 } from "@/lib/api/wbchat";
 import { useToast } from "@/components/ui/Toast";
+import { WbChatLogo } from "@/components/ui/WbChatLogo";
 
 const POLL_MS = 4000;
 
@@ -266,8 +267,9 @@ export function WbChatSettings() {
           type="button"
           onClick={() => void getCode()}
           disabled={busy}
-          className="mt-3 min-h-11 rounded-full bg-foreground px-5 text-sm font-semibold text-background hover:opacity-90 disabled:opacity-50"
+          className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-full bg-foreground px-5 text-sm font-semibold text-background hover:opacity-90 disabled:opacity-50"
         >
+          <WbChatLogo size={24} className="h-6 w-6 shrink-0" />
           {busy ? "Получаем код…" : "Получить код"}
         </button>
       )}

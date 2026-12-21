@@ -10,6 +10,7 @@ import { ApiError, isStatus } from "@/lib/api/http";
 import { AuthError, AuthShell, AuthSubmit } from "@/components/auth/AuthShell";
 import { EmailCodeStep } from "@/components/auth/EmailCodeStep";
 import { WbChatVerifyStep } from "@/components/auth/WbChatVerifyStep";
+import { WbChatLogo } from "@/components/ui/WbChatLogo";
 import { QrLogin } from "@/components/auth/QrLogin";
 import { useAuthFlow } from "@/components/auth/useAuthFlow";
 import { Field } from "@/components/ui/Field";
@@ -92,8 +93,9 @@ export default function LoginPage() {
             <button
               type="button"
               onClick={() => setWbChatMode(true)}
-              className="mt-2 w-full min-h-11 rounded-full border border-border-soft px-5 text-sm font-semibold hover:bg-surface-hover"
+              className="mt-2 inline-flex w-full min-h-11 items-center justify-center gap-2 rounded-full border border-border-soft px-5 text-sm font-semibold hover:bg-surface-hover"
             >
+              <WbChatLogo size={24} className="h-6 w-6 shrink-0" />
               Активировать аккаунт через WB Chat
             </button>
           </>
