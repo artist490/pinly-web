@@ -16,7 +16,9 @@ import { MAX_IMG_BYTES, imageHash, isAllowedImgHost, sniffImageType } from "@/li
 import { corsHeaders } from "@/lib/server/cors";
 
 const CACHE_DIR = join(process.cwd(), ".cache", "img");
-const TIMEOUT_MS = 20000;
+// 5 с на скачивание оригинала: медленный источник не должен держать карточку
+// ленты двадцать секунд — при таймауте картинка просто не покажется.
+const TIMEOUT_MS = 5000;
 const SWEEP_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 // Квота кэша: при переполнении sweep удаляет самые старые файлы (по mtime).
 const MAX_CACHE_BYTES = 256 * 1024 * 1024;
@@ -63,7 +65,12 @@ function takeDownloadBudget(): boolean {
 
 async function download(url: string): Promise<Buffer> {
   // redirect: "manual" — редирект мог бы увести на неразрешённый хост.
-  const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: "manual" });
+  // User-Agent: Wikimedia и часть CDN отдают 403 анонимному Node-запросу.
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+    redirect: "manual",
+    headers: { "User-Agent": "Pinly/1.0 (local demo)" },
+  });
   if (res.status >= 300 && res.status < 400) throw new UpstreamError(502, "upstream redirect");
   if (!res.ok) throw new UpstreamError(502, `upstream ${res.status}`);
   const type = (res.headers.get("content-type") ?? "").split(";")[0].trim();

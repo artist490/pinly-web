@@ -1,5 +1,20 @@
 # Источники картинок, доступные с российского IP
 
+## Добавлено 20.12.2026 (все без ключа, проверены с этой машины)
+
+| Источник | API | Картинки | Лицензия | Где в коде |
+|---|---|---|---|---|
+| **Wellcome Collection** | `api.wellcomecollection.org/catalogue/v2/images` | IIIF `iiif.wellcomecollection.org/image/<id>/full/800,/0/default.jpg` (102 КБ JPEG) | у каждого изображения своя: берём только `pdm`, `cc0`, `cc-by`, `cc-by-sa` | `providers/wellcome.ts`, категории «Искусство», «Архитектура», «Мода» |
+| **WordPress Photo Directory** | `wordpress.org/photos/wp-json/wp/v2/photos` | `pd.w.org/...` (вариант `-1024x…`, 44 КБ JPEG) | CC0 | `providers/wordpress-photos.ts`, остальные категории и общая лента |
+| **NASA images** | `images-api.nasa.gov/search` | `images-assets.nasa.gov/...~medium.jpg` (161 КБ JPEG) | public domain (NASA) | `providers/nasa.ts`, новая категория «Космос» |
+| **iNaturalist** | `api.inaturalist.org/v1/observations` | `inaturalist-open-data.s3.amazonaws.com/.../large.jpg` (226 КБ JPEG) | у каждого фото своя (`license_code`), берём только `cc0`, `cc-by`, `cc-by-sa` | `providers/inaturalist.ts`, категория «Природа» |
+
+Исправлено: Met переведён на `/public/collection/v1.1/search` (v1 отключён
+01.10.2026); Openverse получил фильтр лицензий `license=by,by-sa,cc0,pdm`
+(старые NC/ND ответы из кеша больше не используются — ключ кеша сменён);
+`/api/img` представляется User-Agent’ом; подпись лицензии не дублирует «CC»
+для «CC0» и «Public domain».
+
 Проверено запросами с этой машины (декабрь 2026): у API проверялся ответ,
 у CDN — реальная загрузка файла и сигнатура JPEG (`ffd8ff`), а не только код ответа.
 

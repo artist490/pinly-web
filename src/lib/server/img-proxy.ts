@@ -26,6 +26,11 @@ const ALLOWED_IMG_HOSTS = [
   "wallhaven.cc", // обои: превью и оригиналы Wallhaven
   "th.wallhaven.cc",
   "imgs.xkcd.com", // комиксы xkcd
+  "iiif.wellcomecollection.org", // Wellcome Collection (IIIF)
+  "pd.w.org", // WordPress Photo Directory (CC0)
+  "images-assets.nasa.gov", // NASA images (public domain)
+  "inaturalist-open-data.s3.amazonaws.com", // iNaturalist (открытый бакет фото)
+  "static.inaturalist.org", // iNaturalist: старые фото и аватары
 ];
 
 export function isAllowedImgHost(host: string): boolean {

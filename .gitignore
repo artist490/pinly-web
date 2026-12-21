@@ -78,3 +78,13 @@ __pycache__/
 # локальные артефакты агента/браузера и бэкапы стенда
 /.gigatool
 /.multitool
+
+# внешний проект OpenSlide (свой package.json, tsconfig, netlify.toml) — не часть pinly-web
+/openslide/
+
+# 3D-эксперимент castle (Three.js) — не продуктовый код
+/castle-src/
+castle.html
+
+# презентации продукта (бинарники в корне)
+pinly-product-presentation*.pptx

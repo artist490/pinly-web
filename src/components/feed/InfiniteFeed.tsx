@@ -117,7 +117,7 @@ export function InfiniteFeed({
         setLoading(true);
         loadMore(cursor);
       },
-      { rootMargin: "600px 0px" },
+      { rootMargin: "1200px 0px" },
     );
     io.observe(el);
     return () => io.disconnect();

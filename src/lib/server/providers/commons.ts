@@ -57,7 +57,7 @@ export async function commonsPins(
       async () => {
         const res = await fetch(`https://commons.wikimedia.org/w/api.php?${params}`, {
           headers: UA,
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(4000),
         });
         if (!res.ok) throw new Error(`commons ${res.status}`);
         return (await res.json()) as { query?: { pages?: Record<string, CommonsPage> } };
@@ -115,7 +115,7 @@ export async function getCommonsPin(pageid: string): Promise<Pin | undefined> {
       async () => {
         const res = await fetch(`https://commons.wikimedia.org/w/api.php?${params}`, {
           headers: UA,
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(4000),
         });
         if (!res.ok) throw new Error(`commons ${res.status}`);
         return (await res.json()) as { query?: { pages?: Record<string, CommonsPage> } };

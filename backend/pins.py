@@ -272,11 +272,20 @@ def pins_by_tag(tag: str, limit: int = 60) -> list[dict]:
         return cards(conn, found[:limit])
 
 
+_POPULAR_TAGS_TTL_S = 300.0
+_popular_tags_cache: dict[int, tuple[float, list[dict]]] = {}
+
+
 def popular_tags(limit: int = 12) -> list[dict]:
-    """Самые частые теги по всем пинам — «тренды» для главной и поиска.
+    """Самые частые теги по всем пинам — «тренды» для главной и поиск.
 
     Группировка тоже в Python: SQL-группировка по lower() склеила бы
     только латиницу, а кириллические дубли разъехались бы."""
+    # Агрегация идёт по всем пинам и json_each(tags) — на каждый заход главной
+    # это лишний полный проход. Тренды меняются медленно: кешируем на 5 минут.
+    cached = _popular_tags_cache.get(limit)
+    if cached and time.time() - cached[0] < _POPULAR_TAGS_TTL_S:
+        return cached[1]
     with connection() as conn:
         rows = conn.execute(
             "select t.value as tag, count(*) as c "
@@ -287,7 +296,9 @@ def popular_tags(limit: int = 12) -> list[dict]:
         key = row["tag"].lower()
         merged[key] = merged.get(key, 0) + row["c"]
     best = sorted(merged.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]
-    return [{"tag": tag, "count": count} for tag, count in best]
+    result = [{"tag": tag, "count": count} for tag, count in best]
+    _popular_tags_cache[limit] = (time.time(), result)
+    return result
 
 
 def pins_of_user(conn: sqlite3.Connection, user_id: str, limit: int | None = None) -> list[sqlite3.Row]:

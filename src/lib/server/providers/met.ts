@@ -21,17 +21,19 @@ type MetObject = {
   department?: string;
 };
 
-const MET_API = "https://collectionapi.metmuseum.org/public/collection/v1";
+// ВАЖНО: старый /public/collection/v1/search отключён с 01.10.2026, поиск
+// переехал на /public/collection/v1.1/search (пагинация limit/offset).
+const MET_API = "https://collectionapi.metmuseum.org/public/collection";
 
 // У Met-CDН капризный WAF: нестандартный User-Agent получает 404, поэтому
 // к их API ходим с дефолтным UA платформы. Wikimedia, наоборот, просит
 // представиться — для остальных источников UA задан.
 async function metSearchIds(query: string): Promise<number[]> {
   const data = await cached<{ total: number; objectIDs: number[] | null }>(
-    `met-search:${query}`,
+    `met-search-v11:${query}`,
     async () => {
       const res = await fetch(
-        `${MET_API}/1.1/search?q=${encodeURIComponent(query)}&hasImages=true`,
+        `${MET_API}/v1.1/search?q=${encodeURIComponent(query)}&hasImages=true&limit=100`,
         { signal: AbortSignal.timeout(15000) },
       );
       if (!res.ok) throw new Error(`met ${res.status}`);
@@ -43,7 +45,7 @@ async function metSearchIds(query: string): Promise<number[]> {
 
 async function metObject(id: number, category: string): Promise<Pin | null> {
   const obj = await cached<MetObject>(`met-obj:${id}`, async () => {
-    const res = await fetch(`${MET_API}/objects/${id}`, {
+    const res = await fetch(`${MET_API}/v1/objects/${id}`, {
       signal: AbortSignal.timeout(15000),
     });
     if (!res.ok) throw new Error(`met ${res.status}`);

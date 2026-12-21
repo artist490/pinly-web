@@ -20,6 +20,8 @@ export const CATEGORY_QUERIES: Record<string, string[]> = {
   // Wallhaven ищет по одному слову: фраза «abstract wallpaper» даёт 0
   // результатов, а «abstract» — больше 14 тысяч.
   Обои: ["abstract", "nature", "city", "minimal", "neon"],
+  // NASA images ищет по тексту; эти же слова — запасной запрос в Commons.
+  Космос: ["nebula", "galaxy", "planet", "space telescope"],
 };
 
 // Общая ротация для ленты без категории.

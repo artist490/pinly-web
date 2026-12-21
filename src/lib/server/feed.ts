@@ -4,6 +4,8 @@
 // (лайки + сохранения), остальное — обычная ротация категорий.
 
 import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { cache } from "react";
 import { PINS } from "@/data/mock-pins";
 import type { Pin } from "@/lib/pin";
@@ -15,6 +17,10 @@ import { getMealPin, mealdbPins } from "@/lib/server/providers/mealdb";
 import { getMetPin, metPins } from "@/lib/server/providers/met";
 import { getWallhavenPin, wallhavenPins } from "@/lib/server/providers/wallhaven";
 import { getXkcdPin, xkcdPins } from "@/lib/server/providers/xkcd";
+import { getNasaPin, nasaPins } from "@/lib/server/providers/nasa";
+import { getWellcomePin, wellcomePins } from "@/lib/server/providers/wellcome";
+import { getWordpressPhotoPin, wordpressPhotoPins } from "@/lib/server/providers/wordpress-photos";
+import { getInaturalistPin, inaturalistPins } from "@/lib/server/providers/inaturalist";
 import { embedTexts, embeddingsEnabled } from "@/lib/server/providers/embeddings";
 import { loadStore, searchVectors } from "@/lib/server/vector-store";
 import { MEME_QUERIES, queriesFor } from "@/lib/server/queries";
@@ -24,6 +30,24 @@ export { SESSION_COOKIE } from "@/lib/server/backend";
 export type { FeedPage };
 
 const PAGE_SIZE = 20;
+
+// Общий бюджет сборки страницы: внешние источники не должны держать ответ
+// дольше этого времени. Не успели — отдаём то, что есть, а внешние данные
+// подтянутся из кеша провайдеров на следующем заходе.
+const FEED_DEADLINE_MS = Number(process.env.FEED_DEADLINE_MS ?? 1500);
+
+function withDeadline<T>(task: Promise<T>, fallback: T, ms = FEED_DEADLINE_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  return Promise.race([
+    task.catch(() => fallback),
+    deadline,
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
 
 // ── Источники по префиксу id ────────────────────────────────────────────
 // Префикс id пина = кто его выдал (ov-, met-, cle-, wc-, meal-), свои
@@ -40,6 +64,10 @@ const DETAIL_LOADERS: Record<string, DetailLoader> = {
   meal: getMealPin,
   wh: getWallhavenPin,
   xkcd: getXkcdPin,
+  wel: getWellcomePin,
+  wpp: getWordpressPhotoPin,
+  nasa: getNasaPin,
+  inat: getInaturalistPin,
 };
 
 function splitId(id: string): { source: string; rest: string } {
@@ -87,11 +115,24 @@ function mergeGroups(groups: FeedGroup[], limit = PAGE_SIZE): Pin[] {
 // ── Дополнительные источники (музеи, Wikimedia Commons, рецепты) ────────
 // У каждой категории свой профиль источников; всё без ключей и доступно
 // из РФ, недоступность источника = пустой вклад. Курсор листает выдачу.
-const MUSEUM_TERMS: Record<string, { met: string; cleveland: string }> = {
-  Искусство: { met: "painting", cleveland: "painting" },
-  Архитектура: { met: "architecture", cleveland: "architecture" },
-  Мода: { met: "costume", cleveland: "dress" },
+const MUSEUM_TERMS: Record<string, { met: string; cleveland: string; wellcome?: string }> = {
+  Искусство: { met: "painting", cleveland: "painting", wellcome: "botanical illustration" },
+  Архитектура: { met: "architecture", cleveland: "architecture", wellcome: "architecture" },
+  Мода: { met: "costume", cleveland: "dress", wellcome: "fashion illustration" },
 };
+
+// Темы WordPress Photo Directory (CC0) для категорий без музеев.
+const WORDPRESS_TERMS: Record<string, string> = {
+  Интерьер: "interior",
+  Путешествия: "travel",
+  Мода: "fashion",
+  Рукоделие: "handmade",
+  Фитнес: "fitness",
+  "Книги и рабочее место": "books",
+};
+
+// Таксоны iNaturalist для категории «Природа»: листаются по кругу курсором.
+const NATURE_TAXA = ["Aves", "Mammalia", "Insecta", "Plantae"];
 
 async function categoryExtras(category: string | undefined, cursor: number): Promise<Pin[]> {
   const page = cursor + 1;
@@ -116,19 +157,49 @@ async function categoryExtras(category: string | undefined, cursor: number): Pro
       return await wallhavenPins(queries[cursor % queries.length], "Обои", page, 8);
     }
 
+    // Космос: NASA images (public domain) плюс Commons для разнообразия.
+    if (category === "Космос") {
+      const queries = queriesFor("Космос");
+      const phrase = queries[cursor % queries.length];
+      const [nasa, common] = await Promise.all([
+        nasaPins(phrase, "Космос", page, 8),
+        commonsPins(phrase, "Космос", page, 4),
+      ]);
+      return [...nasa, ...common];
+    }
+
+    // Природа: iNaturalist (только CC0/CC BY/CC BY-SA у каждого фото) плюс Commons.
+    if (category === "Природа") {
+      const queries = queriesFor("Природа");
+      const [nature, common] = await Promise.all([
+        inaturalistPins(NATURE_TAXA[cursor % NATURE_TAXA.length], "Природа", page, 6),
+        commonsPins(queries[cursor % queries.length], "Природа", page, 4),
+      ]);
+      return [...nature, ...common];
+    }
+
     const terms = category ? MUSEUM_TERMS[category] : undefined;
     // проверка category рядом с terms — иначе TS не видит, что строка уже не undefined
     if (terms && category) {
-      const [met, cleveland] = await Promise.all([
+      const [met, cleveland, wellcome] = await Promise.all([
         metPins(terms.met, category, page, 5),
         clevelandPins(terms.cleveland, category, page, 5),
+        terms.wellcome
+          ? wellcomePins(terms.wellcome, category, page, 4)
+          : Promise.resolve([] as Pin[]),
       ]);
-      return [...met, ...cleveland];
+      return [...met, ...cleveland, ...wellcome];
     }
 
-    // общий фид и остальные категории — Wikimedia Commons
+    // общий фид и остальные категории — Wikimedia Commons + WordPress Photo
+    // Directory (CC0): общие темы, которых мало в музейных коллекциях.
     const queries = queriesFor(category);
-    const common = commonsPins(queries[cursor % queries.length], category ?? "идеи", page, 6);
+    const phrase = queries[cursor % queries.length];
+    const wpQuery = category ? (WORDPRESS_TERMS[category] ?? phrase) : phrase;
+    const common = Promise.all([
+      commonsPins(phrase, category ?? "идеи", page, 6),
+      wordpressPhotoPins(wpQuery, category ?? "идеи", page, 4),
+    ]).then(([commons, wp]) => [...wp, ...commons]);
 
     // Общая лента: к Commons периодически подмешиваем мемы и обои, иначе они
     // видны только тем, кто зашёл в категорию. Периоды разные (3 и 4), чтобы
@@ -241,15 +312,36 @@ async function tasteFrom(profile: TasteIds): Promise<Taste | null> {
   };
 }
 
+// Сумма векторов вкуса пересчитывается по всему vectors.json на каждый заход с
+// сессией: дорого и повторяется, пока лайки/сохранения/скрытые не изменились.
+// Кэш по отпечатку профиля (тот же набор id и версия поиска) снимает эту работу
+// с горячего пути, но по-прежнему сразу видит новое действие пользователя.
+const TASTE_CACHE_MAX = 200;
+const TASTE_TTL_MS = 10 * 60 * 1000;
+const tasteCache = new Map<string, { at: number; taste: Taste | null }>();
+
 async function getTaste(session: string | null | undefined): Promise<Taste | null> {
   if (!session) return null;
-  // Профиль не кэшируем в памяти Node: после нового поиска или «меньше
-  // такого» бэкенд сразу отдаёт новую версию истории/скрытых пинов, и лента
-  // обязана обновиться немедленно (кэш страницы уже ключуется версией).
-  // Запрос локальный и дешёвый: SQLite + сумма векторов.
-  const ids = await backendJson<TasteIds>("/api/taste/profile", { session });
+  // Запрос в бэкенд лёгкий (SQLite), но тоже входит в общий бюджет: упавший
+  // или занятый бэкенд не должен задерживать ленту.
+  const ids = await withDeadline<TasteIds | null>(
+    backendJson<TasteIds>("/api/taste/profile", { session, timeoutMs: 1200 }),
+    null,
+    1200,
+  );
   if (!ids) return null; // бэкенд недоступен — обычная лента
-  return tasteFrom(ids);
+  const userId = ids.userId ?? "";
+  const fingerprint = createHash("sha1").update(JSON.stringify(ids)).digest("hex").slice(0, 16);
+  const key = `${userId}:${fingerprint}`;
+  const hit = tasteCache.get(key);
+  if (hit && hit.at + TASTE_TTL_MS > Date.now()) return hit.taste;
+  const taste = await tasteFrom(ids);
+  if (tasteCache.size >= TASTE_CACHE_MAX) {
+    const oldest = tasteCache.keys().next().value;
+    if (oldest !== undefined) tasteCache.delete(oldest);
+  }
+  tasteCache.set(key, { at: Date.now(), taste });
+  return taste;
 }
 
 // Персональные кандидаты: близко к вкусу и/или истории поиска, без того,
@@ -269,41 +361,37 @@ async function personalizedPins(
     }
   };
 
-  if (taste.text) {
-    addHits(
-      await searchVectors(taste.text, k, undefined, "text", {
-        kinds: ["text"],
-        minScore: MIN_SCORE_TEXT,
-        centeredQuery: true,
-      }),
-      0.6,
-    );
-  }
-  if (taste.image) {
-    addHits(
-      await searchVectors(taste.image, k, undefined, "image", {
-        kinds: ["image"],
-        minScore: MIN_SCORE_IMAGE_IMAGE,
-        centeredQuery: true,
-      }),
-      0.6,
-    );
-  }
-  if (taste.search) {
-    addHits(
-      await searchVectors(taste.search, k, undefined, "text", {
-        kinds: ["text"],
-        minScore: MIN_SCORE_TEXT,
-      }),
-      0.4,
-    );
-    addHits(
-      await searchVectors(taste.search, k, undefined, "image", {
-        kinds: ["image"],
-        minScore: MIN_SCORE_IMAGE,
-      }),
-      0.4,
-    );
+  // Независимые проходы по векторам — параллельно: задержки не складываются.
+  const hits = await Promise.all([
+    taste.text
+      ? searchVectors(taste.text, k, undefined, "text", {
+          kinds: ["text"],
+          minScore: MIN_SCORE_TEXT,
+          centeredQuery: true,
+        }).then((rows) => ({ rows, weight: 0.6 }))
+      : null,
+    taste.image
+      ? searchVectors(taste.image, k, undefined, "image", {
+          kinds: ["image"],
+          minScore: MIN_SCORE_IMAGE_IMAGE,
+          centeredQuery: true,
+        }).then((rows) => ({ rows, weight: 0.6 }))
+      : null,
+    taste.search
+      ? searchVectors(taste.search, k, undefined, "text", {
+          kinds: ["text"],
+          minScore: MIN_SCORE_TEXT,
+        }).then((rows) => ({ rows, weight: 0.4 }))
+      : null,
+    taste.search
+      ? searchVectors(taste.search, k, undefined, "image", {
+          kinds: ["image"],
+          minScore: MIN_SCORE_IMAGE,
+        }).then((rows) => ({ rows, weight: 0.4 }))
+      : null,
+  ]);
+  for (const group of hits) {
+    if (group) addHits(group.rows, group.weight);
   }
 
   const store = await loadStore();
@@ -492,9 +580,9 @@ async function searchedPins(
   // свои пины, Wikimedia Commons и Openverse не зависят друг от друга —
   // ждём их вместе: последовательные await складывали бы задержки в сумму
   const [userHits, commonsHits, organic] = await Promise.all([
-    fetchUserPins({ q: query, limit: 4 }),
-    commonsPins(q, category ?? "идеи", cursor + 1, 4),
-    searchOpenverse(q, cursor + 1, PAGE_SIZE).catch(() => null),
+    withDeadline(fetchUserPins({ q: query, limit: 4 }), [] as Pin[]),
+    withDeadline(commonsPins(q, category ?? "идеи", cursor + 1, 4), [] as Pin[]),
+    withDeadline(searchOpenverse(q, cursor + 1, PAGE_SIZE).catch(() => null), null),
   ]);
 
   // Пусто или API недоступен (странный запрос, конец выдачи, лимит) — моки,
@@ -532,15 +620,27 @@ export async function getFeedPage(opts: {
   const key = feedKey({ ...opts, profileVersion: profile?.version ?? "0" });
 
   const fresh = pageCache.get(key);
-  if (fresh && fresh.at + PAGE_TTL_MS > Date.now()) return fresh.page;
+  if (fresh && fresh.at + ttlFor(opts.session) > Date.now()) return fresh.page;
 
   // Тот же запрос уже собирается — дождаться дешевле, чем повторить веер
   // заново.
   const flight = pending.get(key);
   if (flight) return flight;
 
+  // Анонимная страница общая для всех и переживает рестарт процесса: читаем
+  // дисковый кеш (.cache/feed), как у провайдеров. Персональные страницы на
+  // диск не пишем — ключ по сессии и собственных записей было бы слишком много.
+  if (!opts.session) {
+    const disk = await readDiskPage(key, ttlFor(null));
+    if (disk) {
+      remember(key, disk);
+      return disk;
+    }
+  }
+
   const task = buildFeedPage({ ...opts, profile }).then((page) => {
     remember(key, page);
+    if (!opts.session) void writeDiskPage(key, page);
     return page;
   });
   pending.set(key, task);
@@ -548,7 +648,7 @@ export async function getFeedPage(opts: {
     return await task;
   } finally {
     // Ошибка не кэшируется: следующий запрос попробует снова, а не получает
-    // чужой провал все 15 секунд.
+    // чужой провал весь TTL.
     pending.delete(key);
   }
 }
@@ -569,10 +669,42 @@ function feedKey(opts: {
   return `${who}|${opts.category ?? ""}|${opts.q?.trim().toLowerCase() ?? ""}|${opts.cursor ?? 0}|${opts.profileVersion ?? "0"}`;
 }
 
-const PAGE_TTL_MS = 15_000;
+// Анонимная страница живёт дольше: она одна на всех, и её кеш снимает веер
+// внешних API. Персональная — короче, чтобы лайк/поиск/скрытие применились
+// быстро (ключ уже включает версию профиля, так что старая не отдастся).
+const PAGE_TTL_ANON_MS = 60_000;
+const PAGE_TTL_PERSONAL_MS = 15_000;
 const PAGE_CACHE_MAX = 400;
 const pageCache = new Map<string, { at: number; page: FeedPage }>();
 const pending = new Map<string, Promise<FeedPage>>();
+
+function ttlFor(session: string | null | undefined): number {
+  return session ? PAGE_TTL_PERSONAL_MS : PAGE_TTL_ANON_MS;
+}
+
+const FEED_CACHE_DIR = join(process.cwd(), ".cache", "feed");
+
+async function readDiskPage(key: string, ttl: number): Promise<FeedPage | null> {
+  try {
+    const file = join(FEED_CACHE_DIR, `${createHash("sha1").update(key).digest("hex")}.json`);
+    const raw = await readFile(file, "utf8");
+    const entry = JSON.parse(raw) as { at: number; page: FeedPage };
+    if (Date.now() - entry.at < ttl) return entry.page;
+  } catch {
+    // нет файла или он битый — собираем страницу заново
+  }
+  return null;
+}
+
+async function writeDiskPage(key: string, page: FeedPage): Promise<void> {
+  try {
+    await mkdir(FEED_CACHE_DIR, { recursive: true });
+    const file = join(FEED_CACHE_DIR, `${createHash("sha1").update(key).digest("hex")}.json`);
+    await writeFile(file, JSON.stringify({ at: Date.now(), page }));
+  } catch {
+    // диск недоступен — работаем на памяти
+  }
+}
 
 // Живёт в памяти процесса: при нескольких воркерах кэш не синхронизируется, и
 // это нормально — он снимает дубли, а не гарантирует идентичную выдачу.
@@ -603,17 +735,28 @@ async function buildFeedPage(opts: {
   const queries = queriesFor(category);
   const openversePage = Math.floor(cursor / queries.length) + 1;
 
-  const [uploads, extras, organic] = await Promise.all([
-    cursor === 0 ? fetchUserPins({ category, limit: 6 }) : Promise.resolve([] as Pin[]),
-    categoryExtras(category, cursor),
-    searchOpenverse(
-      queries[cursor % queries.length],
-      openversePage,
-      PAGE_SIZE,
-      category ?? "Открытый контент",
-    ).catch(() => null),
+  // Персональная подборка идёт параллельно внешним источникам, а не после них:
+  // время страницы = максимум веток, а не сумма. Каждая ветка ограничена общим
+  // бюджетом и при опоздании отдаёт пустой результат (лента всё равно соберётся
+  // из того, что успело прийти, — моки и дисковый кеш провайдеров уже есть).
+  const [uploads, extras, organic, personal] = await Promise.all([
+    cursor === 0
+      ? withDeadline(fetchUserPins({ category, limit: 6 }), [] as Pin[])
+      : Promise.resolve([] as Pin[]),
+    withDeadline(categoryExtras(category, cursor), [] as Pin[]),
+    withDeadline(
+      searchOpenverse(
+        queries[cursor % queries.length],
+        openversePage,
+        PAGE_SIZE,
+        category ?? "Открытый контент",
+      ).catch(() => null),
+      null,
+    ),
+    profile
+      ? withDeadline(personalizedPins(profile, category, cursor), [] as Pin[])
+      : Promise.resolve([] as Pin[]),
   ]);
-  const personal = profile ? await personalizedPins(profile, category, cursor) : [];
   const personalReason = profile?.reason ?? "похоже на ваши сохранения";
   const withoutHidden = (pins: Pin[]) =>
     profile?.hidden?.size ? pins.filter((p) => !profile.hidden.has(p.id)) : pins;

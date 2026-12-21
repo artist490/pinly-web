@@ -133,7 +133,11 @@ function proxyImage(url: string): string {
 // — «CC BY-SA 4.0», поэтому CC дописываем только когда его нет в начале.
 export function sourceLabel(pin: Pick<Pin, "provider" | "license">): string {
   const license = pin.license?.trim();
-  const withCc = license ? (/^cc\b/i.test(license) ? license : `CC ${license}`) : "";
+  const withCc = license
+    ? /^cc/i.test(license) || /^public domain/i.test(license)
+      ? license
+      : `CC ${license}`
+    : "";
   return [pin.provider, withCc].filter(Boolean).join(" · ");
 }
 

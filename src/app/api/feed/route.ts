@@ -29,5 +29,16 @@ export async function GET(req: NextRequest) {
     null;
 
   const page = await getFeedPage({ category, q, cursor, session });
-  return NextResponse.json(page, { headers: corsHeaders(req.headers.get("origin")) });
+  // Анонимная лента общая для всех — её можно держать в прокси/браузере и
+  // отдавать мгновенно, пока в фоне пересобирается свежая. Персональный ответ
+  // не должен попадать в общий кеш.
+  const cacheControl = session
+    ? "private, max-age=15"
+    : "public, s-maxage=60, stale-while-revalidate=300";
+  return NextResponse.json(page, {
+    headers: {
+      ...corsHeaders(req.headers.get("origin")),
+      "Cache-Control": cacheControl,
+    },
+  });
 }

@@ -8,34 +8,25 @@ import type { Pin } from "@/lib/pin";
 // Slash в конце обязателен: без него API отвечает 301, и каждый запрос
 // стоит лишнего round-trip.
 const API = "https://api.openverse.org/v1/images/";
-// 8 с: обычный ответ Openverse — доли секунды, столько ждём только на
-// недоступный источник. Неудача уходит в адаптивный backoff кэша, и
+// 3 с: обычный ответ Openverse — доли секунды, а держать ленту на
+// недоступном источнике незачем. Неудача уходит в адаптивный backoff кэша, и
 // следующие запросы сразу получают fallback на моки.
-const TIMEOUT_MS = 8000;
+const TIMEOUT_MS = 3000;
 
 async function fetchJson(url: string): Promise<unknown> {
-  // Одна повторная попытка: холодный TLS-хендшейк иногда выходит
-  // за таймаут, повторный запрос проходит за сотни миллисекунд.
+  // Одна попытка без повтора: на горячем пути (SSR ленты) повтор при сетевой
+  // ошибке удваивал бы ожидание именно тогда, когда источник и так недоступен.
   // OPENVERSE_API_KEY поднимает лимиты с 200/день до 10000/день
   // (бесплатная регистрация на api.openverse.org).
   const headers: Record<string, string> = { Accept: "application/json" };
   const key = process.env.OPENVERSE_API_KEY;
   if (key) headers.Authorization = `Bearer ${key}`;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const res = await fetch(url, {
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-        headers,
-      });
-      if (!res.ok) throw new Error(`Openverse ${res.status} @ ${url}`);
-      return res.json();
-    } catch (err) {
-      // Повтор оправдан только на сетевой ошибке (холодный DNS/TLS).
-      // Таймаут значит «источник не отвечает» — второй раз ждать вдвое дольше
-      // смысла нет: пусть сразу будет fallback на моки.
-      if (attempt >= 1 || (err as Error).name === "TimeoutError") throw err;
-    }
-  }
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+    headers,
+  });
+  if (!res.ok) throw new Error(`Openverse ${res.status} @ ${url}`);
+  return res.json();
 }
 type OvTag = { name: string };
 type OvImage = {
@@ -99,9 +90,12 @@ export async function searchOpenverse(
     // вертикальные и квадратные картинки — масонри выглядит живее
     aspect_ratio: "tall,square,wide",
     mature: "false",
+    // только лицензии, разрешающие коммерческое использование и производные:
+    // по умолчанию Openverse отдаёт и by-nc / by-nd (см. docs/content-licensing.md)
+    license: "by,by-sa,cc0,pdm",
   });
   const data = await cached(
-    `ov:${query}:${page}:${pageSize}`,
+    `ov-lic:${query}:${page}:${pageSize}`,
     () =>
       fetchJson(`${API}?${params}`) as Promise<{
         result_count: number;
