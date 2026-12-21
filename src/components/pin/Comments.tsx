@@ -5,14 +5,16 @@
 // (любого — если пин ваш).
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   apiAddComment,
   apiComments,
   apiDeleteComment,
   apiLikeComment,
+  apiMentionSuggest,
   apiUnlikeComment,
   type Comment,
+  type MentionSuggestion,
 } from "@/lib/api/social";
 import { useUser } from "@/lib/state/session";
 import { ApiError } from "@/lib/api/http";
@@ -24,6 +26,26 @@ import { IconHeart, IconSend, IconTrash } from "@/components/ui/Icons";
 // Текст комментария с кликабельными @упоминаниями: токен ищем среди
 // упомянутых бэкендом пользователей по полному имени или его первому слову.
 const MENTION_RE = /(@[A-Za-zА-Яа-яЁё0-9_]+)/g;
+
+// @токен, который поймёт бэкенд: первое слово имени без знаков вне [\w]
+// («Анна-Мария» → «АннаМария», «Анна Мария» → «Анна»).
+function mentionToken(name: string): string {
+  const first = name.trim().split(/\s+/)[0] ?? "";
+  return (
+    first.replace(/[^A-Za-zА-Яа-яЁё0-9_]/g, "") ||
+    name.replace(/[^A-Za-zА-Яа-яЁё0-9_]/g, "")
+  );
+}
+
+// Активное упоминание прямо перед курсором: «@» в начале строки или после
+// пробела, дальше до 30 символов имени.
+function activeMention(value: string, caret: number): { start: number; query: string } | null {
+  const before = value.slice(0, caret);
+  const m = before.match(/(?:^|\s)@([A-Za-zА-Яа-яЁё0-9_]{0,30})$/);
+  if (!m) return null;
+  const query = m[1] ?? "";
+  return { start: caret - query.length - 1, query };
+}
 
 function CommentText({ comment }: { comment: Comment }) {
   const mentions = comment.mentions ?? [];
@@ -228,6 +250,11 @@ export function Comments({
   const [loaded, setLoaded] = useState(false);
   // Тик перерисовки: относительное время «N минут назад» не должно застывать.
   const [, setTick] = useState(0);
+  // Автодополнение @упоминаний в поле комментария.
+  const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
+  const [suggestions, setSuggestions] = useState<MentionSuggestion[]>([]);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -321,6 +348,45 @@ export function Comments({
     if (loaded) onCount?.(countAll);
   }, [countAll, loaded, onCount]);
 
+  // Подсказки пользователей для набранного @запроса: с задержкой и отменой,
+  // чтобы каждый символ не дёргал бэкенд.
+  useEffect(() => {
+    const query = mention?.query ?? "";
+    if (!user || query.length < 1) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      apiMentionSuggest(query, controller.signal)
+        .then((users) => {
+          setSuggestions(users);
+          setMentionIndex(0);
+        })
+        .catch(() => undefined);
+    }, 150);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [mention?.query, user]);
+
+  const pickMention = (suggestion: MentionSuggestion) => {
+    if (!mention) return;
+    const token = `@${mentionToken(suggestion.name)} `;
+    const caret = mention.start + 1 + mention.query.length;
+    const next = text.slice(0, mention.start) + token + text.slice(caret);
+    setText(next);
+    setMention(null);
+    setSuggestions([]);
+    setMentionIndex(0);
+    const pos = mention.start + token.length;
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(pos, pos);
+      }
+    });
+  };
+
   if (!enabled || !loaded) return null;
 
   const post = async () => {
@@ -332,6 +398,8 @@ export function Comments({
       await apiAddComment(pinId, clean, replyTo?.id);
       setText("");
       setReplyTo(null);
+      setMention(null);
+      setSuggestions([]);
       await reload();
     } catch (err) {
       // Отказ модерации приходит осмысленным текстом (мат/спам/фишинг) —
@@ -459,10 +527,70 @@ export function Comments({
             {/* Кнопка и подсказка живут в поле: отдельная строка кнопок
                 отрывала действие от текста, а подсказка занимала ещё одну. */}
             <div className="relative">
+              {suggestions.length > 0 && mention && (
+                <ul
+                  role="listbox"
+                  aria-label="Подсказки упоминаний"
+                  className="absolute bottom-full left-0 right-0 z-20 mb-1 max-h-56 overflow-y-auto rounded-2xl border border-border-soft bg-surface py-1 shadow-lg"
+                >
+                  {suggestions.map((s, i) => (
+                    <li key={s.id} role="option" aria-selected={i === mentionIndex}>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => pickMention(s)}
+                        className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-surface-hover ${
+                          i === mentionIndex ? "bg-surface-hover" : ""
+                        }`}
+                      >
+                        <Avatar name={s.name} url={s.avatarUrl} size={24} />
+                        <span className="truncate">{s.name}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
               <textarea
+                ref={textareaRef}
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setText(value);
+                  const caret = e.target.selectionStart ?? value.length;
+                  const active = activeMention(value, caret);
+                  if (active && active.query.length > 0) {
+                    setMention(active);
+                    setMentionIndex(0);
+                  } else {
+                    setMention(null);
+                    setSuggestions([]);
+                  }
+                }}
                 onKeyDown={(e) => {
+                  if (suggestions.length > 0) {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setMentionIndex((i) => (i + 1) % suggestions.length);
+                      return;
+                    }
+                    if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setMentionIndex((i) => (i - 1 + suggestions.length) % suggestions.length);
+                      return;
+                    }
+                    if (e.key === "Enter" || e.key === "Tab") {
+                      e.preventDefault();
+                      const picked = suggestions[mentionIndex] ?? suggestions[0];
+                      if (picked) pickMention(picked);
+                      return;
+                    }
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setMention(null);
+                      setSuggestions([]);
+                      return;
+                    }
+                  }
                   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) post();
                 }}
                 placeholder={replyTo ? `Ответить ${replyTo.name}…` : "Добавьте комментарий…"}

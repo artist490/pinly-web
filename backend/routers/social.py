@@ -19,6 +19,17 @@ def _publish_comments(pin_id: str | None) -> None:
         live.publish(live.pin_topic(pin_id), "comments", pinId=pin_id)
 
 
+@router.get("/api/users/suggest")
+def users_suggest(
+    request: Request, q: str = "", me: sqlite3.Row = Depends(current_user)
+) -> dict:
+    """Подсказки @упоминаний для поля комментария: только вошедшим, только
+    имя и аватар. Объявлен до /api/users/{user_id}, иначе FastAPI принял бы
+    «suggest» за id пользователя."""
+    ratelimit.rate_limit(request, "user_suggest", limit=120, window_s=60.0)
+    return {"users": social.suggest_mention_users(me["id"], q)}
+
+
 @router.get("/api/users/{user_id}")
 def user_profile(user_id: str, viewer: sqlite3.Row | None = Depends(optional_user)) -> dict:
     return {"user": social.profile(user_id, viewer["id"] if viewer else None)}

@@ -162,6 +162,7 @@ ROUTES = (
     ("GET", "/api/pins/{pin_id}/processing"),
     ("GET", "/api/pin/{pin_id}/similar"),
     ("GET", "/api/pin/{pin_id}/comments"),
+    ("GET", "/api/pin/{pin_id}/comments/live"),
     ("GET", "/api/saves-count"),
     ("GET", "/api/seo/urls"),
     ("GET", "/api/tags/{tag}/pins"),

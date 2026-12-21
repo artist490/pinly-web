@@ -102,6 +102,20 @@ export async function apiComments(pinId: string, signal?: AbortSignal): Promise<
   return data.comments;
 }
 
+export type MentionSuggestion = { id: string; name: string; avatarUrl: string | null };
+
+/** Подсказки @упоминаний в поле комментария: поиск по началу имени. */
+export async function apiMentionSuggest(
+  query: string,
+  signal?: AbortSignal,
+): Promise<MentionSuggestion[]> {
+  const data = await requestJson<{ users: MentionSuggestion[] }>(
+    `/api/users/suggest?q=${encodeURIComponent(query)}`,
+    { signal },
+  );
+  return data.users ?? [];
+}
+
 export async function apiAddComment(
   pinId: string,
   text: string,

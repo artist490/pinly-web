@@ -76,6 +76,33 @@ def test_comment_mentions_notify_and_serialize(client, user, register):
     assert any(i["type"] == "mention" for i in boris_items)
 
 
+def test_users_suggest_for_mention(client, user, register):
+    anna = _other(client, register, "Анна Мария")
+    _other(client, register, "Борис")
+    me = _other(client, register, "Комментатор")
+    res = client.get("/api/users/suggest", params={"q": "анна"}, cookies=me["cookies"])
+    assert res.status_code == 200
+    users = res.json()["users"]
+    assert any(u["id"] == anna["id"] and u["name"] == "Анна Мария" for u in users)
+    assert all(u["id"] != me["id"] for u in users)
+    assert client.get("/api/users/suggest", params={"q": "анна"}).status_code == 401
+
+
+def test_comment_mention_hyphen_first_name_resolves(client, user, register):
+    pin = upload(user, content=PNG).json()["pin"]
+    anna = _other(client, register, "Анна-Мария Иванова")
+    commenter = _other(client, register, "Комментатор")
+    res = client.post(
+        f"/api/pin/{pin['id']}/comments",
+        json={"text": "@АннаМария привет"},
+        cookies=commenter["cookies"],
+    )
+    assert res.status_code == 200
+    listed = client.get(f"/api/pin/{pin['id']}/comments").json()["comments"]
+    comment = next(c for c in listed if c["id"] == res.json()["id"])
+    assert any(m["id"] == anna["id"] for m in comment["mentions"])
+
+
 def test_savers_counts_only_public_boards(client, user, register):
     pin = upload(user, content=PNG).json()["pin"]
     saver = _other(client, register, "Сохранивший")

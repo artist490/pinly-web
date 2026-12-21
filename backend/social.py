@@ -314,6 +314,62 @@ def _user_mention_keys(display_name: str | None) -> tuple[str, str]:
     return full, first
 
 
+def _mention_name_tokens(display_name: str | None) -> list[str]:
+    """Варианты @токена для имени: первое слово, а если в нём есть знаки вне
+    [\\w] — ещё и он же без них (в @токене допустимы только буквы/цифры/_).
+    «Анна-Мария» тогда находится и как @АннаМария, и по полному имени."""
+    full, first = _user_mention_keys(display_name)
+    if not full:
+        return []
+    tokens = [full, first]
+    cleaned = re.sub(r"[^a-zа-яё0-9_]", "", first)
+    if cleaned and cleaned not in tokens:
+        tokens.append(cleaned)
+    return [t for t in tokens if t]
+
+
+def suggest_mention_users(me_id: str, query: str = "", limit: int = 6) -> list[dict]:
+    """Подсказки для автодополнения @упоминаний в комментарии.
+
+    Поиск по началу имени — в Python: LIKE/lower() в SQLite не понимает
+    кириллицу. Себя и заблокированных пользователей не предлагаем."""
+    wanted = (query or "").strip().lower().lstrip("@")
+    if not wanted:
+        return []
+    limit = max(1, min(int(limit or 6), 10))
+    with connection() as conn:
+        blocked = {
+            row["blocked_id"]
+            for row in conn.execute(
+                "select blocked_id from user_blocks where blocker_id = ?", (me_id,)
+            ).fetchall()
+        }
+        rows = conn.execute(
+            "select id, display_name, avatar_url from users where display_name != ''"
+        ).fetchall()
+    prefix: list[sqlite3.Row] = []
+    middle: list[sqlite3.Row] = []
+    for row in rows:
+        uid = row["id"]
+        if uid == me_id or uid in blocked:
+            continue
+        name = (row["display_name"] or "").lower()
+        if name.startswith(wanted):
+            prefix.append(row)
+        elif wanted in name:
+            middle.append(row)
+    out: list[dict] = []
+    for row in [*prefix, *middle][:limit]:
+        out.append(
+            {
+                "id": row["id"],
+                "name": row["display_name"] or "Пользователь",
+                "avatarUrl": row["avatar_url"],
+            }
+        )
+    return out
+
+
 def _resolve_mentions(
     conn: sqlite3.Connection, text: str, exclude_ids: set[str] | None = None, limit: int = MAX_MENTIONS
 ) -> list[dict]:
@@ -327,11 +383,8 @@ def _resolve_mentions(
     ).fetchall()
     by_key: dict[str, list[sqlite3.Row]] = {}
     for row in rows:
-        full, first = _user_mention_keys(row["display_name"])
-        if full:
-            by_key.setdefault(full, []).append(row)
-        if first:
-            by_key.setdefault(first, []).append(row)
+        for key in _mention_name_tokens(row["display_name"]):
+            by_key.setdefault(key, []).append(row)
     out: list[dict] = []
     seen_ids: set[str] = set()
     for token in tokens:
@@ -362,11 +415,8 @@ def _resolve_mentions_from_users(
         return []
     by_key: dict[str, list[sqlite3.Row]] = {}
     for row in users:
-        full, first = _user_mention_keys(row["display_name"])
-        if full:
-            by_key.setdefault(full, []).append(row)
-        if first:
-            by_key.setdefault(first, []).append(row)
+        for key in _mention_name_tokens(row["display_name"]):
+            by_key.setdefault(key, []).append(row)
     out: list[dict] = []
     seen_ids: set[str] = set()
     for token in tokens:
