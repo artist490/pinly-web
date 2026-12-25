@@ -27,10 +27,25 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 import uuid
 
-from . import autoreview, live, local_moderation, local_text_moderation, notifications, pins, ram_tagger, wbchat
+from . import (
+    autoreview,
+    duplicates,
+    live,
+    local_caption,
+    local_moderation,
+    local_ocr,
+    local_text_moderation,
+    notifications,
+    pins,
+    ram_tagger,
+    tag_translations,
+    translate,
+    wbchat,
+)
 from .db import connection
 
 log = logging.getLogger("pinly.processing")
@@ -38,7 +53,17 @@ log = logging.getLogger("pinly.processing")
 THRESHOLD = float(os.environ.get("LOCAL_MODERATION_THRESHOLD", "0.5"))
 REVIEW_THRESHOLD = float(os.environ.get("LOCAL_MODERATION_REVIEW_THRESHOLD", "0.35"))
 
-STEPS = ("prepare", "moderation_local", "moderation_text", "tags", "embeddings")
+STEPS = (
+    "prepare",
+    "moderation_local",
+    "moderation_text",
+    "ocr",
+    "tags",
+    "translate",
+    "alt",
+    "duplicates",
+    "embeddings",
+)
 
 
 def _ms(value: float | None) -> int | None:
@@ -54,7 +79,9 @@ def status_payload(conn, pin_id: str) -> dict | None:
     for step_row in conn.execute(
         "select * from pin_processing_steps where pin_id = ? "
         "order by case step when 'prepare' then 1 when 'moderation_local' then 2 "
-        "when 'moderation_text' then 3 when 'tags' then 4 when 'embeddings' then 5 else 6 end",
+        "when 'moderation_text' then 3 when 'ocr' then 4 when 'tags' then 5 "
+        "when 'translate' then 6 when 'alt' then 7 when 'duplicates' then 8 "
+        "when 'embeddings' then 9 else 10 end",
         (pin_id,),
     ).fetchall():
         detail = None
@@ -230,7 +257,13 @@ async def _autotags(conn, pin_id: str) -> tuple[str, dict]:
         free = max(0, pins.MAX_TAGS - len(existing))
         if free == 0:
             return "skipped", {"reason": "tags_full", "added": []}
-        found = await asyncio.to_thread(ram_tagger.tag_image, data, min(free + 4, 12))
+        # Английские теги RAM++ переводим курированным словарём (машинный
+        # перевод одиночных слов даёт мусор): неизвестные остаются как есть.
+        raw_found = await asyncio.to_thread(ram_tagger.tag_image, data, min(free + 4, 12))
+        found = [
+            (tag_translations.localize_tag(raw_tag), prob)
+            for raw_tag, prob in raw_found
+        ]
         seen = {t.strip().lower() for t in existing}
         added: list[str] = []
         for raw_tag, _prob in found:
@@ -254,6 +287,182 @@ async def _autotags(conn, pin_id: str) -> tuple[str, dict]:
         }
     except Exception as exc:
         log.exception("autotags step failed for pin %s", pin_id)
+        return "failed", {"error": str(exc)[:500]}
+
+
+# У OPUS-MT-tiny потолок 64 токена на выходе: длинное описание целиком
+# обрезалось бы. Режем по предложениям/переносам и по словам, если одно
+# предложение длиннее куска.
+_TRANSLATE_CHUNK_CHARS = 240
+
+
+def _needs_translation(text: str) -> bool:
+    """Латиница без кириллицы — кандидат на перевод en→ru.
+
+    Смешанный текст («купить nike») считаем уже русским: направление у
+    переводчика определяется по письменности, и такой текст он погнал бы
+    обратно в английский.
+    """
+    latin = sum(1 for ch in text if ("a" <= ch.lower() <= "z"))
+    cyrillic = sum(1 for ch in text if "а" <= ch.lower() <= "я")
+    return latin > 0 and cyrillic == 0
+
+
+def _chunks(text: str, limit: int = _TRANSLATE_CHUNK_CHARS) -> list[str]:
+    """Разбить текст на куски не длиннее limit символов по границам слов."""
+    chunks: list[str] = []
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+        words = sentence.split()
+        if not words:
+            continue
+        current = ""
+        for word in words:
+            candidate = f"{current} {word}".strip()
+            if not current or len(candidate) <= limit:
+                current = candidate
+            else:
+                chunks.append(current)
+                current = word
+        if current:
+            chunks.append(current)
+    return chunks
+
+
+def _translate_text(text: str) -> str:
+    """Перевод en→ru кусками: склеиваем переводы через пробел."""
+    translated = [translate.translate(chunk, target="ru") for chunk in _chunks(text)]
+    return " ".join(part.strip() for part in translated if part and part.strip()).strip()
+
+
+async def _translate(conn, pin_id: str) -> tuple[str, dict]:
+    """Шаг автоперевода названия и описания на русский (OPUS-MT-tiny, офлайн).
+
+    Не гейтит публикацию: оригинал остаётся в title/description, перевод
+    кладётся в title_ru/description_ru и показывается клиентом с пометкой.
+    Текст уже на русском — шаг пропущен, прошлый перевод стирается.
+    """
+    if not translate.enabled():
+        return "skipped", {"reason": "disabled"}
+    row = pins.row_by_id(conn, pin_id)
+    if row is None:
+        return "skipped", {"reason": "pin gone"}
+    title = (row["title"] or "").strip()
+    description = (row["description"] or "").strip()
+    source_title = title if _needs_translation(title) else ""
+    source_description = description if _needs_translation(description) else ""
+    if not source_title and not source_description:
+        conn.execute(
+            "update pins set title_ru = '', description_ru = '' where id = ?", (pin_id,)
+        )
+        return "skipped", {"reason": "already_ru"}
+    try:
+        translated_title = (
+            await asyncio.to_thread(_translate_text, source_title) if source_title else ""
+        )
+        translated_description = (
+            await asyncio.to_thread(_translate_text, source_description)
+            if source_description
+            else ""
+        )
+    except Exception as exc:
+        log.exception("translate step failed for pin %s", pin_id)
+        return "failed", {"error": str(exc)[:500]}
+    translated_title = translated_title.strip()[:120]
+    translated_description = translated_description.strip()[:2000]
+    conn.execute(
+        "update pins set title_ru = ?, description_ru = ? where id = ?",
+        (translated_title, translated_description, pin_id),
+    )
+    return "done", {
+        "title": translated_title or None,
+        "description": translated_description or None,
+        "model": "opus-mt-tiny",
+    }
+
+
+async def _ocr(conn, pin_id: str) -> tuple[str, dict]:
+    """Шаг OCR (TrOCR-small, ONNX): текст с картинки в pins.ocr_text.
+
+    Не гейтит публикацию: нет весов/модели — skipped, ошибка — failed, пин
+    всё равно выходит. Распознанный текст попадает в поиск по своим пинам.
+    """
+    if not local_ocr.enabled():
+        return "skipped", {"reason": "disabled"}
+    try:
+        row = pins.row_by_id(conn, pin_id)
+        if row is None:
+            return "skipped", {"reason": "pin gone"}
+        images = await autoreview.slide_images(conn, pin_id)
+        if not images:
+            return "skipped", {"reason": "no_classifiable_image"}
+        _name, _mime, data = images[0]
+        text = await asyncio.to_thread(local_ocr.read_text, data)
+        text = " ".join((text or "").split())[:2000]
+        conn.execute("update pins set ocr_text = ? where id = ?", (text, pin_id))
+        if not text:
+            return "skipped", {"reason": "no_text"}
+        return "done", {"chars": len(text), "text": text[:200], "model": "trocr-small"}
+    except Exception as exc:
+        log.exception("ocr step failed for pin %s", pin_id)
+        return "failed", {"error": str(exc)[:500]}
+
+
+async def _alt(conn, pin_id: str) -> tuple[str, dict]:
+    """Шаг alt-подписи: caption-модель (если веса есть) или фраза из тегов.
+
+    Работает без новых весов: RAM++-теги уже локализованы словарём в шаге
+    tags. Пусто (нет тегов и выключена модель) — skipped.
+    """
+    try:
+        row = pins.row_by_id(conn, pin_id)
+        if row is None:
+            return "skipped", {"reason": "pin gone"}
+        try:
+            tags = [str(t) for t in json.loads(row["tags"] or "[]")]
+        except (TypeError, ValueError):
+            tags = []
+        image = b""
+        if local_caption.enabled():
+            images = await autoreview.slide_images(conn, pin_id)
+            if images:
+                image = images[0][2]
+        alt = await asyncio.to_thread(
+            local_caption.generate_alt, image or None, tags
+        )
+        alt = " ".join((alt or "").split())[:300]
+        if not alt:
+            return "skipped", {"reason": "no_source"}
+        conn.execute("update pins set alt = ? where id = ?", (alt, pin_id))
+        source = "caption" if (image and local_caption.enabled()) else "tags"
+        return "done", {"alt": alt, "source": source}
+    except Exception as exc:
+        log.exception("alt step failed for pin %s", pin_id)
+        return "failed", {"error": str(exc)[:500]}
+
+
+async def _duplicates(conn, pin_id: str) -> tuple[str, dict]:
+    """Шаг почти-дубликатов (pHash): предупреждение владельцу, не гейт."""
+    try:
+        row = pins.row_by_id(conn, pin_id)
+        if row is None:
+            return "skipped", {"reason": "pin gone"}
+        phash = (row["phash"] if "phash" in row.keys() else "") or ""
+        if not phash:
+            images = await autoreview.slide_images(conn, pin_id)
+            if images:
+                phash = await asyncio.to_thread(
+                    duplicates.perceptual_hash_bytes, images[0][2]
+                )
+                if phash:
+                    conn.execute(
+                        "update pins set phash = ? where id = ?", (phash, pin_id)
+                    )
+        if not phash:
+            return "skipped", {"reason": "no_phash"}
+        matches = duplicates.find_near_duplicates(conn, phash, exclude_id=pin_id)
+        return "done", {"matches": matches}
+    except Exception as exc:
+        log.exception("duplicates step failed for pin %s", pin_id)
         return "failed", {"error": str(exc)[:500]}
 
 
@@ -379,6 +588,20 @@ async def run_pin_processing(pin_id: str) -> None:
 
         if final_verdict == "pass":
             with connection() as conn:
+                _set_step(conn, pin_id, "ocr", "running", start=True)
+            with connection() as conn:
+                ocr_status, ocr_detail = await _ocr(conn, pin_id)
+            with connection() as conn:
+                _set_step(conn, pin_id, "ocr", ocr_status, ocr_detail, finish=True)
+        else:
+            with connection() as conn:
+                _set_step(
+                    conn, pin_id, "ocr", "skipped",
+                    {"reason": "moderation verdict"}, finish=True,
+                )
+
+        if final_verdict == "pass":
+            with connection() as conn:
                 _set_step(conn, pin_id, "tags", "running", start=True)
             with connection() as conn:
                 tags_status, tags_detail = await _autotags(conn, pin_id)
@@ -388,6 +611,48 @@ async def run_pin_processing(pin_id: str) -> None:
             with connection() as conn:
                 _set_step(
                     conn, pin_id, "tags", "skipped",
+                    {"reason": "moderation verdict"}, finish=True,
+                )
+
+        if final_verdict == "pass":
+            with connection() as conn:
+                _set_step(conn, pin_id, "translate", "running", start=True)
+            with connection() as conn:
+                tr_status, tr_detail = await _translate(conn, pin_id)
+            with connection() as conn:
+                _set_step(conn, pin_id, "translate", tr_status, tr_detail, finish=True)
+        else:
+            with connection() as conn:
+                _set_step(
+                    conn, pin_id, "translate", "skipped",
+                    {"reason": "moderation verdict"}, finish=True,
+                )
+
+        if final_verdict == "pass":
+            with connection() as conn:
+                _set_step(conn, pin_id, "alt", "running", start=True)
+            with connection() as conn:
+                alt_status, alt_detail = await _alt(conn, pin_id)
+            with connection() as conn:
+                _set_step(conn, pin_id, "alt", alt_status, alt_detail, finish=True)
+        else:
+            with connection() as conn:
+                _set_step(
+                    conn, pin_id, "alt", "skipped",
+                    {"reason": "moderation verdict"}, finish=True,
+                )
+
+        if final_verdict == "pass":
+            with connection() as conn:
+                _set_step(conn, pin_id, "duplicates", "running", start=True)
+            with connection() as conn:
+                dup_status, dup_detail = await _duplicates(conn, pin_id)
+            with connection() as conn:
+                _set_step(conn, pin_id, "duplicates", dup_status, dup_detail, finish=True)
+        else:
+            with connection() as conn:
+                _set_step(
+                    conn, pin_id, "duplicates", "skipped",
                     {"reason": "moderation verdict"}, finish=True,
                 )
 

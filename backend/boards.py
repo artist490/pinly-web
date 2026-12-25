@@ -16,7 +16,7 @@ import uuid
 
 from fastapi import HTTPException
 
-from . import accounts
+from . import accounts, ugc_moderation
 from .db import connection
 
 # Сколько пинов доски отдаёт список /api/boards: контекст досок живёт на
@@ -149,6 +149,7 @@ def create(user_id: str, title_raw: str, secret: bool, if_missing: bool) -> dict
     Повтор нужен потому, что стартовые доски клиент заводит при первом входе,
     а двойное монтирование страницы плодит копии с одинаковым названием.
     """
+    ugc_moderation.check_text(title_raw)
     title = board_title(title_raw)
     board_id = str(uuid.uuid4())
     with connection() as conn:
@@ -167,6 +168,7 @@ def create(user_id: str, title_raw: str, secret: bool, if_missing: bool) -> dict
 
 
 def rename(user_id: str, board_id: str, title_raw: str) -> dict:
+    ugc_moderation.check_text(title_raw)
     with connection() as conn:
         own_board(conn, user_id, board_id)
         conn.execute("update boards set title = ? where id = ?", (board_title(title_raw), board_id))

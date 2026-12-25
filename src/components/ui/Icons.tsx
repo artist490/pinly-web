@@ -163,6 +163,15 @@ export function IconShare({ size = 16, className }: IconProps) {
   );
 }
 
+export function IconLink({ size = 16, className }: IconProps) {
+  return (
+    <svg {...base(size, className)}>
+      <path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L11 4.93" />
+      <path d="M14 11a5 5 0 0 0-7.07 0L4.81 13.12a5 5 0 0 0 7.07 7.07L13 19.07" />
+    </svg>
+  );
+}
+
 export function IconPencil({ size = 16, className }: IconProps) {
   return (
     <svg {...base(size, className)}>

@@ -18,7 +18,7 @@ import uuid
 
 from fastapi import HTTPException
 
-from . import accounts, boards, likes, slides, uploads, video
+from . import accounts, boards, duplicates, likes, slides, uploads, video
 from .db import connection
 
 log = logging.getLogger("pinly.pins")
@@ -67,7 +67,11 @@ def init_processing_steps(conn: sqlite3.Connection, pin_id: str) -> None:
             (pin_id, "prepare", "done", now, now),
             (pin_id, "moderation_local", "queued", None, None),
             (pin_id, "moderation_text", "queued", None, None),
+            (pin_id, "ocr", "queued", None, None),
             (pin_id, "tags", "queued", None, None),
+            (pin_id, "translate", "queued", None, None),
+            (pin_id, "alt", "queued", None, None),
+            (pin_id, "duplicates", "queued", None, None),
             (pin_id, "embeddings", "queued", None, None),
         ],
     )
@@ -142,6 +146,12 @@ def build_cards(conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[dict]
             # функции слайдов): клиент тогда живёт на sourceUrl
             "slides": slides_map.get(row["id"], []),
         }
+        # Авто-перевод названия/описания на русский (шаг translate): оригинал
+        # остаётся в title/description, клиент показывает перевод с пометкой.
+        if "title_ru" in keys and row["title_ru"]:
+            card["titleTranslated"] = row["title_ru"]
+        if "description_ru" in keys and row["description_ru"]:
+            card["descriptionTranslated"] = row["description_ru"]
         # Атрибуция «Сохранить по ссылке»: только у пинов, у которых есть
         # канонический адрес/лицензия. Старые загрузки не получают лишних полей.
         if "license" in keys and row["license"]:
@@ -243,6 +253,10 @@ def search_user_pins(q: str, limit: int = 4) -> list[dict]:
             for row in rows
             if query in row["title"].lower()
             or query in row["description"].lower()
+            or query in (row["title_ru"] if "title_ru" in row.keys() else "").lower()
+            or query in (row["description_ru"] if "description_ru" in row.keys() else "").lower()
+            or query in (row["ocr_text"] if "ocr_text" in row.keys() else "").lower()
+            or query in (row["alt"] if "alt" in row.keys() else "").lower()
             or query in row["tags"].lower()
             or query in row["category"].lower()
         ]
@@ -422,14 +436,21 @@ def create_media(
     # обложка — картинка: у видео это постер, а если ffmpeg на машине нет, то
     # сам файл; карточка тогда всё равно берёт кадр из slides[0]
     cover_file = cover["poster"] or cover["file"]
+    # pHash обложки для поиска почти-дубликатов (шаг duplicates): ошибка
+    # хэширования не должна ломать загрузку — тогда phash остаётся пустым.
+    phash = ""
+    try:
+        phash = duplicates.perceptual_hash_bytes(uploads.location(cover_file).read_bytes())
+    except Exception:
+        phash = ""
 
     pin_id = f"up-{uuid.uuid4().hex}"
     now = time.time()
     gated = processing_enabled()
     with connection() as conn:
         conn.execute(
-            "insert into pins (id, user_id, title, description, category, tags, width, height, file, status, published_at, created_at) "
-            "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "insert into pins (id, user_id, title, description, category, tags, width, height, file, status, published_at, created_at, phash) "
+            "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 pin_id,
                 user_id,
@@ -443,6 +464,7 @@ def create_media(
                 "processing" if gated else "published",
                 None if gated else now,
                 now,
+                phash,
             ),
         )
         init_processing_steps(conn, pin_id)
@@ -620,7 +642,8 @@ def update(user_id: str, pin_id: str, body: PinUpdateBody) -> dict:
         raw_tags = body.tags if body.tags is not None else json.loads(row["tags"])
         tags = json.dumps(clean_tags(raw_tags), ensure_ascii=False)
         conn.execute(
-            "update pins set title = ?, description = ?, category = ?, tags = ? where id = ?",
+            "update pins set title = ?, description = ?, category = ?, tags = ?, "
+            "title_ru = '', description_ru = '' where id = ?",
             (title, description, category, tags, pin_id),
         )
         if processing_enabled():

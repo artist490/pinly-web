@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { cache } from "react";
 import { PINS } from "@/data/mock-pins";
 import type { Pin } from "@/lib/pin";
-import type { FeedPage } from "@/lib/feed-page";
+import { trimFeedPage, type FeedPage } from "@/lib/feed-page";
 import { getOpenversePin, getOpenverseRelated, searchOpenverse } from "@/lib/server/providers/openverse";
 import { commonsPins, getCommonsPin } from "@/lib/server/providers/commons";
 import { clevelandPins, getClevelandPin } from "@/lib/server/providers/cleveland";
@@ -736,15 +736,19 @@ export async function getFeedPage(opts: {
   if (!opts.session) {
     const disk = await readDiskPage(key, ttlFor(null));
     if (disk) {
-      remember(key, disk);
-      return disk;
+      const page = trimFeedPage(disk);
+      remember(key, page);
+      return page;
     }
   }
 
-  const task = buildFeedPage({ ...opts, profile }).then((page) => {
+  const task = buildFeedPage({ ...opts, profile }).then((full) => {
+    // Прогрев векторов нужен по полным пинам (tags/title), наружу отдаём
+    // урезанную карточную версию.
+    void warmVectorIndex(full.pins);
+    const page = trimFeedPage(full);
     remember(key, page);
     if (!opts.session) void writeDiskPage(key, page);
-    void warmVectorIndex(page.pins);
     return page;
   });
   pending.set(key, task);

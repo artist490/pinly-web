@@ -16,6 +16,7 @@
     "start": "next start",
     "start:all": "node scripts/run-all.mjs start",
     "warm": "node scripts/warm.mjs",
+    "warm:loop": "node scripts/warm.mjs --loop",
     "index": "node scripts/index-pins.mjs",
     "probe:embeddings": "node scripts/probe-embeddings.mjs",
     "seo:report": "node scripts/seo-report.mjs",

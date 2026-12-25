@@ -12,6 +12,7 @@
 import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { NextRequest, NextResponse } from "next/server";
+import sharp from "sharp";
 import { MAX_IMG_BYTES, imageHash, isAllowedImgHost, sniffImageType } from "@/lib/server/img-proxy";
 import { corsHeaders } from "@/lib/server/cors";
 
@@ -41,6 +42,12 @@ let bytesSinceSweep = 0;
 let sweeping = false;
 const downloads = new Map<string, Promise<Buffer>>();
 const downloadTimes: number[] = [];
+// ?w=… — ресайз на лету: оригинал всё равно качается один раз и лежит в .bin,
+// а уменьшенный WebP кешируется рядом (<md5>-w<ширина>.webp). Карточка ленты
+// и мобильный клиент получают десятки КБ вместо многомегабайтного оригинала.
+const RESIZE_MIN_W = 48;
+const RESIZE_MAX_W = 1920;
+const resizePending = new Map<string, Promise<Buffer>>();
 
 class UpstreamError extends Error {
   constructor(
@@ -103,7 +110,7 @@ async function sweepImages(): Promise<void> {
   const kept: { path: string; mtimeMs: number; size: number }[] = [];
   let total = 0;
   for (const name of names) {
-    if (!name.endsWith(".bin")) continue;
+    if (!name.endsWith(".bin") && !name.endsWith(".webp")) continue;
     const path = join(CACHE_DIR, name);
     const info = await stat(path).catch(() => null);
     if (!info) continue;
@@ -171,6 +178,44 @@ async function cachedImage(url: string): Promise<{ data: Buffer; digest: string 
   }
 }
 
+async function resizedWebp(url: string, width: number): Promise<Buffer> {
+  const digest = imageHash(url);
+  const file = join(CACHE_DIR, `${digest}-w${width}.webp`);
+  const hit = await readFile(file).catch(() => null);
+  if (hit) return hit;
+  const key = `${digest}-w${width}`;
+  const pending = resizePending.get(key);
+  if (pending) return pending;
+  const job = (async () => {
+    const { data } = await cachedImage(url);
+    const out = await sharp(data, { failOn: "none" })
+      .rotate()
+      .resize({ width, withoutEnlargement: true })
+      .webp({ quality: 78 })
+      .toBuffer();
+    try {
+      await mkdir(CACHE_DIR, { recursive: true });
+      await writeFile(file, out);
+      writesSinceSweep++;
+      bytesSinceSweep += out.length;
+      if (writesSinceSweep >= SWEEP_EVERY_WRITES || bytesSinceSweep >= SWEEP_EVERY_BYTES) {
+        writesSinceSweep = 0;
+        bytesSinceSweep = 0;
+        scheduleSweep();
+      }
+    } catch {
+      // кэш недоступен — отдаём из памяти
+    }
+    return out;
+  })();
+  resizePending.set(key, job);
+  try {
+    return await job;
+  } finally {
+    if (resizePending.get(key) === job) resizePending.delete(key);
+  }
+}
+
 export async function GET(req: NextRequest) {
   const cors = corsHeaders(req.headers.get("origin"));
   const url = req.nextUrl.searchParams.get("u");
@@ -187,9 +232,30 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "host not allowed" }, { status: 403, headers: cors });
   }
 
-  let image: { data: Buffer; digest: string };
+  const wRaw = req.nextUrl.searchParams.get("w");
+  const wNum = wRaw ? Number.parseInt(wRaw, 10) : 0;
+  const width =
+    Number.isFinite(wNum) && wNum > 0
+      ? Math.min(RESIZE_MAX_W, Math.max(RESIZE_MIN_W, wNum))
+      : 0;
+
+  let image: { data: Buffer; contentType: string };
   try {
-    image = await cachedImage(url);
+    if (width > 0) {
+      try {
+        image = { data: await resizedWebp(url, width), contentType: "image/webp" };
+      } catch (err) {
+        if (err instanceof DownloadBudgetError || err instanceof UpstreamError) throw err;
+        // sharp не смог перекодировать — отдаём оригинал, а не ошибку
+        const original = await cachedImage(url);
+        image = { data: original.data, contentType: sniffImageType(original.data) ?? "image/jpeg" };
+      }
+    } else {
+      const original = await cachedImage(url);
+      // Тип по сигнатуре байтов: кэш хранит .bin без заголовков апстрима,
+      // а врать про image/jpeg для PNG — путь к странным решениям браузера.
+      image = { data: original.data, contentType: sniffImageType(original.data) ?? "image/jpeg" };
+    }
   } catch (err) {
     if (err instanceof DownloadBudgetError) {
       return NextResponse.json(
@@ -205,13 +271,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "fetch failed" }, { status: 504, headers: cors });
   }
 
-  // Тип по сигнатуре байтов: кэш хранит .bin без заголовков апстрима,
-  // а врать про image/jpeg для PNG — путь к странным решениям браузера.
-  const contentType = sniffImageType(image.data) ?? "image/jpeg";
   return new NextResponse(new Uint8Array(image.data), {
     // CORS — для веб-версии Expo и отладчика: картинки грузятся кросс-доменно
     // с origin Metro. Сессии этот роут не требует, поэтому credentials не
     // выдаём (см. src/lib/server/cors.ts).
-    headers: { "Content-Type": contentType, ...HEADERS, ...cors },
+    headers: { "Content-Type": image.contentType, ...HEADERS, ...cors },
   });
 }

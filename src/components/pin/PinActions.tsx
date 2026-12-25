@@ -6,7 +6,7 @@
 // и оттесняли «Сохранить» вниз.
 
 import { useEffect, useState } from "react";
-import type { Pin } from "@/lib/pin";
+import { pinDisplayTitle, type Pin } from "@/lib/pin";
 import { copyToClipboard, currentPageUrl, nativeShare } from "@/lib/share";
 import { useUser } from "@/lib/state/session";
 import { SendPinDialog } from "@/components/chat/SendPinDialog";
@@ -14,6 +14,7 @@ import {
   IconCheck,
   IconCode,
   IconDownload,
+  IconLink,
   IconMessage,
   IconShare,
 } from "@/components/ui/Icons";
@@ -76,7 +77,7 @@ export function PinActions({ pin }: { pin: Pin }) {
 
   const openShare = (network: ShareNetwork) => {
     window.open(
-      SHARE_NETWORKS[network](currentPageUrl(), `${pin.title} — Pinly`),
+      SHARE_NETWORKS[network](currentPageUrl(), `${pinDisplayTitle(pin)} — Pinly`),
       "_blank",
       "noopener,noreferrer",
     );
@@ -86,7 +87,7 @@ export function PinActions({ pin }: { pin: Pin }) {
   // Системное меню — если оно есть; иначе открываем свой лист, и человек
   // сам выбирает, куда нести ссылку.
   const shareOrSheet = () => {
-    if (nativeShare({ title: pin.title, url: currentPageUrl() })) return;
+    if (nativeShare({ title: pinDisplayTitle(pin), url: currentPageUrl() })) return;
     setOpen(true);
   };
 
@@ -107,6 +108,18 @@ export function PinActions({ pin }: { pin: Pin }) {
         className={ACTION_BUTTON}
       >
         <IconShare size={22} />
+      </button>
+
+      {/* Копия ссылки в один клик: у пина уже есть og:image и og:title, так что
+          ссылка из буфера сразу раскрывается карточкой в мессенджере. */}
+      <button
+        type="button"
+        onClick={copyLink}
+        aria-label="Скопировать ссылку"
+        title={copied ? "Ссылка скопирована" : "Скопировать ссылку"}
+        className={ACTION_BUTTON}
+      >
+        {copied ? <IconCheck size={22} /> : <IconLink size={22} />}
       </button>
 
       {open && (

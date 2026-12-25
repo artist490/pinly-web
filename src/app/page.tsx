@@ -1,6 +1,6 @@
-// Главная страница. Первая порция пинов запрашивается на сервере,
-// чтобы HTML сразу содержал пины; категория — из ?category=,
-// вкладка подписок — из ?feed=subscriptions.
+// Главная страница. Оболочка отдаётся сразу, первая порция ленты — потоком
+// под Suspense: внешние источники (Openverse, музеи, NASA и т.д.) не держат
+// первый байт HTML. Категория — из ?category=, вкладки — из ?feed=.
 
 import { Suspense } from "react";
 import { connection } from "next/server";
@@ -26,6 +26,9 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
   if (feed === "subscriptions") {
     return pageMetadata({ title: "Лента подписок", path: "/", noIndex: true });
   }
+  if (feed === "for-you") {
+    return pageMetadata({ title: "По вашим интересам", path: "/", noIndex: true });
+  }
   if (!category) return { alternates: { canonical: "/" } };
   const page = CATEGORY_BY_NAME[category];
   // Неизвестная категория — без своего заголовка: страница отдаёт ленту, но
@@ -37,33 +40,36 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
 async function HomeContent({ searchParams }: Props) {
   const { category, feed } = await searchParams;
 
-  // Вкладку подписок грузит клиент: у неё свой эндпоинт и своё состояние.
-  if (feed === "subscriptions") return <HomeFeed feed={feed} />;
+  // Вкладки «Подписки» и «По вашим интересам» грузит клиент: у них свои
+  // эндпоинты и своё состояние.
+  if (feed === "subscriptions" || feed === "for-you") return <HomeFeed feed={feed} />;
 
+  await connection();
   const session = (await cookies()).get(SESSION_COOKIE)?.value ?? null;
   const first = await getFeedPage({ category, session });
   return (
-    <>
-      <HomeFeed
-        category={category}
-        initialPins={first.pins}
-        initialCursor={first.nextCursor}
-        promo={<AppBanner />}
-      />
-      {/* Тренды под лентой: ссылки на страницы тегов, данные бэкенда */}
-      <PopularTags />
-    </>
+    <HomeFeed
+      category={category}
+      initialPins={first.pins}
+      initialCursor={first.nextCursor}
+      promo={<AppBanner />}
+    />
   );
 }
 
-export default async function Home({ searchParams }: Props) {
-  // connection() в корне страницы, а не под Suspense: иначе статическая
-  // оболочка отдаётся сразу, а лента догоняет отдельным запросом после
-  // гидрации — картинки стартуют на ~500 мс позже, чем могли бы.
-  await connection();
+export default function Home({ searchParams }: Props) {
+  // connection() — внутри Suspense, а не в корне: статическая оболочка и
+  // скелетон уходят первым байтом, лента с внешними источниками доезжает
+  // потоком. Тренды — отдельной Suspense-границей, чтобы поход в бэкенд
+  // не задерживал ленту.
   return (
-    <Suspense fallback={<SkeletonGrid />}>
-      <HomeContent searchParams={searchParams} />
-    </Suspense>
+    <>
+      <Suspense fallback={<SkeletonGrid />}>
+        <HomeContent searchParams={searchParams} />
+      </Suspense>
+      <Suspense fallback={null}>
+        <PopularTags />
+      </Suspense>
+    </>
   );
 }

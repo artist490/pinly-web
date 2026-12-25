@@ -313,6 +313,23 @@ MIGRATIONS: list[Migration] = [
             "alter table notifications add column ref_id text",
         ),
     ),
+    Migration(
+        "0015-pin-translation",
+        "авто-перевод названия и описания пина на русский (локальный OPUS-MT-tiny)",
+        (
+            # оригинал остаётся в title/description: перевод — отдельный слой,
+            # который клиент показывает вместо него с пометкой «переведено»
+            "alter table pins add column title_ru text not null default ''",
+            "alter table pins add column description_ru text not null default ''",
+        ),
+    ),
+    Migration(
+        "0016-ocr-text",
+        "распознанный текст с картинки пина (офлайн OCR, шаг ocr)",
+        (
+            "alter table pins add column ocr_text text not null default ''",
+        ),
+    ),
 ]
 
 

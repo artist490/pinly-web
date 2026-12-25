@@ -87,3 +87,9 @@ process.on("SIGTERM", () => shutdown(0));
 console.log(`Pinly: FastAPI :8000 + Next :3000 (${mode})`);
 run("api", python, ["-m", "uvicorn", "backend.app:app", "--host", "127.0.0.1", "--port", "8000"]);
 run("web", "npm", ["run", mode, "--", "--hostname", "0.0.0.0", "--port", "3000"]);
+// Фоновый прогрев кеша по расписанию: только в прод-режиме, отключается
+// переменной PINLY_WARM=0. Первый проход стартует с задержкой (15 с),
+// чтобы сервер успел подняться.
+if (mode === "start" && process.env.PINLY_WARM !== "0") {
+  run("warm", "node", [join(root, "scripts", "warm.mjs"), "--loop"]);
+}

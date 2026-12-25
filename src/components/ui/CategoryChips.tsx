@@ -13,6 +13,7 @@ const CATS = ["Все", ...CATEGORY_PAGES.map((page) => page.name)];
 export function CategoryChips({ active, feed }: { active?: string; feed?: string }) {
   const { user, enabled } = useUser();
   const subscriptions = feed === "subscriptions";
+  const forYou = feed === "for-you";
 
   const chip = (label: string, href: string, isActive: boolean) => (
     <li key={label} className="shrink-0">
@@ -39,11 +40,12 @@ export function CategoryChips({ active, feed }: { active?: string; feed?: string
         style={{ scrollSnapType: "x proximity" }}
       >
         {enabled && user && chip("Подписки", "/?feed=subscriptions", subscriptions)}
+        {enabled && user && chip("По вашим интересам", "/?feed=for-you", forYou)}
         {CATS.map((cat) =>
           chip(
             cat,
             cat === "Все" ? "/" : categoryHref(cat),
-            !subscriptions && (cat === "Все" ? !active : active === cat),
+            !subscriptions && !forYou && (cat === "Все" ? !active : active === cat),
           ),
         )}
       </ul>

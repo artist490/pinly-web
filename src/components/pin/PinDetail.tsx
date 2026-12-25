@@ -15,7 +15,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { pinImageSize, pinSlides, type Pin } from "@/lib/pin";
+import { pinDisplayDescription, pinDisplayTitle, pinImageSize, pinSlides, type Pin } from "@/lib/pin";
 import { categoryHref } from "@/lib/categories";
 import { countLabel } from "@/lib/plural";
 import { track } from "@/lib/track";
@@ -248,6 +248,12 @@ export function PinDetail({ pin, related }: { pin: Pin; related: Pin[] }) {
   const { user, ready } = useUser();
   const ownPin = Boolean(pin.userId) && pin.userId === user?.id;
   const [commentCount, setCommentCount] = useState(0);
+  // Автоперевод показываем вместо оригинала, но человек всегда может вернуть
+  // оригинальный текст: он остаётся в title/description.
+  const [showOriginal, setShowOriginal] = useState(false);
+  const hasTranslation = Boolean(pin.titleTranslated || pin.descriptionTranslated);
+  const shownTitle = showOriginal ? pin.title : pinDisplayTitle(pin);
+  const shownDescription = showOriginal ? pin.description : pinDisplayDescription(pin);
   // Показ страницы пина — главный вход с поиска и из мессенджеров. Без него
   // индексируемые страницы оставались единственными, о которых ничего не известно.
   useEffect(() => {
@@ -280,7 +286,7 @@ export function PinDetail({ pin, related }: { pin: Pin; related: Pin[] }) {
         <div className="w-full md:m-auto">
           <MediaCarousel
             slides={pinSlides(pin)}
-            alt={pin.alt || pin.title}
+            alt={pin.alt || shownTitle}
             cover={pinImageSize(pin)}
             variant="detail"
             preload
@@ -308,10 +314,22 @@ export function PinDetail({ pin, related }: { pin: Pin; related: Pin[] }) {
           </div>
 
           <h1 className="mt-3 text-2xl font-extrabold leading-snug sm:mt-4 sm:text-3xl">
-            {pin.title}
+            {shownTitle}
           </h1>
-          {pin.description && (
-            <p className="mt-2.5 leading-relaxed text-foreground">{pin.description}</p>
+          {shownDescription && (
+            <p className="mt-2.5 leading-relaxed text-foreground">{shownDescription}</p>
+          )}
+          {hasTranslation && (
+            <p className="mt-2 flex flex-wrap items-center gap-x-2 text-[13px] text-muted">
+              <span>{showOriginal ? "Оригинальный текст" : "Переведено автоматически"}</span>
+              <button
+                type="button"
+                onClick={() => setShowOriginal((value) => !value)}
+                className="min-h-9 font-medium underline underline-offset-2 hover:text-foreground"
+              >
+                {showOriginal ? "Показать перевод" : "Показать оригинал"}
+              </button>
+            </p>
           )}
 
           {/* Одна строка метаданных: одинаковый размер, цвет и отступы. */}

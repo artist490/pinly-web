@@ -16,6 +16,14 @@ from . import uploads
 
 PROBE_TIMEOUT_S = 20
 POSTER_TIMEOUT_S = 30
+# Кадр для цензуры маленький: классификатору хватает 224–480 px, а декодировать
+# и гонять по сети полный кадр незачем.
+FRAME_TIMEOUT_S = 20
+FRAME_MAX_WIDTH = 480
+# Кадры берём из середины ролика, отступая от начала и конца: первый кадр уже
+# проверен постером, а хвост часто чёрный/титры.
+FRAME_START_FRACTION = 0.15
+FRAME_END_FRACTION = 0.85
 # Постер шире этого делать незачем: карточка в 5-колоночной сетке — 340 px,
 # страница пина — 800 px, а ретина перекрывается next/image с srcset.
 POSTER_MAX_WIDTH = 800
@@ -127,3 +135,62 @@ def make_poster(name: str) -> str | None:
         uploads.discard(poster)
         return None
     return poster
+
+
+def extract_frames(name: str, count: int = 4, max_width: int = 480) -> list[bytes]:
+    """Несколько кадров видео как JPEG-байты, равномерно по середине ролика.
+
+    Нужны цензуре: постер — только первый кадр, а NSFW может быть в середине.
+    Кадры берём с 15% до 85% длительности, чтобы не дублировать постер и не
+    упереться в титры. Временные файлы не создаются: ffmpeg отдаёт mjpeg в
+    stdout (`-f image2pipe`). Нет ffmpeg/ffprobe, длительность неизвестна или
+    кадр не снялся — пустой список (или пропуск кадра), без исключений.
+    """
+    if count < 1 or not shutil.which("ffmpeg"):
+        return []
+    duration_ms = probe(name).get("durationMs")
+    if not duration_ms or duration_ms <= 0:
+        return []
+    duration_s = duration_ms / 1000.0
+    if count == 1:
+        fractions = [0.5]
+    else:
+        span = FRAME_END_FRACTION - FRAME_START_FRACTION
+        fractions = [
+            FRAME_START_FRACTION + span * index / (count - 1)
+            for index in range(count)
+        ]
+    width = max(16, int(max_width))
+    frames: list[bytes] = []
+    for fraction in fractions:
+        offset = max(0.0, duration_s * fraction)
+        # Список аргументов без shell=True — как и остальные вызовы модуля.
+        result = _run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-ss",
+                f"{offset:.3f}",
+                "-i",
+                str(uploads.location(name)),
+                "-frames:v",
+                "1",
+                "-vf",
+                f"scale={width}:-2:force_original_aspect_ratio=decrease",
+                "-q:v",
+                "4",
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "mjpeg",
+                "-",
+            ],
+            FRAME_TIMEOUT_S,
+        )
+        if result is None or result.returncode != 0:
+            continue
+        data = result.stdout or b""
+        if data:
+            frames.append(data)
+    return frames

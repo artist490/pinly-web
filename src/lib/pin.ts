@@ -69,6 +69,11 @@ export type Pin = {
   id: string;
   title: string;
   description: string;
+  // Автоперевод названия/описания на русский (backend: шаг translate, локальный
+  // OPUS-MT-tiny). Оригинал остаётся в title/description; пусто, если текст уже
+  // русский или переводчик выключен.
+  titleTranslated?: string;
+  descriptionTranslated?: string;
   // Alt-описание картинки от ИИ (backend: pins.alt). У старых пинов и внешних
   // источников пусто — клиенты падают на title.
   alt?: string;
@@ -119,6 +124,19 @@ const DEFAULT_H = 1200;
 
 export function pinImageSize(pin: Pick<Pin, "width" | "height">): [number, number] {
   return [pin.width || DEFAULT_W, pin.height || DEFAULT_H];
+}
+
+// Что показывать человеку: автоперевод, если он есть, иначе оригинал.
+export function pinDisplayTitle(
+  pin: Pick<Pin, "title" | "titleTranslated">,
+): string {
+  return pin.titleTranslated || pin.title;
+}
+
+export function pinDisplayDescription(
+  pin: Pick<Pin, "description" | "descriptionTranslated">,
+): string {
+  return pin.descriptionTranslated || pin.description;
 }
 
 // Оригиналы источников отдаёт наш /api/img: flickr и wikimedia доступны

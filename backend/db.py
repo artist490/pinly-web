@@ -106,6 +106,12 @@ create table if not exists pins (
   user_id     text not null references users(id) on delete cascade,
   title       text not null default 'Без названия',
   description text not null default '',
+  -- авто-перевод названия и описания на русский (миграция 0015, шаг translate):
+  -- оригинал остаётся в title/description, пусто = текст уже русский/перевода нет
+  title_ru       text not null default '',
+  description_ru text not null default '',
+  -- распознанный текст с картинки (миграция 0016, шаг ocr): поиск по мемам/скриншотам
+  ocr_text    text not null default '',
   -- alt-описание картинки от ИИ (миграция 0003): доступность и SEO
   alt         text not null default '',
   category    text not null default '',

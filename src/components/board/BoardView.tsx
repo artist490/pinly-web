@@ -25,7 +25,7 @@ import { pinCountLabel, boardPinCount } from "@/lib/plural";
 import { timeAgo } from "@/lib/time";
 import { Avatar } from "@/components/ui/Avatar";
 import { copyToClipboard, nativeShare } from "@/lib/share";
-import { IconCompass, IconLock, IconPencil, IconShare } from "@/components/ui/Icons";
+import { IconCompass, IconLink, IconLock, IconPencil, IconShare } from "@/components/ui/Icons";
 import { EmptyIllustration } from "@/components/ui/EmptyIllustration";
 import { ConfirmDialog } from "@/components/ui/Confirm";
 import { MasonryGrid } from "@/components/ui/MasonryGrid";
@@ -368,6 +368,22 @@ export function BoardView({
       }
     };
 
+    // Всегда копирует ссылку (даже если ОС умеет нативный share) — рядом с
+    // «Поделиться», чтобы ссылка на доску с og-превью была в один клик.
+    const copyBoardLink = () => {
+      if (board.isSecret) {
+        toast.show("Доска скрыта — чтобы отправить ссылку, выключите «Скрытая от всех»");
+        return;
+      }
+      track.shareCopy(board.id);
+      if (copyToClipboard(withMark("link"))) {
+        setShared(true);
+        toast.show("Ссылка на доску скопирована");
+      } else {
+        toast.show("Браузер не дал скопировать ссылку");
+      }
+    };
+
     return (
       <div className="mx-auto w-full max-w-shell px-4 py-6">
         <div className="text-center">
@@ -426,6 +442,14 @@ export function BoardView({
             >
               <IconShare size={14} />
               Поделиться
+            </button>
+            <button
+              type="button"
+              onClick={copyBoardLink}
+              className="flex min-h-11 items-center gap-2 rounded-full border border-border-soft px-4 py-2 text-sm font-semibold hover:bg-surface-hover"
+            >
+              <IconLink size={14} />
+              Скопировать ссылку
             </button>
             {canManage && user && (
               <button

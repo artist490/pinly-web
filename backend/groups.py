@@ -19,7 +19,7 @@ import uuid
 
 from fastapi import HTTPException
 
-from . import accounts
+from . import accounts, ugc_moderation
 from .db import connection
 
 GROUP_PREVIEW_PINS = 60
@@ -97,12 +97,15 @@ def create(me_id: str, title_raw: str, description: str, category: str) -> dict:
     title = group_title(title_raw)
     if not title:
         raise HTTPException(400, "title required")
+    description_clean = clean_description(description)
+    ugc_moderation.check_text(title)
+    ugc_moderation.check_text(description_clean)
     group_id = str(uuid.uuid4())
     with connection() as conn:
         conn.execute(
             "insert into communities (id, owner_id, title, description, category, created_at) "
             "values (?, ?, ?, ?, ?, ?)",
-            (group_id, me_id, title, clean_description(description), clean_category(category), time.time()),
+            (group_id, me_id, title, description_clean, clean_category(category), time.time()),
         )
         conn.execute(
             "insert into group_members (group_id, user_id, role, joined_at) values (?, ?, 'owner', ?)",
@@ -117,11 +120,15 @@ def update(me_id: str, group_id: str, title: str, description: str, category: st
         group = _require_group(conn, group_id)
         if group["owner_id"] != me_id:
             raise HTTPException(403, "not owner")
+        new_title = group_title(title) or group["title"]
+        description_clean = clean_description(description)
+        ugc_moderation.check_text(group_title(title))
+        ugc_moderation.check_text(description_clean)
         conn.execute(
             "update communities set title = ?, description = ?, category = ? where id = ?",
             (
-                group_title(title) or group["title"],
-                clean_description(description),
+                new_title,
+                description_clean,
                 clean_category(category),
                 group_id,
             ),

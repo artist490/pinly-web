@@ -6,7 +6,14 @@
 import Image from "next/image";
 import Link from "next/link";
 import { memo, useState } from "react";
-import { PIN_STATUS_LABELS, pinImageSize, pinImageUrl, pinSlides, type Pin } from "@/lib/pin";
+import {
+  PIN_STATUS_LABELS,
+  pinDisplayTitle,
+  pinImageSize,
+  pinImageUrl,
+  pinSlides,
+  type Pin,
+} from "@/lib/pin";
 import { MediaCarousel } from "@/components/ui/MediaCarousel";
 import { SaveControls } from "@/components/pin/SaveControls";
 
@@ -71,7 +78,7 @@ export function PinImage({
     >
       <Image
         src={src}
-        alt={pin.alt || pin.title}
+        alt={pin.alt || pinDisplayTitle(pin)}
         width={w}
         height={h}
         sizes={sizes}
@@ -207,7 +214,7 @@ export const PinCard = memo(function PinCard({
           Меньше такого
         </button>
         <p className="absolute bottom-3 left-3 right-28 truncate text-sm font-semibold text-white drop-shadow">
-          {pin.title}
+          {pinDisplayTitle(pin)}
         </p>
       </div>
     </div>

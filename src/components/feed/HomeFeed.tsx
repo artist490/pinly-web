@@ -6,6 +6,7 @@
 import { CategoryChips } from "@/components/ui/CategoryChips";
 import { InfiniteFeed } from "@/components/feed/InfiniteFeed";
 import { SubscriptionsFeed } from "@/components/feed/SubscriptionsFeed";
+import { ForYouFeed } from "@/components/feed/ForYouFeed";
 import type { Pin } from "@/lib/pin";
 import { track } from "@/lib/track";
 import { useEffect, type ReactNode } from "react";
@@ -31,6 +32,7 @@ export function HomeFeed({
   promo?: ReactNode;
 }) {
   const subscriptions = feed === "subscriptions";
+  const forYou = feed === "for-you";
 
   // Показы считаются по входам в ленту: это базовая единица рекламной модели.
   useEffect(() => {
@@ -49,7 +51,8 @@ export function HomeFeed({
             : "sr-only"
         }
       >
-        {heading ?? (subscriptions ? "Лента подписок" : "Лента идей Pinly")}
+        {heading ??
+          (subscriptions ? "Лента подписок" : forYou ? "По вашим интересам" : "Лента идей Pinly")}
       </h1>
       <CategoryChips active={category} feed={feed} />
       {promo}
@@ -61,6 +64,8 @@ export function HomeFeed({
         )}
         {subscriptions ? (
           <SubscriptionsFeed />
+        ) : forYou ? (
+          <ForYouFeed />
         ) : (
           <InfiniteFeed
             key={category ?? "all"}

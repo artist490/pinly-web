@@ -87,7 +87,11 @@ def test_upload_processing_until_job_then_published(client, user, no_inline, mon
         "prepare": "done",
         "moderation_local": "queued",
         "moderation_text": "queued",
+        "ocr": "queued",
         "tags": "queued",
+        "translate": "queued",
+        "alt": "queued",
+        "duplicates": "queued",
         "embeddings": "queued",
     }
 
@@ -346,6 +350,10 @@ def test_autotags_step_appends_ram_tags(client, user, monkeypatch):
     ).json()
     steps = {s["step"]: s for s in track["steps"]}
     assert steps["tags"]["status"] == "done"
-    assert steps["tags"]["detail"]["added"] == ["coffee", "table", "sky"]
+    assert steps["tags"]["detail"]["added"] == ["кофе", "стол", "небо"]
     fresh = client.get(f"/api/pin/{pin['id']}").json()
-    assert fresh["tags"] == ["утро", "coffee", "table", "sky"]
+    assert fresh["tags"] == ["утро", "кофе", "стол", "небо"]
+    # alt-шаг собирает подпись из уже локализованных тегов без новых весов
+    assert steps["alt"]["status"] == "done"
+    assert steps["alt"]["detail"]["alt"] == "Изображение: утро, кофе, стол, небо."
+    assert fresh["alt"] == "Изображение: утро, кофе, стол, небо."

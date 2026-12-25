@@ -5,7 +5,7 @@ import { SESSION_COOKIE } from "@/lib/server/backend";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { getPinById, getRelated } from "@/lib/server/feed";
-import { pinImageSize, pinOgImageUrl } from "@/lib/pin";
+import { pinDisplayDescription, pinDisplayTitle, pinImageSize, pinOgImageUrl } from "@/lib/pin";
 import { SITE_URL, absoluteUrl } from "@/lib/site";
 import { DEFAULT_OG_IMAGE, jsonLdText, pageMetadata } from "@/lib/server/seo";
 import { PinDetail } from "@/components/pin/PinDetail";
@@ -28,13 +28,15 @@ async function PinContent({ params }: Props) {
   if (!pin) notFound();
   const related = await getRelated(pin);
   const [w, h] = pinImageSize(pin);
+  const displayTitle = pinDisplayTitle(pin);
+  const displayDescription = pinDisplayDescription(pin);
   // Структурированные данные: страница пина — это CreativeWork с указанием
   // автора и лицензии (требование CC-лицензий, по которым идут источники).
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "VisualArtwork",
-    name: pin.title,
-    ...(pin.description ? { description: pin.description } : {}),
+    name: displayTitle,
+    ...(displayDescription ? { description: displayDescription } : {}),
     url: `${SITE_URL}/pin/${pin.id}`,
     image: absoluteUrl(pinOgImageUrl(pin) ?? DEFAULT_OG_IMAGE),
     artworkSurface: `${w}x${h}`,
@@ -65,8 +67,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!pin) return { title: "Пин не найден" };
   // og подписывает автора, когда описания нет — короткая строка вместо пустой
   return pageMetadata({
-    title: pin.title,
-    description: pin.description || `Пин от ${pin.author} · ${pin.category}`,
+    title: pinDisplayTitle(pin),
+    description: pinDisplayDescription(pin) || `Пин от ${pin.author} · ${pin.category}`,
     path: `/pin/${pin.id}`,
     imageUrl: pinOgImageUrl(pin),
     type: "article",

@@ -42,6 +42,14 @@ export function pageMetadata({
       url: `${SITE_URL}${path}`,
       images: [{ url: absoluteUrl(imageUrl || DEFAULT_OG_IMAGE), alt: title }],
     },
+    // Крупная карточка превью в мессенджерах (Telegram/WhatsApp/VK берут
+    // twitter-теги как запасной источник, если og не распарсили).
+    twitter: {
+      card: "summary_large_image",
+      title,
+      ...(description ? { description } : null),
+      images: [{ url: absoluteUrl(imageUrl || DEFAULT_OG_IMAGE), alt: title }],
+    },
   };
 }
 

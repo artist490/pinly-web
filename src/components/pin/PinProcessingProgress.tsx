@@ -20,7 +20,11 @@ const STEP_LABELS: Record<string, string> = {
   prepare: "Подготовка изображения",
   moderation_local: "Цензура · локальная NSFW-модель",
   moderation_text: "Текст · мат, спам и фишинг",
+  ocr: "Распознавание текста на картинке (OCR)",
   tags: "Теги · распознавание объектов (RAM++)",
+  translate: "Перевод названия и описания на русский",
+  alt: "Alt-описание изображения",
+  duplicates: "Проверка на похожие пины",
   embeddings: "Векторы для поиска и похожих пинов",
 };
 
@@ -76,6 +80,41 @@ function stepHint(step: string, status: string, detail: PinProcessingPayload["st
     if (detail.verdict === "rejected") return `Вероятность NSFW — ${pct}%`;
     if (detail.verdict === "needs_review") return `Сомнительно (NSFW ${pct}%) — решает модератор`;
     return `NSFW: ${pct}%`;
+  }
+  if (step === "translate") {
+    if (detail.reason === "disabled") return "Локальный переводчик выключен — шаг пропущен";
+    if (detail.reason === "already_ru") return "Текст уже на русском — перевод не нужен";
+    return status === "done" ? "Название и описание переведены" : status === "skipped" ? "Пропущено" : null;
+  }
+  if (step === "ocr") {
+    if (detail.reason === "disabled") return "OCR выключен (нет модели) — шаг пропущен";
+    if (detail.reason === "no_classifiable_image") return "Нет картинки для распознавания";
+    if (detail.reason === "no_text") return "Текст на картинке не распознан";
+    if (typeof detail.chars === "number" && detail.chars > 0) {
+      return `Распознано символов: ${detail.chars}`;
+    }
+    return status === "done" ? "Текст распознан" : status === "skipped" ? "Пропущено" : null;
+  }
+  if (step === "alt") {
+    if (detail.reason === "no_source") return "Нет тегов и модели — alt не построен";
+    if (typeof detail.alt === "string" && detail.alt) return `Alt: ${detail.alt}`;
+    return status === "done" ? "Alt-описание готово" : null;
+  }
+  if (step === "duplicates") {
+    if (detail.reason === "no_phash") return "Хэш картинки не построен";
+    const matches = Array.isArray(detail.matches) ? detail.matches : [];
+    if (matches.length > 0) {
+      const titles = matches
+        .map((item) =>
+          item && typeof item === "object" && "title" in item
+            ? String((item as { title?: unknown }).title ?? "")
+            : "",
+        )
+        .filter(Boolean);
+      if (titles.length > 0) return `Похожие пины: ${titles.slice(0, 2).join(", ")}`;
+      return `Найдено похожих: ${matches.length}`;
+    }
+    return status === "done" ? "Дубликатов не найдено" : null;
   }
   if (step === "moderation_text") {
     if (detail.reason === "disabled") return "Модель выключена — шаг пропущен";

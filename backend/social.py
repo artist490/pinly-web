@@ -13,7 +13,7 @@ import uuid
 
 from fastapi import HTTPException
 
-from . import boards, local_text_moderation, pins
+from . import boards, local_text_moderation, pins, ugc_moderation  # noqa: F401
 from .db import connection
 
 log = logging.getLogger("pinly.social")
@@ -593,15 +593,7 @@ def add_comment(me_id: str, pin_id: str, raw_text: str, parent_id: str | None = 
     # Локальная текстовая модерация комментария: мат/оскорбления, спам и
     # фишинг-ссылки. Сбой модели не ломает общение (fail-open): остаётся
     # постмодерация по жалобам.
-    try:
-        assessment = local_text_moderation.assess(text)
-    except Exception:
-        log.exception("text moderation failed for comment")
-        assessment = None
-    if assessment and assessment.get("verdict") == "rejected":
-        raise HTTPException(
-            400, local_text_moderation.rejection_message(assessment, "Комментарий")
-        )
+    ugc_moderation.check_text(text, prefix="Комментарий")
     comment_id = str(uuid.uuid4())
     with connection() as conn:
         if not _pin_visible(conn, pin_id, me_id):

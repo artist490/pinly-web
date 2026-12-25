@@ -18,7 +18,7 @@ import uuid
 
 from fastapi import HTTPException
 
-from . import live
+from . import live, ugc_moderation
 from .db import connection
 from .schemas import chat_pin_card_json
 
@@ -242,6 +242,9 @@ def send_message(
         raise HTTPException(400, "message too long")
     if kind == "text" and not text:
         raise HTTPException(400, "empty message")
+    # Текстовые сообщения (и подпись к пину, если есть) — через локальную
+    # модерацию; пустой текст helper пропускает без инференса.
+    ugc_moderation.check_text(text)
     pin_raw = None
     if kind == "pin":
         pin_raw = chat_pin_card_json(pin_id, pin_data)

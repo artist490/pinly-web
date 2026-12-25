@@ -9,7 +9,7 @@
 
 import logging
 
-from . import imgproxy, local_moderation, pins, uploads
+from . import imgproxy, local_moderation, pins, uploads, video
 from .db import connection
 
 log = logging.getLogger("pinly.autoreview")
@@ -87,13 +87,15 @@ async def slide_images(conn, pin_id: str) -> list[tuple[str, str, bytes]]:
         remote = await _remote_image_bytes(source)
         return [(source, remote[0], remote[1])] if remote else []
 
-    ordered: list[str] = []
+    # ("file", имя) — обычный файл с диска; ("frames", файл видео) — кадры
+    # из середины ролика, которые снимает video.extract_frames.
+    entries: list[tuple[str, str]] = []
     seen: set[str] = set()
 
     def push(name: str | None) -> None:
         if name and name not in seen:
             seen.add(name)
-            ordered.append(name)
+            entries.append(("file", name))
 
     push(row["file"] if not uploads.is_video(row["file"]) else None)
     slide_rows = conn.execute(
@@ -103,16 +105,24 @@ async def slide_images(conn, pin_id: str) -> list[tuple[str, str, bytes]]:
     for slide in slide_rows:
         if slide["kind"] == "image":
             push(slide["file"])
-        elif slide["poster"]:
-            push(slide["poster"])
-    if not ordered:
-        # видео без постера (нет ffmpeg): классифицировать нечего — цензура
-        # шаг пропускает, а не блокирует легитимное видео (см. processing.py)
-        push(row["file"] if uploads.is_video(row["file"]) else None)
-        ordered = [name for name in ordered if not uploads.is_video(name)]
+        else:
+            if slide["poster"]:
+                push(slide["poster"])
+            if slide["kind"] == "video" and slide["file"]:
+                entries.append(("frames", slide["file"]))
+    if not entries:
+        # видео без постера и без кадров (нет ffmpeg): классифицировать
+        # нечего — цензура шаг пропускает, а не блокирует легитимное видео
+        # (см. processing.py)
+        return []
 
     images: list[tuple[str, str, bytes]] = []
-    for name in ordered:
+    for kind, name in entries:
+        if kind == "frames":
+            for index, data in enumerate(video.extract_frames(name)):
+                if data:
+                    images.append((f"{name}#frame{index + 1}", "image/jpeg", data))
+            continue
         path = uploads.location(name)
         if not path.exists():
             continue

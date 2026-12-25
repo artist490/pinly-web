@@ -59,9 +59,9 @@ def test_external_pin_metadata_columns_and_partial_unique_index(tmp_path):
 
     os.environ["PINLY_DATA_DIR"] = str(tmp_path)
     init_db()
-    latest = migrations.MIGRATIONS[-2]
-    assert latest.version == "0013-feed-feedback"
-    assert migrations.MIGRATIONS[-1].version == "0014-social-layer"
+    versions = [m.version for m in migrations.MIGRATIONS]
+    assert "0013-feed-feedback" in versions
+    assert "0014-social-layer" in versions
     with connection() as conn:
         columns = {row["name"] for row in conn.execute("pragma table_info(pins)")}
         assert {
@@ -87,8 +87,10 @@ def test_search_history_table_and_indexes(tmp_path):
 
     os.environ["PINLY_DATA_DIR"] = str(tmp_path)
     init_db()
-    assert migrations.MIGRATIONS[-2].version == "0013-feed-feedback"
-    assert migrations.MIGRATIONS[-1].version == "0014-social-layer"
+    versions = [m.version for m in migrations.MIGRATIONS]
+    assert "0012-search-history" in versions
+    assert "0013-feed-feedback" in versions
+    assert "0014-social-layer" in versions
     with connection() as conn:
         tables = {row["name"] for row in conn.execute("select name from sqlite_master where type='table'")}
         assert "feed_feedback" in tables
@@ -110,3 +112,19 @@ def test_search_history_table_and_indexes(tmp_path):
         indexes = {row["name"] for row in conn.execute("pragma index_list(search_history)")}
         assert "search_history_user_hash_idx" in indexes
         assert "search_history_user_recent_idx" in indexes
+
+
+def test_pin_translation_and_ocr_columns(tmp_path):
+    """Миграции 0015/0016: колонки автоперевода и OCR-текста у пина."""
+    import os
+
+    from backend.db import connection
+
+    os.environ["PINLY_DATA_DIR"] = str(tmp_path)
+    init_db()
+    versions = [m.version for m in migrations.MIGRATIONS]
+    assert "0015-pin-translation" in versions
+    assert "0016-ocr-text" in versions
+    with connection() as conn:
+        columns = {row["name"] for row in conn.execute("pragma table_info(pins)")}
+    assert {"title_ru", "description_ru", "ocr_text"} <= columns
